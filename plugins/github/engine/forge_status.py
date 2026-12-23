@@ -38,7 +38,7 @@ def build_parser():
     parser = _Parser(prog="forge_status.py", description=__doc__)
     parser.add_argument("--repo", required=True, help="owner/name")
     parser.add_argument("--head", required=True, help="the full 40-hex head sha")
-    parser.add_argument("--what", required=True, help="the record kind, plan or exemption")
+    parser.add_argument("--what", required=True, help="the record kind, plan, exemption or lane")
     parser.add_argument("--state", required=True)
     parser.add_argument("--description", required=True)
     return parser

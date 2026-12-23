@@ -1,5 +1,5 @@
-"""The forge's copy of what the ready gate reads on a machine: one commit status a record kind, the check plan and
-the exemption, under one context prefix (core's forge-status contract). CI is not theirs to judge:
+"""The forge's copy of what the ready gate reads on a machine: one commit status a record kind, the check plan, the
+exemption and the lane, under one context prefix (core's forge-status contract). CI is not theirs to judge:
 the gate's CI reading leaves them out. A record's description is record.py's (status_of), the plan's and the
 exemption's the hooks module's (core's forge-status.ts); problem() checks its shape, post() posts it."""
 
@@ -15,7 +15,7 @@ with open(os.path.join(_CORE, "pr-record.json"), encoding="utf-8") as _fh:
     _KINDS = json.load(_fh)["kinds"]
 
 PREFIX = _FORGE["prefix"]
-NAMES = tuple(_KINDS) + (_FORGE["plan"], _FORGE["exemption"])
+NAMES = tuple(_KINDS) + (_FORGE["plan"], _FORGE["exemption"], _FORGE["lane"])
 STATES = tuple(sorted(set(_FORGE["states"].values())))
 DESCRIPTION_MAX = _FORGE["description_max"]
 VERSION_MARK = "v%d " % _FORGE["version"]

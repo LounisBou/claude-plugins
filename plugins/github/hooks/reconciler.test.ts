@@ -1130,6 +1130,31 @@ test('this machine\'s exemption is posted where the forge lacks it', async ($, o
   expect(state.posted).toEqual(['exemption a v1 2026-11-19T09:00:00Z {"e":true,"p":["docs/**"],"l":[]}'])
 })
 
+const LANE = '/data/github/review-exempt/acme/app.json'
+const LANE_BODY = '{"e":true,"p":["webui/**"],"l":["screen-lane"],"r":true,"x":".github/lane.txt"}'
+const laneAt = (at: string) => JSON.stringify({
+  v: 1, repo: 'acme/app', exempt: true, paths: ['webui/**'], labels: ['screen-lane'], detail: '« la CI verte suffit », 2026-11-19', session: 's', at,
+  review: true, question: 'q-his-1', except_file: '.github/lane.txt',
+})
+
+test('a lane with no review the other machine posted is written to its own file here, the E2E exemption\'s left as it is', async ($, on) => {
+  const pulls = pullWith([status('readiness/lane', 'success', 'v1 2026-11-19T09:30:00Z ' + LANE_BODY)])
+  const { clock, state, files } = await started($, on, { pulls, viewer: 'operator', files: { [EXEMPTION]: exemptionAt('2026-11-19T09:00:00Z') } })
+  await beat(clock)
+  const lane = JSON.parse(files.get(LANE)?.text ?? '{}')
+  expect([lane.exempt, lane.review, lane.paths, lane.labels, lane.except_file, lane.at]).toEqual([true, true, ['webui/**'], ['screen-lane'], '.github/lane.txt', '2026-11-19T09:30:00Z'])
+  expect(files.get(EXEMPTION)?.text).toBe(exemptionAt('2026-11-19T09:00:00Z'))
+  // The exemption this machine alone holds is posted; the lane just read is not posted back.
+  expect(state.posted).toEqual(['exemption a v1 2026-11-19T09:00:00Z {"e":true,"p":["docs/**"],"l":[]}'])
+})
+
+test('this machine\'s lane and its E2E exemption are posted each under its own context where the forge lacks them', async ($, on) => {
+  const files = { [EXEMPTION]: exemptionAt('2026-11-19T09:00:00Z'), [LANE]: laneAt('2026-11-19T09:30:00Z') }
+  const { clock, state } = await started($, on, { pulls: pullWith([]), viewer: 'operator', files })
+  await beat(clock)
+  expect(state.posted).toEqual(['exemption a v1 2026-11-19T09:00:00Z {"e":true,"p":["docs/**"],"l":[]}', 'lane a v1 2026-11-19T09:30:00Z ' + LANE_BODY])
+})
+
 test('an exemption too long for the forge is said once and never posted', async ($, on) => {
   const long = JSON.stringify({ v: 1, repo: 'acme/app', exempt: true, paths: Array.from({ length: 12 }, (_, i) => 'docs/part-' + i + '/**'), labels: [], detail: '« ok », 2026-11-19', session: 's', at: '2026-11-19T09:00:00Z' })
   const { clock, state } = await started($, on, { pulls: pullWith([]), viewer: 'operator', files: { [EXEMPTION]: long } })

@@ -1,7 +1,7 @@
 // When a pull request needs no E2E record: files that hold no runtime, and a repository's standing exemption.
 import { expect, test } from 'claude-code/testing'
 import {
-  covers, coversReview, expired, expiryLine, exemptionLine, isExpiryLine, isUncoveredLine, exemptionPath, globMatches, isInstant, isRepoName, outsidePaths, parseExcepted, parseExemption,
+  covers, coversReview, expired, expiryLine, exemptionLine, isExpiryLine, isUncoveredLine, exemptionPath, globMatches, isInstant, isRepoName, lanePath, outsidePaths, parseExcepted, parseExemption,
   parsePrFiles, runtimeFiles, uncoveredLine, type Exemption,
 } from './e2e-scope.ts'
 
@@ -146,10 +146,16 @@ test('an exemption file keeps the review it excuses, only as true, and a revocat
   expect(parseExemption({ ...LANE, exempt: false })).not.toHaveProperty('review')
 })
 
-test('the lines of an exemption that excuses the review say so, the one that ran out too', () => {
-  expect(exemptionLine(LANE)).toBe('Review and E2E exemption of acme/thing (paths webui/), 2026-11-13: no E2E on thing, 2026-11-13')
+test('a repository\'s lane with no review is a file of its own, beside its E2E exemption', () => {
+  expect(lanePath('/data', 'Acme/Thing')).toBe('/data/review-exempt/acme/thing.json')
+  expect(exemptionPath('/data', 'Acme/Thing')).toBe('/data/e2e-exempt/acme/thing.json')
+  expect(() => lanePath('/data', '../x')).toThrow('no repository named')
+})
+
+test('the lines of a lane with no review name it apart from the E2E exemption, the one that ran out too', () => {
+  expect(exemptionLine(LANE)).toBe('Review exemption of acme/thing (paths webui/), 2026-11-13: no E2E on thing, 2026-11-13')
   const limited = { ...LANE, until: '2026-11-15T22:00:00Z' }
-  expect(expiryLine(limited)).toBe('Review and E2E exemption of acme/thing expired at 2026-11-15T22:00:00Z: it no longer excuses the review or E2E')
+  expect(expiryLine(limited)).toBe('Review exemption of acme/thing expired at 2026-11-15T22:00:00Z: it no longer excuses the review or E2E')
   expect(isExpiryLine(expiryLine(limited))).toBe(true)
   expect(isExpiryLine(exemptionLine(limited))).toBe(false)
 })
@@ -207,7 +213,7 @@ test('the review is excused only where every rule given holds, and the first tha
 
 test('the line of a review the exemption does not stand for says why, and is told from the others', () => {
   const line = uncoveredLine(LANE, 'outside its paths, src/a.py')
-  expect(line).toBe('Review and E2E exemption of acme/thing does not cover its review: outside its paths, src/a.py')
+  expect(line).toBe('Review exemption of acme/thing does not cover its review: outside its paths, src/a.py')
   expect(isUncoveredLine(line)).toBe(true)
   expect(isUncoveredLine(exemptionLine(LANE))).toBe(false)
   expect(isUncoveredLine('review: no record at 0123456')).toBe(false)

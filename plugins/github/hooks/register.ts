@@ -14,7 +14,7 @@ import { FORGE, forgeContext, parseRecordStatus, type ForgePost } from '../core/
 import { FORGE_SESSION, forgeSync, POSTS_PER_TICK, supersededTests } from './forge-sync.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../core/readiness.ts'
 import {
-  covers, EXEMPT_DIR, expired, expiryLine, exemptionLine, exemptionPath, isExpiryLine, isInstant, isRepoName, isRepoPath, isUncoveredLine, coversReview, parseExcepted, parseExemption,
+  covers, EXEMPT_DIR, expired, expiryLine, exemptionLine, exemptionPath, isExpiryLine, isInstant, isRepoName, isRepoPath, isUncoveredLine, coversReview, LANE_DIR, lanePath, parseExcepted, parseExemption,
   parsePrFiles, runtimeFiles, uncoveredLine, type Exemption, type PrFile, type ReviewCover,
 } from './e2e-scope.ts'
 import { parsePlan, PLAN_DIR, PLAN_WRITER, planExcuses, needText, planInput, planPath, planText, WAIVED, type CheckPlan, type Excused } from './check-plan.ts'
@@ -303,8 +303,8 @@ export const AUTO_MERGE_FILE = 'auto-merge.json'
 const AUTO_MERGE_PATH = /\/\.claude\/plugins\/data\/[^/]+\/auto-merge\.json$/
 // The deploy list, beside it.
 const AUTO_DEPLOY_PATH = /\/\.claude\/plugins\/data\/[^/]+\/auto-deploy\.json$/
-// The E2E exemptions, one file per repository, and the check plans, one per pull request, below these directories of the data directory.
-const GUARDED_DIRS = '(' + EXEMPT_DIR + '|' + PLAN_DIR + ')'
+// The E2E exemptions and the lanes with no review, one file per repository each, and the check plans, one per pull request, below these directories of the data directory.
+const GUARDED_DIRS = '(' + EXEMPT_DIR + '|' + LANE_DIR + '|' + PLAN_DIR + ')'
 const ANY_EXEMPT_PATH = new RegExp('/\\.claude/plugins/data/[^/]+/' + GUARDED_DIRS + '/')
 export const PLAN_REFUSAL = 'github: a check plan is written by ' + PLAN_WRITER.tool + ', from an orchestrator session.'
 
@@ -1125,17 +1125,29 @@ async function prFiles($: Mod, repo: string, pr: number): Promise<PrFile[]> {
 }
 
 // The repository's exemption file as it stands, or undefined when there is none or it cannot be read.
-async function readExemption($: Mod, repo: string): Promise<Exemption | undefined> {
+async function readExemption($: Mod, repo: string, pathOf: (dir: string, repo: string) => string = exemptionPath): Promise<Exemption | undefined> {
   try {
     const dir = await dataDir($)
     if (!dir) return undefined
-    const path = exemptionPath(dir, repo)
+    const path = pathOf(dir, repo)
     if (!(await $.fs.exists(path))) return undefined
     return parseExemption(JSON.parse(String(await $.fs.read(path))))
   } catch {
     return undefined
   }
 }
+
+// The repository's lane with no review as its own file holds it, or undefined: none, unread, or one that stands without
+// saying it excuses the review (no lane). The review is read here alone: an E2E exemption's file excuses none.
+async function readLane($: Mod, repo: string): Promise<Exemption | undefined> {
+  const lane = await readExemption($, repo, lanePath)
+  return lane && (!lane.exempt || lane.review === true) ? lane : undefined
+}
+
+// What stands for a repository's pull requests: its E2E exemption and its lane with no review, each a file of its own.
+type Standing = { exemption: Exemption | undefined; lane: Exemption | undefined }
+const NO_STANDING: Standing = { exemption: undefined, lane: undefined }
+const readStanding = async ($: Mod, repo: string): Promise<Standing> => ({ exemption: await readExemption($, repo), lane: await readLane($, repo) })
 
 // Whether an exemption with an expiry has run out on the module's clock. A clock that cannot be read runs it out
 // (the exemption the operator limited excuses only while it is known to stand).
@@ -1188,48 +1200,57 @@ async function reviewCoverOf($: Mod, gate: Gate, exemption: Exemption, files: Pr
 /*
  * What stands for a pull request's records, and what the gate says beside those it still misses.
  * excused: the kinds that stand without a record at the head: those the plan excuses, E2E under the operator's exemption,
- *   the review too when that exemption excuses it (`review`, every rule it gives: coversReview) and the pull request
- *   has no check plan, and the review and the E2E of a pull request in the light lane. Any doubt (an exemption file, a
- *   list of files or an exception list that cannot be read) covers nothing: the records are asked as before.
- * ranOut: the repository's exemption, past the operator's limit. planned: the pull request has a check plan.
- * uncovered: the line saying why an exemption that excuses the review does not stand for this one.
+ *   the review and E2E under his lane with no review (every rule it gives: coversReview) when the pull request has no
+ *   check plan, and the review and the E2E of a pull request in the light lane. Any doubt (a file, a list of files or
+ *   an exception list that cannot be read) covers nothing: the records are asked as before.
+ * ranOut: the exemption and the lane past the operator's limit. planned: the pull request has a check plan.
+ * uncovered: the line saying why the lane does not stand for this one.
  */
-type Lane = { excused: Excused; planned: boolean; ranOut?: Exemption; uncovered?: string }
+type Lane = { excused: Excused; planned: boolean; ranOut: Standing; uncovered?: string }
 
 async function laneOf($: Mod, gate: Gate): Promise<Lane> {
-  const exemption = await readExemption($, gate.repo)
-  const ranOut = exemption?.exempt === true && (await runOut($, exemption))
-  const standing = exemption?.exempt === true && !ranOut ? exemption : undefined
+  const held = await readStanding($, gate.repo)
+  const exemptionOut = held.exemption?.exempt === true && (await runOut($, held.exemption))
+  const laneOut = held.lane?.exempt === true && (await runOut($, held.lane))
+  const standing = held.exemption?.exempt === true && !exemptionOut ? held.exemption : undefined
+  const lane = held.lane?.exempt === true && !laneOut ? held.lane : undefined
   let files: PrFile[] | undefined
-  if (standing && (standing.paths.length > 0 || standing.except_file !== undefined)) files = await prFiles($, gate.repo, Number(gate.pr)).catch(() => undefined)
+  if ((standing && standing.paths.length > 0) || (lane && (lane.paths.length > 0 || lane.except_file !== undefined))) {
+    files = await prFiles($, gate.repo, Number(gate.pr)).catch(() => undefined)
+  }
   const line = standing && covers(standing, gate.labels, files) ? exemptionLine(standing) : undefined
   const plan = await readPlan($, gate.repo, Number(gate.pr))
-  // A check plan states the review it wants: the exemption stands for none it planned.
-  const review = standing?.review && !plan ? await reviewCoverOf($, gate, standing, files) : undefined
+  // A check plan states the review it wants: the lane stands for none it planned.
+  const review = lane && !plan ? await reviewCoverOf($, gate, lane, files) : undefined
+  const laneLine = lane && review?.excused ? exemptionLine(lane) : undefined
   return {
     excused: {
       ...lightExcuses(plan !== undefined, gate, await lightCiOffOf($, gate)),
+      // A pull request of the lane owes green CI alone; the E2E exemption, where it covers, names its own line.
+      ...(laneLine ? { review: laneLine, e2e: laneLine } : {}),
       ...(line ? { e2e: line } : {}),
-      ...(standing && review?.excused ? { review: exemptionLine(standing) } : {}),
       ...planExcuses(plan),
     },
     planned: plan !== undefined,
-    ...(exemption && ranOut ? { ranOut: exemption } : {}),
-    ...(standing && review && !review.excused && review.why !== undefined ? { uncovered: uncoveredLine(standing, review.why) } : {}),
+    ranOut: { exemption: exemptionOut ? held.exemption : undefined, lane: laneOut ? held.lane : undefined },
+    ...(lane && review && !review.excused && review.why !== undefined ? { uncovered: uncoveredLine(lane, review.why) } : {}),
   }
 }
 
-// What a pull request misses, and one line more beside a record the exemption would have stood for:
-// - the exemption ran out while its E2E record is missing, or its review record when it excused the review: the
-//   operator's limit is why it no longer stands. A rule by labels the pull request does not carry, or a run that
-//   failed, was never the exemption's to excuse: no line. A rule by paths is not read here, the line stays.
-// - its review record is missing and an exemption that excuses the review does not stand for it: the line says why.
+// What a pull request misses, and a line more beside a record the exemption or the lane would have stood for:
+// - its review record is missing and the lane does not stand for it: the line says why;
+// - the E2E exemption ran out while its E2E record is missing, or the lane while its review or E2E record is and it has
+//   no check plan: the operator's limit is why it no longer stands. A rule by labels the pull request does not carry,
+//   or a run that failed, was never theirs to excuse: no line. A rule by paths is not read here, the line stays.
 function missingWithLane(gate: Gate, missing: string[], lane: Lane): string[] {
   const lacks = (kind: string) => missing.some((item) => item.startsWith(kind + ': no record'))
-  if (lane.uncovered !== undefined && lacks('review')) return [...missing, lane.uncovered]
-  const exemption = lane.ranOut
-  if (!exemption || !(lacks('e2e') || (exemption.review === true && !lane.planned && lacks('review')))) return missing
-  return exemption.paths.length > 0 || covers(exemption, gate.labels, undefined) ? [...missing, expiryLine(exemption)] : missing
+  const carries = (labels: readonly string[]) => labels.some((label) => gate.labels.some((carried) => carried.toLowerCase() === label.toLowerCase()))
+  const out = [...missing]
+  if (lane.uncovered !== undefined && lacks('review')) out.push(lane.uncovered)
+  const { exemption, lane: gone } = lane.ranOut
+  if (exemption && lacks('e2e') && (exemption.paths.length > 0 || covers(exemption, gate.labels, undefined))) out.push(expiryLine(exemption))
+  if (gone && !lane.planned && (lacks('review') || lacks('e2e')) && (gone.labels.length === 0 || carries(gone.labels))) out.push(expiryLine(gone))
+  return out.length > missing.length ? out : missing
 }
 
 type Readiness = { gate?: Gate; missing: string[]; carried?: Carried[]; error?: string }
@@ -1369,7 +1390,7 @@ async function noteMarker($: Mod, rec: Reconciler, kind: Marker, repo: string, a
 }
 
 // Whether the forge, read now, holds nothing the other machine wrote at the head that this machine lacks (forge-sync.ts: no record,
-// plan or exemption to import): the Not Ready that pull request carries then rests on no record anywhere, and the gate judges the
+// plan, exemption or lane to import): the Not Ready that pull request carries then rests on no record anywhere, and the gate judges the
 // records this machine holds. Anything the read cannot settle (no listing, no account, another head, unreadable records) is no.
 async function forgeBringsNothing($: Mod, repo: string, pr: number, head: string): Promise<boolean> {
   try {
@@ -1382,9 +1403,9 @@ async function forgeBringsNothing($: Mod, repo: string, pr: number, head: string
     const records = await recordsAt($, root, repo, head)
     if (records === undefined) return false
     const sync = forgeSync({
-      repo, statuses: row.statuses, viewer: listing.viewer, records, plan: await readPlan($, repo, pr), exemption: await readExemption($, repo), listedAt: at,
+      repo, statuses: row.statuses, viewer: listing.viewer, records, plan: await readPlan($, repo, pr), ...(await readStanding($, repo)), listedAt: at,
     })
-    return sync.records.length === 0 && sync.plan === undefined && sync.exemption === undefined && sync.unposted.length === 0
+    return sync.records.length === 0 && sync.plan === undefined && sync.exemption === undefined && sync.lane === undefined && sync.unposted.length === 0
   } catch {
     return false
   }
@@ -1646,13 +1667,14 @@ async function followedRepos($: Mod, config: string, root: string, now: number):
   return reconciledRepos(records, prFileRepos((await textOf($, prFilePath(data))) ?? ''), now)
 }
 
-// What the gate reads on this machine for a pull request: its head's records directory, its plan, its repository's exemption.
-async function localOf($: Mod, root: string, data: string, repo: string, row: ListedPr, exemption: Exemption | undefined): Promise<Local> {
+// What the gate reads on this machine for a pull request: its head's records directory, its plan, its repository's exemption and lane.
+async function localOf($: Mod, root: string, data: string, repo: string, row: ListedPr, held: Standing): Promise<Local> {
   return {
     records: await mtimeOf($, root + '/' + repo + '/' + row.head),
     plan: data ? await mtimeOf($, planPath(data, repo, row.number)) : 0,
     exemption: data ? await mtimeOf($, exemptionPath(data, repo)) : 0,
-    expired: exemption !== undefined && (await runOut($, exemption)),
+    lane: data ? await mtimeOf($, lanePath(data, repo)) : 0,
+    expired: (held.exemption !== undefined && (await runOut($, held.exemption))) || (held.lane !== undefined && (await runOut($, held.lane))),
   }
 }
 
@@ -1876,7 +1898,7 @@ async function holdLease($: Mod, rec: Reconciler, io: ReturnType<typeof journalI
 // What a head holds that is not on the forge yet, as the text a held move compares (the same copies missing, the same hold).
 const unpublishedKey = (posts: readonly ForgePost[] | undefined): string => (posts ?? []).map((post) => post.name + ' ' + post.state).join(',')
 
-// The copies a move waits for: Ready, the head's plan and exemption (the other machine judges on the forge's); Not Ready, none.
+// The copies a move waits for: Ready, the head's plan, exemption and lane (the other machine judges on the forge's); Not Ready, none.
 const awaited = (posts: readonly ForgePost[], move: LabelMove): ForgePost[] => (move === 'ready' ? [...posts] : [])
 
 // The gate on one pull request whose fingerprint changed, its reading kept.
@@ -1894,7 +1916,7 @@ async function reconcilePr(
   const watch: Watch = {
     session: rec.session,
     copies: (gate, move) => {
-      // The plan and the exemption the move rests on reach the forge first: the other machine reads them there, not the label.
+      // The plan, the exemption and the lane the move rests on reach the forge first: the other machine reads them there, not the label.
       const missingCopies = awaited(rec.unpublished.get(id) ?? [], move)
       if (missingCopies.length > 0 && at.now < since + PUBLISH_WAIT_MS) {
         waiting.until = since + PUBLISH_WAIT_MS
@@ -2060,13 +2082,13 @@ async function carriedElsewhere($: Mod, rec: Reconciler, root: string, repo: str
 
 /*
  * Copies one head between this machine and the forge (forge-sync.ts): the newer copies the forge holds of its records,
- * its plan and its repository's exemption are written here, and the plan and the exemption this machine holds newer are
+ * its plan and its repository's exemption and lane are written here, and those of the three this machine holds newer are
  * posted, the beat's `budget` of posts at most (a record's status is posted by its tool, before the record is written). Nothing is done again while what it read is unchanged, nor before RETRY_MS after a
  * failure. Whether it wrote something here.
  */
 async function syncForge(
   $: Mod, rec: Reconciler, at: { root: string; data: string; now: number }, repo: string, listed: Listed, row: ListedPr,
-  exemption: Exemption | undefined, budget: { posts: number },
+  held: Standing, budget: { posts: number },
 ): Promise<{ wrote: boolean; ok: boolean; imported: boolean }> {
   const viewer = listed.viewer
   const id = repo + '#' + row.number
@@ -2075,8 +2097,8 @@ async function syncForge(
     // Nothing is imported: the listing carries no statuses, or no account says whose they are, so no listing counts.
     return { wrote: false, ok: true, imported: false }
   }
-  const local = await localOf($, at.root, at.data, repo, row, exemption)
-  const key = JSON.stringify([row.head, row.statuses, local.records, local.plan, local.exemption])
+  const local = await localOf($, at.root, at.data, repo, row, held)
+  const key = JSON.stringify([row.head, row.statuses, local.records, local.plan, local.exemption, local.lane])
   const last = rec.synced.get(id)
   if (last?.key === key && (last.ok || at.now - last.at < RETRY_MS)) return { wrote: false, ok: last.ok, imported: last.imported }
   const records = await recordsAt($, at.root, repo, row.head)
@@ -2086,7 +2108,8 @@ async function syncForge(
     return { wrote: false, ok: false, imported: false }
   }
   const plan = at.data ? await readPlan($, repo, row.number) : undefined
-  const sync = forgeSync({ repo, statuses: row.statuses, viewer, records, plan, exemption: at.data ? exemption : undefined, listedAt: listed.listedAt })
+  const sync = forgeSync({ repo, statuses: row.statuses, viewer, records, plan, ...(at.data ? held : NO_STANDING), listedAt: listed.listedAt })
+  const wrote = sync.records.length > 0 || sync.plan !== undefined || sync.exemption !== undefined || sync.lane !== undefined
   // ok: nothing failed; imported: what the forge holds was copied here (a refused post or a spent budget leaves it so).
   let ok = true
   let imported = true
@@ -2102,10 +2125,11 @@ async function syncForge(
       sayOnce($, rec, 'github: the reconciler could not copy ' + forgeContext(copy.kind) + ' of ' + id + ' from the forge: ' + (String(run.stderr ?? '').trim() || 'exit ' + run.exitCode), 'copy ' + id + ' ' + copy.kind, await sinkOf($, rec, row.head))
     } else rec.told.delete('copy ' + id + ' ' + copy.kind)
   }
-  // The plan and the exemption are written as their tools write them, under the list's lock.
+  // The plan, the exemption and the lane are written as their tools write them, under the list's lock.
   const copies: Array<{ what: string; path: string; body: object }> = []
   if (sync.plan && at.data) copies.push({ what: 'readiness/plan', path: planPath(at.data, repo, row.number), body: { v: 1, repo: repo.toLowerCase(), pr: row.number, ...sync.plan.checks, at: sync.plan.at } })
   if (sync.exemption && at.data) copies.push({ what: 'readiness/exemption', path: exemptionPath(at.data, repo), body: sync.exemption })
+  if (sync.lane && at.data) copies.push({ what: 'readiness/lane', path: lanePath(at.data, repo), body: sync.lane })
   for (const copy of copies) {
     try {
       await withListLock($, copy.path, () => writeAutoMerge($, copy.path, JSON.stringify(copy.body, null, 2) + '\n'))
@@ -2118,7 +2142,7 @@ async function syncForge(
     rec.told.delete('copy ' + id + ' ' + copy.what)
   }
   for (const line of sync.unposted) sayOnce($, rec, line)
-  // The plan or the exemption this head holds that is not on the forge when the beat ends: a Ready that rests on it waits (reconcilePr).
+  // The plan, the exemption or the lane this head holds that is not on the forge when the beat ends: a Ready that rests on it waits (reconcilePr).
   const pending: ForgePost[] = []
   for (const [done, post] of sync.posts.entries()) {
     if (budget.posts >= POSTS_PER_TICK) {
@@ -2133,7 +2157,7 @@ async function syncForge(
       // A refusal that will not change: this repository is read-only, nothing more is listed or posted to it.
       dropArchived(rec, repo)
       sayOnce($, rec, 'github: the reconciler stops on ' + repo + ', which is archived (read-only): ' + failed, 'archived ' + repo)
-      return { wrote: sync.records.length > 0 || sync.plan !== undefined || sync.exemption !== undefined, ok: false, imported: false }
+      return { wrote, ok: false, imported: false }
     }
     if (failed) {
       ok = false
@@ -2149,7 +2173,7 @@ async function syncForge(
   // A budget spent leaves the rest to the next beat at once; a failure, to RETRY_MS later.
   if (ok || budget.posts < POSTS_PER_TICK) rec.synced.set(id, { key, at: at.now, ok, imported })
   else rec.synced.delete(id)
-  return { wrote: sync.records.length > 0 || sync.plan !== undefined || sync.exemption !== undefined, ok, imported }
+  return { wrote, ok, imported }
 }
 
 async function reconcileTick($: Mod): Promise<void> {
@@ -2201,12 +2225,12 @@ async function reconcileTick($: Mod): Promise<void> {
       const { rows } = entry
       if (listed.has(repo)) await dropClosed($, rec, config, repo, rows)
       // The forge's copies first, so the gate reads the same truth on both machines.
-      let copied = data ? await readExemption($, repo) : undefined
+      let copied = data ? await readStanding($, repo) : NO_STANDING
       let imported = entry.viewer !== undefined
       for (const row of rows) {
         const synced = await syncForge($, rec, at, repo, entry, row, copied, budget)
         if (!synced.imported) imported = false
-        if (synced.wrote) copied = data ? await readExemption($, repo) : undefined
+        if (synced.wrote) copied = data ? await readStanding($, repo) : NO_STANDING
       }
       // A repository found archived by a refused post leaves no marker: it is no longer followed.
       if (rec.archived.has(repo)) continue
@@ -2216,10 +2240,10 @@ async function reconcileTick($: Mod): Promise<void> {
         entry.kept = told
         await noteMarker($, rec, imported ? 'listed' : 'failing', repo, entry.listedAt)
       }
-      const exemption = data ? await readExemption($, repo) : undefined
+      const stands = data ? await readStanding($, repo) : NO_STANDING
       for (const row of rows) {
         const key = repo + '#' + row.number
-        const local = await localOf($, root, data, repo, row, exemption)
+        const local = await localOf($, root, data, repo, row, stands)
         const fingerprint = fingerprintOf(row, local)
         if (!rec.kept.has(key)) {
           const reading = parseReconcile((await textOf($, reconcilePath(config, repo, row.number))) ?? '')
@@ -3070,10 +3094,13 @@ async function notHisAnswer($: Mod, id: string): Promise<string | undefined> {
   return 'this machine holds no such question'
 }
 
-// The record tool's {repo, exempt, detail, paths?, labels?, until?, review?, question?, except_file?}: the operator exempts a
-// repository's pull requests from E2E (all, or those a rule names), from the review too with `review` (green CI is
-// then enough for those every rule holds for, less the files its exception list names; it rests on `question`, one he
-// answered himself), or revokes it, in their words.
+/*
+ * The record tool's {repo, exempt, detail, paths?, labels?, until?, review?, question?, except_file?}, two objects of a
+ * repository, each a file of its own, and a call writes one and leaves the other as it is:
+ * - without `review`, its E2E exemption (all its pull requests, or those a rule names), or its revocation, in his words;
+ * - with `review`, its lane with no review: green CI is enough for the pull requests every rule holds for, less the
+ *   files its exception list names; it rests on `question`, one he answered himself. Its revocation rests on his words.
+ */
 async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answer> {
   if (typeof e['exempt'] !== 'boolean') return { deny: 'github: an E2E exemption says in or out: {"exempt": true} or {"exempt": false}' }
   const repo = await targetRepo($, { repo: e['repo'], args: {} })
@@ -3093,21 +3120,24 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
     if (!(Date.parse(until) > now)) return { deny: 'github: "until" ' + until + ' is already past: an exemption that ends before it begins exempts nothing.' }
   }
   const review: unknown = e['review'] ?? undefined
-  if (review !== undefined && typeof review !== 'boolean') return { deny: 'github: "review" is true to exempt from the review too, or left out.' }
-  if (review === true && !e['exempt']) return { deny: 'github: an E2E exemption is revoked with no "review": revoking it ends what it excused, the review included.' }
-  if (review === true && paths.length === 0 && labels.length === 0) return { deny: 'github: an exemption from the review names its scope: "paths", "labels" or both.' }
+  if (review !== undefined && typeof review !== 'boolean') return { deny: 'github: "review" is true for the lane with no review, or left out for the E2E exemption.' }
+  const exempt: boolean = e['exempt']
+  // The lane with no review, granted or revoked; else the E2E exemption.
+  const lane = review === true
+  const granted = lane && exempt
+  if (granted && paths.length === 0 && labels.length === 0) return { deny: 'github: an exemption from the review names its scope: "paths", "labels" or both.' }
   const list: unknown = e['except_file'] ?? undefined
-  if (list !== undefined && review !== true) return { deny: 'github: "except_file" goes with "review": true, the lane it leaves files out of.' }
+  if (list !== undefined && !granted) return { deny: 'github: "except_file" goes with "review": true, the lane it leaves files out of.' }
   if (list !== undefined && (typeof list !== 'string' || !isRepoPath(list))) return { deny: 'github: "except_file" is the path of a file in the repository, read on the base branch: .github/lane-except.txt' }
   const question: unknown = e['question'] ?? undefined
-  if (review === true) {
+  if (granted) {
     if (typeof question !== 'string' || !QUESTION_ID.test(question)) {
       return { deny: 'github: an exemption from the review rests on his own answer to a question asked with ask: {"question": "<its id>"}.' }
     }
     const not = await notHisAnswer($, question)
     if (not !== undefined) return { deny: 'github: question ' + question + ' is no answer of his an exemption from the review rests on: ' + not + '.' }
   }
-  const refused = quotedWordsRefusal('an E2E exemption', detail)
+  const refused = quotedWordsRefusal(lane ? 'an exemption from the review' : 'an E2E exemption', detail)
   if (refused) return await refuse($, REFUSED.recordUnquoted, refused, { repo })
   const dir = await dataDir($)
   if (!dir) return { result: 'github: the plugin has no data directory: neither CLAUDE_PLUGIN_DATA nor HOME is set', isError: true }
@@ -3117,25 +3147,24 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
   } catch {
     // Written without it.
   }
-  const exempt: boolean = e['exempt']
   const kept = exempt ? { paths: paths.map((p: string) => p.trim()), labels: labels.map((l: string) => l.trim()) } : { paths: [], labels: [] }
   const body = {
     v: 1, repo: repo.toLowerCase(), exempt, ...kept, detail, session, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
-    ...(until === undefined ? {} : { until }), ...(review === true ? { review, question, ...(list === undefined ? {} : { except_file: list }) } : {}),
+    ...(until === undefined ? {} : { until }), ...(granted ? { review: true, question, ...(list === undefined ? {} : { except_file: list }) } : {}),
   }
-  const path = exemptionPath(dir, repo)
+  const path = lane ? lanePath(dir, repo) : exemptionPath(dir, repo)
   await withListLock($, path, () => writeAutoMerge($, path, JSON.stringify(body, null, 2) + '\n'))
-  if (!exempt) return { result: 'github: ' + repo + ' no longer exempt from E2E' }
+  if (!exempt) return { result: 'github: ' + repo + (lane ? ' has no lane with no review any more; its E2E exemption is as it was' : ' no longer exempt from E2E') }
   const rules = [
     ...(kept.labels.length > 0 ? ['carrying ' + kept.labels.join(' or ')] : []),
     ...(kept.paths.length > 0 ? ['whose files all match ' + kept.paths.join(' or ')] : []),
   ]
-  if (review === true) {
-    // Every rule holds for the review; one is enough for E2E.
+  if (lane) {
+    // Every rule holds for the lane, where one is enough for the E2E exemption, which this call leaves as it is.
     return {
-      result: 'github: ' + repo + ' exempt from the review for its pull requests ' + rules.join(' and ') + ', a title that opens a feature aside'
-        + (list === undefined ? '' : ', and the files ' + list + ' names on the base branch') + '; from E2E for those ' + rules.join(' or ')
-        + (until === undefined ? '' : '; until ' + until) + ', on his answer to ' + String(question),
+      result: 'github: ' + repo + ' exempt from the review and E2E for its pull requests ' + rules.join(' and ') + ', a title that opens a feature aside'
+        + (list === undefined ? '' : ', and the files ' + list + ' names on the base branch') + (until === undefined ? '' : '; until ' + until)
+        + ', on his answer to ' + String(question) + '; its E2E exemption is as it was',
     }
   }
   return { result: 'github: ' + repo + ' exempt from E2E for ' + (rules.length > 0 ? 'its pull requests ' + rules.join(' or ') : 'all its pull requests') + (until === undefined ? '' : ' until ' + until) }
@@ -3750,7 +3779,7 @@ export function register(on: On<Mod>): void {
             paths: { type: 'array', items: { type: 'string' }, description: 'exempt only pull requests whose files all match these globs' },
             labels: { type: 'array', items: { type: 'string' }, description: 'exempt only pull requests carrying one of these labels' },
             until: { type: 'string', description: 'the exemption ends at this instant, ISO UTC to the second (2026-11-15T22:00:00Z)' },
-            review: { type: 'boolean', description: 'true: the exemption excuses the review too where every rule given holds, green CI is enough' },
+            review: { type: 'boolean', description: 'true: the lane with no review, a file apart; where every rule given holds, green CI is enough' },
             question: { type: 'string', description: 'with review: the id of the question asked with ask that he answered himself' },
             except_file: { type: 'string', description: 'with review: a repository file of globs, read on the base branch, whose files keep their review' },
             plan: {
@@ -3882,7 +3911,7 @@ export function register(on: On<Mod>): void {
       if ((data && path === normalise(data + '/' + AUTO_DEPLOY_FILE)) || AUTO_DEPLOY_PATH.test(path)) {
         return await refuse($, REFUSED.autoDeployList, AUTO_DEPLOY_REFUSAL, await refusedAt($))
       }
-      if ((data && [EXEMPT_DIR, PLAN_DIR].some((dir) => path.startsWith(normalise(data + '/' + dir) + '/'))) || ANY_EXEMPT_PATH.test(path)) {
+      if ((data && [EXEMPT_DIR, LANE_DIR, PLAN_DIR].some((dir) => path.startsWith(normalise(data + '/' + dir) + '/'))) || ANY_EXEMPT_PATH.test(path)) {
         await observed($, OBSERVED.exemption, await refusedAt($))
       }
       return next(e)

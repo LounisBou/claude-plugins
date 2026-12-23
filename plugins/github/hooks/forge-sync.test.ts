@@ -1,11 +1,11 @@
 // What the reconciler copies between the machine and the forge at a head: the newer side wins, for each record kind,
-// the check plan and the exemption, a record's status posted by its tool alone, and only the operator's own statuses are read.
+// the check plan, the exemption and the lane with no review, a record's status posted by its tool alone, and only the operator's own statuses are read.
 import { expect, test } from 'claude-code/testing'
 import type { ForgeStatus } from '../core/forge-status.ts'
 import { parsePrRecord, type PrRecord } from '../core/pr-record.ts'
 import { parsePlan, type CheckPlan } from './check-plan.ts'
 import { parseExemption, type Exemption } from './e2e-scope.ts'
-import { AHEAD_MS, exemptionBody, exemptionFromBody, forgeSync, planBody, planFromBody, type ForgeSides } from './forge-sync.ts'
+import { AHEAD_MS, exemptionBody, exemptionFromBody, forgeSync, laneBody, laneFromBody, planBody, planFromBody, type ForgeSides } from './forge-sync.ts'
 
 const HEAD = 'a'.repeat(40)
 const T = '2026-11-19T10:00:00Z'
@@ -111,21 +111,49 @@ test('the exemption travels as its rules and its end, a revocation too, and one 
   expect(copied).toEqual({ v: 1, repo: 'acme/app', exempt: true, paths: ['docs/**'], labels: [], detail: 'copied from the forge, posted by operator', session: 'forge', at: LATER, until: '2026-12-01T00:00:00Z' })
   expect(exemptionFromBody('{"e":"yes"}', 'acme/app', LATER, 'operator')).toBeUndefined()
   expect(exemptionFromBody('not json', 'acme/app', LATER, 'operator')).toBeUndefined()
-  // The review it excuses travels as `r`; a body without it reads as before, one where it is not true as none.
-  const lane = exemptionBody(exemption({ review: true }))
-  expect(lane).toBe('{"e":true,"p":["docs/**"],"l":[],"r":true}')
-  expect(exemptionFromBody(lane, 'acme/app', LATER, 'operator')?.review).toBe(true)
-  expect(copied).not.toHaveProperty('review')
-  expect(exemptionFromBody('{"e":true,"p":[],"l":[],"r":"yes"}', 'acme/app', LATER, 'operator')).toBeUndefined()
-  // Its exception list travels as `x`, and is none without the review.
-  const listed = exemptionBody(exemption({ review: true, except_file: '.github/lane.txt' }))
-  expect(listed).toBe('{"e":true,"p":["docs/**"],"l":[],"r":true,"x":".github/lane.txt"}')
-  expect(exemptionFromBody(listed, 'acme/app', LATER, 'operator')).toMatchObject({ review: true, except_file: '.github/lane.txt' })
-  expect(exemptionFromBody('{"e":true,"p":[],"l":[],"x":".github/lane.txt"}', 'acme/app', LATER, 'operator')).toBeUndefined()
+  // An E2E exemption's body carries neither the review nor an exception list: those are the lane's.
+  expect(exemptionBody(exemption({ review: true, except_file: '.github/lane.txt' }))).toBe('{"e":true,"p":["docs/**"],"l":[]}')
+  expect(exemptionFromBody('{"e":true,"p":[],"l":[],"r":true,"x":".github/lane.txt"}', 'acme/app', LATER, 'operator')).toEqual({ v: 1, repo: 'acme/app', exempt: true, paths: [], labels: [], detail: 'copied from the forge, posted by operator', session: 'forge', at: LATER })
   const revoked = status('readiness/exemption', 'success', 'v1 ' + LATER + ' {"e":false,"p":[],"l":[]}')
   expect(forgeSync(sides({ statuses: [revoked], exemption: exemption() })).exemption?.exempt).toBe(false)
   expect(forgeSync(sides({ exemption: exemption() })).posts.map((post) => post.name)).toEqual(['exemption'])
   const long = forgeSync(sides({ exemption: exemption({ paths: ['x'.repeat(150)] }) }))
   expect(long.posts).toEqual([])
   expect(long.unposted[0]).toContain('too long for the forge')
+})
+
+test('the lane with no review travels as a status of its own, beside the E2E exemption, each side\'s newer one kept', () => {
+  const lane = exemption({ paths: ['webui/**'], labels: ['screen-lane'], review: true, except_file: '.github/lane.txt' })
+  const body = laneBody(lane)
+  expect(body).toBe('{"e":true,"p":["webui/**"],"l":["screen-lane"],"r":true,"x":".github/lane.txt"}')
+  expect(laneFromBody(body, 'Acme/App', LATER, 'operator')).toEqual({
+    v: 1, repo: 'acme/app', exempt: true, paths: ['webui/**'], labels: ['screen-lane'], detail: 'copied from the forge, posted by operator', session: 'forge', at: LATER,
+    review: true, except_file: '.github/lane.txt',
+  })
+  // A body that stands without saying it excuses the review is no lane; a revoked one carries nothing more.
+  expect(laneFromBody('{"e":true,"p":["webui/**"],"l":[]}', 'acme/app', LATER, 'operator')).toBeUndefined()
+  expect(laneFromBody('{"e":true,"p":["webui/**"],"l":[],"r":"yes"}', 'acme/app', LATER, 'operator')).toBeUndefined()
+  expect(laneFromBody('not json', 'acme/app', LATER, 'operator')).toBeUndefined()
+  const revokedBody = laneBody({ ...lane, exempt: false, paths: [], labels: [] })
+  expect(laneFromBody('{"e":false,"p":[],"l":[]}', 'acme/app', LATER, 'operator')).toMatchObject({ exempt: false })
+  expect(laneFromBody('{"e":false,"p":[],"l":[]}', 'acme/app', LATER, 'operator')).not.toHaveProperty('review')
+  expect(revokedBody).toContain('"e":false')
+  // Both stand on this machine alone: both are posted, each under its own context.
+  const both = forgeSync(sides({ exemption: exemption(), lane }))
+  expect(both.posts.map((post) => post.name)).toEqual(['exemption', 'lane'])
+  expect(both.posts[1]?.description).toBe('v1 ' + T + ' ' + body)
+  // The forge's lane, newer, is imported and leaves the exemption this machine holds as it is; an older one is posted over.
+  const there = status('readiness/lane', 'success', 'v1 ' + LATER + ' ' + body)
+  const imported = forgeSync(sides({ statuses: [there], exemption: exemption(), lane: undefined }))
+  expect(imported.lane).toMatchObject({ review: true, paths: ['webui/**'], at: LATER })
+  expect(imported.exemption).toBeUndefined()
+  expect(imported.posts.map((post) => post.name)).toEqual(['exemption'])
+  expect(forgeSync(sides({ statuses: [there], lane: { ...lane, at: LATER } })).posts).toEqual([])
+  // A lane status is never read as the exemption, nor the exemption's as a lane.
+  const exemptThere = status('readiness/exemption', 'success', 'v1 ' + LATER + ' ' + body)
+  expect(forgeSync(sides({ statuses: [exemptThere] })).lane).toBeUndefined()
+  expect(forgeSync(sides({ statuses: [exemptThere] })).exemption).not.toHaveProperty('review')
+  const long = forgeSync(sides({ lane: { ...lane, paths: ['x'.repeat(150)] } }))
+  expect(long.posts).toEqual([])
+  expect(long.unposted[0]).toBe('github: the lane with no review of acme/app is too long for the forge (140 characters): the other machine does not see it')
 })

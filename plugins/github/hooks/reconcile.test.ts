@@ -45,7 +45,10 @@ test('the fingerprint changes with each input of the gate, and not with the labe
     fingerprintOf(row({ rollup: 'FAILURE' }), LOCAL), fingerprintOf(row({ labels: ['Ready'] }), LOCAL), fingerprintOf(row(), { ...LOCAL, records: 2 }),
     fingerprintOf(row({ mergeable: 'CONFLICTING' }), LOCAL), fingerprintOf(row({ mergeable: 'UNKNOWN' }), LOCAL), fingerprintOf(row({ mergeState: 'DIRTY' }), LOCAL),
     fingerprintOf(row(), { ...LOCAL, plan: 3 }), fingerprintOf(row(), { ...LOCAL, exemption: 4 }), fingerprintOf(row(), { ...LOCAL, expired: true }),
+    fingerprintOf(row(), { ...LOCAL, lane: 5 }),
   ]) expect(changed).not.toBe(base)
+  // A repository with no lane keeps the fingerprint it had before lanes had a file of their own.
+  expect(fingerprintOf(row(), { ...LOCAL, lane: 0 })).toBe(base)
 })
 
 test('a mergeability GitHub is still computing keeps the repository listed at the next beat, a settled one does not', () => {

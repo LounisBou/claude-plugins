@@ -1,6 +1,6 @@
 // What the reconciler copies between this machine and the forge at a pull request's head (core's forge-status.ts). A
 // record the forge holds that decides over this machine's (ready.ts supersedes) is imported here; for the check plan and
-// the repository's E2E exemption the newer side wins, imported here or posted. A record's status is posted by the tool
+// the repository's E2E exemption and its lane with no review the newer side wins, imported here or posted. A record's status is posted by the tool
 // that writes it, before the record is written, so a record is never posted here: when two posts of one kind land out
 // of order, the machine holding the later record keeps it and the other judges on the forge's. Only the statuses the
 // operator's account created are read. Pure: the module (register.ts) reads, writes and posts.
@@ -24,11 +24,12 @@ export const FORGE_SESSION = 'forge'
 // What the plan and the exemption read imported from the forge give in place of the words the forge does not keep.
 const COPIED = 'copied from the forge'
 
-/** What the reconciler does at one head: the records, the plan and the exemption to import, the plan and the exemption to post. */
+/** What the reconciler does at one head: the records, the plan, the exemption and the lane to import, the last three to post. */
 export type ForgeSync = {
   readonly records: ForgeRecord[]
   readonly plan?: { readonly checks: Checks; readonly at: string }
   readonly exemption?: Exemption
+  readonly lane?: Exemption
   readonly posts: ForgePost[]
   /** What cannot be copied, one line each. */
   readonly unposted: string[]
@@ -42,6 +43,8 @@ export type ForgeSides = {
   readonly records: readonly PrRecord[]
   readonly plan: CheckPlan | undefined
   readonly exemption: Exemption | undefined
+  /** The repository's lane with no review; left out, none. */
+  readonly lane?: Exemption | undefined
   readonly listedAt: number
 }
 
@@ -60,28 +63,49 @@ export function planFromBody(body: string): Checks | undefined {
   return typeof checks === 'string' ? undefined : checks
 }
 
-/** An exemption as its status's body: whether it stands, its rules, its end, whether it excuses the review too (`r`) and its exception list (`x`), as compact JSON. */
+/** An E2E exemption as its status's body: whether it stands, its rules and its end, as compact JSON. */
 export function exemptionBody(exemption: Exemption): string {
+  return JSON.stringify({ e: exemption.exempt, p: exemption.paths, l: exemption.labels, ...(exemption.until !== undefined ? { u: exemption.until } : {}) })
+}
+
+/** A lane with no review as its status's body: an exemption's, then that it excuses the review (`r`) and its exception list (`x`). */
+export function laneBody(lane: Exemption): string {
   return JSON.stringify({
-    e: exemption.exempt, p: exemption.paths, l: exemption.labels,
-    ...(exemption.until !== undefined ? { u: exemption.until } : {}), ...(exemption.review ? { r: true } : {}),
-    ...(exemption.except_file !== undefined ? { x: exemption.except_file } : {}),
+    e: lane.exempt, p: lane.paths, l: lane.labels, ...(lane.until !== undefined ? { u: lane.until } : {}),
+    ...(lane.review ? { r: true } : {}), ...(lane.except_file !== undefined ? { x: lane.except_file } : {}),
   })
 }
 
-/** The exemption a status's body gives for `repo`, made at `at`, or undefined when it is none. The operator's words stay on the machine that wrote them. */
-export function exemptionFromBody(body: string, repo: string, at: string, creator: string): Exemption | undefined {
+// The fields a status's body gives, or undefined when it is no object.
+function bodyFields(body: string): Record<string, unknown> | undefined {
   let raw: unknown
   try {
     raw = JSON.parse(body)
   } catch {
     return undefined
   }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const { e, p, l, u, r, x } = raw as Record<string, unknown>
+  return typeof raw !== 'object' || raw === null || Array.isArray(raw) ? undefined : raw as Record<string, unknown>
+}
+
+/** The E2E exemption a status's body gives for `repo`, made at `at`, or undefined when it is none. The operator's words stay on the machine that wrote them. */
+export function exemptionFromBody(body: string, repo: string, at: string, creator: string): Exemption | undefined {
+  const fields = bodyFields(body)
+  if (!fields) return undefined
+  const { e, p, l, u } = fields
+  return parseExemption({
+    v: 1, repo: repo.toLowerCase(), exempt: e, paths: p, labels: l, detail: COPIED + ', posted by ' + creator, session: FORGE_SESSION, at, ...(u !== undefined ? { until: u } : {}),
+  })
+}
+
+/** The lane a status's body gives for `repo`, made at `at`, or undefined when it is none: one that stands says it excuses the review. */
+export function laneFromBody(body: string, repo: string, at: string, creator: string): Exemption | undefined {
+  const fields = bodyFields(body)
+  if (!fields) return undefined
+  const { e, p, l, u, r, x } = fields
+  if (e === true && r !== true) return undefined
   return parseExemption({
     v: 1, repo: repo.toLowerCase(), exempt: e, paths: p, labels: l, detail: COPIED + ', posted by ' + creator, session: FORGE_SESSION, at,
-    ...(u !== undefined ? { until: u } : {}), ...(r !== undefined ? { review: r } : {}), ...(x !== undefined ? { except_file: x } : {}),
+    ...(u !== undefined ? { until: u } : {}), ...(e === true ? { review: true } : {}), ...(e === true && x !== undefined ? { except_file: x } : {}),
   })
 }
 
@@ -119,10 +143,10 @@ export function supersededTests(statuses: readonly ForgeStatus[], viewer: string
   return description ? { name: SCRIPTED.kind, state: FORGE.states.pass, description } : undefined
 }
 
-/** What to import and what to post at one head: the records of the forge that decide here, the newer side of the plan and the exemption. */
+/** What to import and what to post at one head: the records of the forge that decide here, the newer side of the plan, the exemption and the lane. */
 export function forgeSync(sides: ForgeSides): ForgeSync {
   const trusted = trustedStatuses(sides.statuses, sides.viewer)
-  const out: { records: ForgeRecord[]; plan?: NonNullable<ForgeSync['plan']>; exemption?: Exemption; posts: ForgePost[]; unposted: string[] } = { records: [], posts: [], unposted: [] }
+  const out: { records: ForgeRecord[]; plan?: NonNullable<ForgeSync['plan']>; exemption?: Exemption; lane?: Exemption; posts: ForgePost[]; unposted: string[] } = { records: [], posts: [], unposted: [] }
   // A status dated ahead of the listing would win over every copy made after it, on both machines: it is not read.
   const ahead = (name: ForgeName, at: string | undefined) => {
     if (at === undefined || Date.parse(at) <= sides.listedAt + AHEAD_MS) return false
@@ -146,16 +170,23 @@ export function forgeSync(sides: ForgeSides): ForgeSync {
     const description = forgeDescription(sides.plan.at, planBody(sides.plan))
     if (description) out.posts.push({ name: FORGE.plan, state: 'success', description })
   }
-  const exemptStatus = trusted.get(FORGE.exemption)
-  const exemptDescribed = exemptStatus ? parseForgeDescription(exemptStatus.description) : undefined
-  const exemptRead = exemptDescribed && !ahead(FORGE.exemption, exemptDescribed.at) ? exemptDescribed : undefined
-  const exemptThere = exemptRead && exemptStatus ? exemptionFromBody(exemptRead.body, sides.repo, exemptRead.at, exemptStatus.creator) : undefined
-  const exemptSide = newer(sides.exemption?.at, exemptThere?.at)
-  if (exemptSide === 'import' && exemptThere) out.exemption = exemptThere
-  if (exemptSide === 'post' && sides.exemption) {
-    const description = forgeDescription(sides.exemption.at, exemptionBody(sides.exemption))
-    if (description) out.posts.push({ name: FORGE.exemption, state: 'success', description })
-    else out.unposted.push('github: the E2E exemption of ' + sides.repo + ' is too long for the forge (' + FORGE.description_max + ' characters): the other machine does not see it')
+  // The E2E exemption and the lane with no review, each its own status: the newer side of each wins.
+  const standing = [
+    { name: FORGE.exemption, here: sides.exemption, read: exemptionFromBody, body: exemptionBody, said: 'the E2E exemption' },
+    { name: FORGE.lane, here: sides.lane, read: laneFromBody, body: laneBody, said: 'the lane with no review' },
+  ] as const
+  for (const { name, here, read, body, said } of standing) {
+    const status = trusted.get(name)
+    const described = status ? parseForgeDescription(status.description) : undefined
+    const kept = described && !ahead(name, described.at) ? described : undefined
+    const there = kept && status ? read(kept.body, sides.repo, kept.at, status.creator) : undefined
+    const side = newer(here?.at, there?.at)
+    if (side === 'import' && there) out[name] = there
+    if (side === 'post' && here) {
+      const description = forgeDescription(here.at, body(here))
+      if (description) out.posts.push({ name, state: 'success', description })
+      else out.unposted.push('github: ' + said + ' of ' + sides.repo + ' is too long for the forge (' + FORGE.description_max + ' characters): the other machine does not see it')
+    }
   }
   return out
 }

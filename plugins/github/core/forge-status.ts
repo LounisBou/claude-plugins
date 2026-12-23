@@ -1,6 +1,6 @@
 // Generated from packages/core/src by `npm run core`: edit the source, never this copy.
-// The forge's copy of what the ready gate reads on a machine: each pull request record, the check plan and the
-// E2E exemption, one commit status each at the pull request's head, so the operator's two machines judge on the same
+// The forge's copy of what the ready gate reads on a machine: each pull request record, the check plan, the
+// E2E exemption and the lane with no review, one commit status each at the pull request's head, so the operator's two machines judge on the same
 // truth. `npm run core` writes the contract as forge-status.json beside github's copy, which its Python poster loads. A status's description is `v<version> <at> <body>`: the
 // instant of what it copies, then a record's `<result> <producer>`, a plan's needs or an exemption's rules. Only a
 // status the operator's own account created is read. Pure, with no import but the contract: a hooks module imports it.
@@ -9,11 +9,12 @@ import { KINDS, PR_RECORD_CONTRACT, type Kind, type Result } from './pr-record.t
 
 export const FORGE_CONTRACT = {
   version: 1,
-  // A status's context is the prefix and what it copies: a record's kind, `plan` or `exemption`.
+  // A status's context is the prefix and what it copies: a record's kind, `plan`, `exemption` or `lane`.
   prefix: 'readiness/',
   plan: 'plan',
   exemption: 'exemption',
-  // The state each record result posts; a plan and an exemption post `success`.
+  lane: 'lane',
+  // The state each record result posts; a plan, an exemption and a lane post `success`.
   states: { pass: 'success', fail: 'failure', waived: 'success', 'not-applicable': 'success', accepted: 'success' },
   // What GitHub keeps of a status's description.
   description_max: 140,
@@ -22,8 +23,8 @@ export const FORGE_CONTRACT = {
 export const FORGE = FORGE_CONTRACT
 export const FORGE_VERSION = FORGE.version
 
-/** What a status copies: a record's kind, the check plan or the repository's exemption. */
-export type ForgeName = Kind | typeof FORGE.plan | typeof FORGE.exemption
+/** What a status copies: a record's kind, the check plan, the repository's E2E exemption or its lane with no review. */
+export type ForgeName = Kind | typeof FORGE.plan | typeof FORGE.exemption | typeof FORGE.lane
 
 /** A commit status at a head as the reconciler's listing reads it, with the login of the account that created it. */
 export interface ForgeStatus {
@@ -57,7 +58,7 @@ export interface ForgePost {
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 const PRODUCER = new RegExp(PR_RECORD_CONTRACT.patterns.producer)
-const NAMES: readonly ForgeName[] = [...KINDS, FORGE.plan, FORGE.exemption]
+const NAMES: readonly ForgeName[] = [...KINDS, FORGE.plan, FORGE.exemption, FORGE.lane]
 
 /** Whether a text is an instant as the records write it: UTC, to the second. */
 export const isForgeInstant = (text: string): boolean => INSTANT.test(text) && Number.isFinite(Date.parse(text))
@@ -91,7 +92,7 @@ export function parseForgeDescription(text: string): ForgeDescription | undefine
 export function parseRecordStatus(status: ForgeStatus): ForgeRecord | undefined {
   const name = forgeName(status.context)
   const read = parseForgeDescription(status.description)
-  if (name === undefined || name === FORGE.plan || name === FORGE.exemption || !read) return undefined
+  if (name === undefined || name === FORGE.plan || name === FORGE.exemption || name === FORGE.lane || !read) return undefined
   const [result, producer, ...rest] = read.body.split(' ')
   const known = Object.entries(FORGE.states).find(([named]) => named === result)
   if (!known || rest.length > 0 || producer === undefined || !PRODUCER.test(producer) || known[1] !== status.state) return undefined
