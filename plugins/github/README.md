@@ -247,7 +247,7 @@ of a narrower set: a pull request with no check plan that every rule given holds
 of `labels` carried; one rule at least is required), whose title opens no feature, and none of whose files matches a
 glob of `except_file`. That file is the repository's own list of what keeps its review inside the scope (one glob a
 line, `#` for a comment), read on the pull request's base branch and never at its head; unread, absent or empty, it
-excuses no review, and none is read for a stacked pull request. Green CI is then all such a pull request owes. For
+excuses no review, and none is read for a stacked pull request. Green CI is then all such a pull request owes. The tool writes it only on `question`, the id of a question asked with `ask` that the operator answered himself, in his pane or in the asker's tab: the round file says who settled it. For
 another one the gate adds, beside the review it misses, the first rule that failed: `Review and E2E exemption of
 <repo> does not cover its review: <why>`.
 

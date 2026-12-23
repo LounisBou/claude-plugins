@@ -234,13 +234,13 @@ Not producers: `start-review`, `process-comments`, a human GitHub `APPROVED`.
 - **Check plan.** `mcp__orchestrator__review`'s `{pr, plan}`: e2e `required|none|screenshots`, norms `required|none`, review
   `required[: max <n>]|one-pass` (core's `readiness.ts`), each `<need>[: <reason>]`, a reason unless the first; rules
   in `writing/pull-requests.md`. One file per PR in `<data dir>/check-plans/`, posted on it;
-  `pr-plan {pr}` prints it (JSON).
-- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?, review?, except_file?}` exempts a repository's
-  pull requests from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs).
-  `review: true`: from the review too where every rule holds (one required), with no check plan, no `feat` title, no file
-  matching `except_file` (a file of globs on the base branch; unread or empty excuses none).
+  `pr-plan {pr}` prints it.
+- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?, review?, question?, except_file?}` exempts a
+  repository's pull requests from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs).
+  `review: true`, on `question` (an `ask` id he answered himself): the review too where every rule holds,
+  no check plan, no `feat` title, no file matching `except_file` (globs, on the base branch; unread or empty excuses none).
   `exempt: false` revokes it. File: `<data dir>/e2e-exempt/<owner>/<name>.json`; unparsed, it exempts nothing.
-  `until` (ISO UTC to the second) ends it, and the gate says so.
+  `until` (ISO UTC to the second) ends it.
 
 ### Light CI
 

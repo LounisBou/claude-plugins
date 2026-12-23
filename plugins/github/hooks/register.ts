@@ -28,7 +28,8 @@ import {
 } from './reconcile.ts'
 import { deployedAt, parseDeployState } from '../core/deploy-state.ts'
 import { parseReconcile, reconcileEdgePath, reconcilePath, reconcileRoot, RECONCILE_VERSION } from '../core/pr-reconcile.ts'
-import { dataRootFileOf, dataRootOf, moduleDirOf } from '../core/orchestration.ts'
+import { dataRootFileOf, dataRootOf, moduleDirOf, ROUND_ARCHIVE_DIR, ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
+import { parseRoundQuestion } from '../core/round-question.ts'
 import { prFilePath, prFileRepos } from '../core/pr-file.ts'
 import { updateOver, writeAtomicOver } from '../core/store-io.ts'
 import { appendEventOver, journalIoOf, randomPart } from '../core/journal.ts'
@@ -3035,9 +3036,44 @@ const RULES_MAX = 50
 const isRule = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length <= RULES_MAX && value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= 200)
 
-// The record tool's {repo, exempt, detail, paths?, labels?, until?, review?, except_file?}: the operator exempts a
+// The id of a question asked with the orchestrator's `ask`.
+const QUESTION_ID = /^q-[A-Za-z0-9_-]{1,80}$/
+// Who settles a question as the operator himself: in his pane, or by his words typed in the asker's tab.
+const HIS_OWN: ReadonlySet<string> = new Set(['pane', 'tab'])
+
+/*
+ * Why a question of the orchestrator's round is no answer of the operator's own, or undefined when it is one: read
+ * where the orchestrator keeps it (its state directory and its data root, the archive of each) by core's reader,
+ * which gives who settled it and never its words.
+ */
+async function notHisAnswer($: Mod, id: string): Promise<string | undefined> {
+  const config = await configDir($)
+  if (!config) return 'the configuration directory is unknown'
+  const state = moduleDirOf(config)
+  const data = dataRootOf(state, await textOf($, dataRootFileOf(state)))
+  for (const root of new Set([state, data])) {
+    for (const path of [roundEntryPath(root, id), root + '/' + ROUND_DIR + '/' + ROUND_ARCHIVE_DIR + '/' + id + '.json']) {
+      const text = await textOf($, path)
+      if (text === undefined) continue
+      let question: ReturnType<typeof parseRoundQuestion>
+      try {
+        question = parseRoundQuestion(JSON.parse(text))
+      } catch {
+        question = undefined
+      }
+      if (!question) continue
+      if (question.status === 'open') return 'it is still open'
+      if (!question.answer || question.answer.withdrawn) return 'it was withdrawn'
+      return HIS_OWN.has(question.answer.by) ? undefined : 'it was settled by ' + question.answer.by + ', not by him in his pane or in the asker\'s tab'
+    }
+  }
+  return 'this machine holds no such question'
+}
+
+// The record tool's {repo, exempt, detail, paths?, labels?, until?, review?, question?, except_file?}: the operator exempts a
 // repository's pull requests from E2E (all, or those a rule names), from the review too with `review` (green CI is
-// then enough for those every rule holds for, less the files its exception list names), or revokes it, in their words.
+// then enough for those every rule holds for, less the files its exception list names; it rests on `question`, one he
+// answered himself), or revokes it, in their words.
 async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answer> {
   if (typeof e['exempt'] !== 'boolean') return { deny: 'github: an E2E exemption says in or out: {"exempt": true} or {"exempt": false}' }
   const repo = await targetRepo($, { repo: e['repo'], args: {} })
@@ -3063,6 +3099,14 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
   const list: unknown = e['except_file'] ?? undefined
   if (list !== undefined && review !== true) return { deny: 'github: "except_file" goes with "review": true, the lane it leaves files out of.' }
   if (list !== undefined && (typeof list !== 'string' || !isRepoPath(list))) return { deny: 'github: "except_file" is the path of a file in the repository, read on the base branch: .github/lane-except.txt' }
+  const question: unknown = e['question'] ?? undefined
+  if (review === true) {
+    if (typeof question !== 'string' || !QUESTION_ID.test(question)) {
+      return { deny: 'github: an exemption from the review rests on his own answer to a question asked with ask: {"question": "<its id>"}.' }
+    }
+    const not = await notHisAnswer($, question)
+    if (not !== undefined) return { deny: 'github: question ' + question + ' is no answer of his an exemption from the review rests on: ' + not + '.' }
+  }
   const refused = quotedWordsRefusal('an E2E exemption', detail)
   if (refused) return await refuse($, REFUSED.recordUnquoted, refused, { repo })
   const dir = await dataDir($)
@@ -3077,7 +3121,7 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
   const kept = exempt ? { paths: paths.map((p: string) => p.trim()), labels: labels.map((l: string) => l.trim()) } : { paths: [], labels: [] }
   const body = {
     v: 1, repo: repo.toLowerCase(), exempt, ...kept, detail, session, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
-    ...(until === undefined ? {} : { until }), ...(review === true ? { review, ...(list === undefined ? {} : { except_file: list }) } : {}),
+    ...(until === undefined ? {} : { until }), ...(review === true ? { review, question, ...(list === undefined ? {} : { except_file: list }) } : {}),
   }
   const path = exemptionPath(dir, repo)
   await withListLock($, path, () => writeAutoMerge($, path, JSON.stringify(body, null, 2) + '\n'))
@@ -3091,7 +3135,7 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
     return {
       result: 'github: ' + repo + ' exempt from the review for its pull requests ' + rules.join(' and ') + ', a title that opens a feature aside'
         + (list === undefined ? '' : ', and the files ' + list + ' names on the base branch') + '; from E2E for those ' + rules.join(' or ')
-        + (until === undefined ? '' : '; until ' + until),
+        + (until === undefined ? '' : '; until ' + until) + ', on his answer to ' + String(question),
     }
   }
   return { result: 'github: ' + repo + ' exempt from E2E for ' + (rules.length > 0 ? 'its pull requests ' + rules.join(' or ') : 'all its pull requests') + (until === undefined ? '' : ' until ' + until) }
@@ -3690,7 +3734,7 @@ export function register(on: On<Mod>): void {
         description:
           'Record a pull request\'s E2E at its head, from a clean checkout of it: pass or fail computed from "ran" (a command line this session ran there in Bash), or stated with none, or a "ran" not seen, '
           + 'not-applicable with its reason when no file holds runtime (docs, tests, CI, prompts), or waived on the operator\'s quoted, dated words. '
-          + '{repo, exempt, paths?, labels?, until?, review?, except_file?} exempts a repository\'s pull requests for good, or until the instant given '
+          + '{repo, exempt, paths?, labels?, until?, review?, question?, except_file?} exempts a repository\'s pull requests for good, or until the instant given '
           + '(false revokes) and quotes the operator\'s dated words in detail. See '
           + root + '/engine/REFERENCE.md « Records ».',
         inputSchema: {
@@ -3707,6 +3751,7 @@ export function register(on: On<Mod>): void {
             labels: { type: 'array', items: { type: 'string' }, description: 'exempt only pull requests carrying one of these labels' },
             until: { type: 'string', description: 'the exemption ends at this instant, ISO UTC to the second (2026-11-15T22:00:00Z)' },
             review: { type: 'boolean', description: 'true: the exemption excuses the review too where every rule given holds, green CI is enough' },
+            question: { type: 'string', description: 'with review: the id of the question asked with ask that he answered himself' },
             except_file: { type: 'string', description: 'with review: a repository file of globs, read on the base branch, whose files keep their review' },
             plan: {
               type: 'object',
