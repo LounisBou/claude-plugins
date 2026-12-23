@@ -92,6 +92,8 @@ export type Exemption = {
   readonly until?: string
   // The operator's lane where green CI is enough: the exemption excuses the review too. Absent, E2E alone.
   readonly review?: true
+  // With `review`: the question asked with `ask` whose answer, his own, the lane rests on. Absent on a copy from the forge.
+  readonly question?: string
   // With `review`: a file of the repository, read on the pull request's base branch, listing the globs the lane leaves out.
   readonly except_file?: string
 }
@@ -114,7 +116,7 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 /** The exemption a file holds, or undefined when it breaks its shape: then no pull request is exempt. */
 export function parseExemption(raw: unknown): Exemption | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const { v, repo, exempt, paths, labels, detail, session, at, until, review, except_file: list } = raw as Record<string, unknown>
+  const { v, repo, exempt, paths, labels, detail, session, at, until, review, question, except_file: list } = raw as Record<string, unknown>
   if (v !== RECORD_VERSION || typeof repo !== 'string' || !isRepoName(repo) || typeof exempt !== 'boolean') return undefined
   if (!strings(paths) || !strings(labels) || typeof detail !== 'string' || typeof session !== 'string' || typeof at !== 'string') return undefined
   // An expiry that cannot be read is a file that breaks its shape: it exempts nothing rather than for good.
@@ -125,7 +127,7 @@ export function parseExemption(raw: unknown): Exemption | undefined {
   if (list !== undefined && (review !== true || typeof list !== 'string' || !isRepoPath(list))) return undefined
   return {
     v, repo, exempt, paths, labels, detail, session, at, ...(until === undefined ? {} : { until }),
-    ...(exempt && review ? { review, ...(list === undefined ? {} : { except_file: list }) } : {}),
+    ...(exempt && review ? { review, ...(typeof question === 'string' ? { question } : {}), ...(list === undefined ? {} : { except_file: list }) } : {}),
   }
 }
 

@@ -3482,13 +3482,24 @@ test('the operator\'s quoted, dated words exempt a repository through the record
   expect(Object.keys(seen.files).filter((path) => path.includes('/consents/'))).toEqual([])
 })
 
+// A question of the orchestrator's round as `ask` stores it, settled `by` whoever closed it.
+const QUESTION = 'q-his-1'
+const roundFile = (id: string, archived = false) => '/cfg/claude-orchestrator/round/' + (archived ? 'archive/' : '') + id + '.json'
+const asked = (status: string, by?: string) => JSON.stringify({
+  v: 2, id: QUESTION, at: '2026-12-23T13:00:00Z', status, sender: { session: 's-1', name: 'Orch: thing', role: 'orchestrator', machine: 'box' },
+  subject: 'Lane', context: 'c', ask: 'q ?', choices: [{ letter: 'A', text: 'a' }, { letter: 'B', text: 'b' }], recommended: 'A', why: 'w', blocks: 'b',
+  ...(by ? { answer: { text: 'A', by, at: '2026-12-23T13:10:22Z', settler: 'Coord' } } : {}),
+})
+const LANE_SET = { paths: ['webui/'], review: true, question: QUESTION }
+
 test('the record tool writes the review an exemption excuses, and refuses it on a revocation, with no scope or as anything but a boolean', async ($, on) => {
   const seen = await world($, on)
-  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], review: true }))
+  seen.files[roundFile(QUESTION)] = asked('answered', 'pane')
+  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, LANE_SET))
   expect(set.deny).toBeUndefined()
   expect(set.result).toBe('github: acme/thing exempt from the review for its pull requests whose files all match webui/, a title that opens a feature aside;'
-    + ' from E2E for those whose files all match webui/')
-  expect(exemptionOf(seen)).toMatchObject({ exempt: true, paths: ['webui/'], review: true, detail: HIS_EXEMPTION })
+    + ' from E2E for those whose files all match webui/, on his answer to q-his-1')
+  expect(exemptionOf(seen)).toMatchObject({ exempt: true, paths: ['webui/'], review: true, question: QUESTION, detail: HIS_EXEMPTION })
   const revoked = await $.tool.call(exemptCall(false, HIS_EXEMPTION, { review: true }))
   expect(revoked.deny).toContain('revoked with no "review"')
   const worded = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], review: 'yes' }))
@@ -3513,10 +3524,33 @@ test('the record tool writes the exception list of an exemption from the review,
     expect(out.deny, String(bad)).toContain('"except_file" is the path of a file in the repository')
   }
   expect(seen.files[EXEMPTION]).toBeUndefined()
-  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['webui/'], labels: ['screen-lane'], review: true, except_file: '.github/lane-except.txt' }))
+  seen.files[roundFile(QUESTION, true)] = asked('answered', 'tab')
+  const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { ...LANE_SET, labels: ['screen-lane'], except_file: '.github/lane-except.txt' }))
   expect(set.result).toBe('github: acme/thing exempt from the review for its pull requests carrying screen-lane and whose files all match webui/, a title that opens a feature aside,'
-    + ' and the files .github/lane-except.txt names on the base branch; from E2E for those carrying screen-lane or whose files all match webui/')
+    + ' and the files .github/lane-except.txt names on the base branch; from E2E for those carrying screen-lane or whose files all match webui/, on his answer to q-his-1')
   expect(exemptionOf(seen)).toMatchObject({ exempt: true, review: true, except_file: '.github/lane-except.txt', paths: ['webui/'], labels: ['screen-lane'] })
+})
+
+test('an exemption from the review rests on a question he answered himself: none named, unknown, open, withdrawn or settled by another is refused', async ($, on) => {
+  const seen = await world($, on)
+  const call = (over: Record<string, unknown> = {}) => $.tool.call(exemptCall(true, HIS_EXEMPTION, { ...LANE_SET, ...over }))
+  for (const none of [undefined, 7, 'the one of this morning', '../q-his-1']) {
+    expect((await call({ question: none })).deny, String(none)).toContain('rests on his own answer to a question asked with ask')
+  }
+  expect((await call()).deny).toContain('question q-his-1 is no answer of his an exemption from the review rests on: this machine holds no such question.')
+  seen.files[roundFile(QUESTION)] = asked('open')
+  expect((await call()).deny).toContain('it is still open')
+  seen.files[roundFile(QUESTION)] = asked('withdrawn', 'sender')
+  expect((await call()).deny).toContain('it was withdrawn')
+  for (const other of ['coordinator', 'message']) {
+    seen.files[roundFile(QUESTION)] = asked('answered', other)
+    expect((await call()).deny, other).toContain('it was settled by ' + other + ', not by him in his pane or in the asker\'s tab')
+  }
+  seen.files[roundFile(QUESTION)] = 'not json'
+  expect((await call()).deny).toContain('this machine holds no such question')
+  expect(seen.files[EXEMPTION]).toBeUndefined()
+  // An exemption from E2E alone names no question, as before.
+  expect((await $.tool.call(exemptCall(true, HIS_EXEMPTION, { paths: ['docs/'] }))).deny).toBeUndefined()
 })
 
 test('an exemption with no rule covers every pull request of the repository', async ($, on) => {
