@@ -4,7 +4,7 @@
 // version that the relay's entries do not carry, its block written to the transcript by the module;
 // and the lines the pane draws from those objects, grouped by asker.
 import { expect, test } from 'claude-code/testing'
-import { ASK_TOOL, ASK_VERSION, askTurnStarted, askedGroups, askedLines, askId, callAsk, claimAsked, parseAsk, parseAsked, questionBlock, settle, settleClaimed, register as registerQuestion, type Asked } from '../question.ts'
+import { ASK_TOOL, ASK_VERSION, NO_ROLE, askTurnStarted, askedGroups, askedLines, askId, callAsk, claimAsked, parseAsk, parseAsked, questionBlock, settle, settleClaimed, register as registerQuestion, type Asked } from '../question.ts'
 import { parseRoundEntry } from '../supervision.ts'
 import { DECLARATIONS, Declarations, register as registerWait } from '../wait.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -356,16 +356,14 @@ test('an invalid call stores nothing and shows nothing', async () => {
   expect(shown).toEqual([])
 })
 
-for (const [who, me] of [['an agent', ['agent', 'Agent: a1']], ['a session whose name is not known yet', null]] as const) {
-  test(`${who} is refused, and told to ask the session that launched it`, async () => {
-    const { dollar, files, shown } = world({ me: me as [string, string] | null })
-    const answer = await ask(dollar, FULL)
-    expect(answer.isError).toBe(true)
-    expect(answer.result).toContain('a worker asks the session that launched it')
-    expect(stored(files)).toEqual([])
-    expect(shown).toEqual([])
-  })
-}
+test('an agent is refused, and told to ask the session that launched it', async () => {
+  const { dollar, files, shown } = world({ me: ['agent', 'Agent: a1'] })
+  const answer = await ask(dollar, FULL)
+  expect(answer.isError).toBe(true)
+  expect(answer.result).toBe('A worker asks the session that launched it, by message.')
+  expect(stored(files)).toEqual([])
+  expect(shown).toEqual([])
+})
 
 for (const role of ['coordinator', 'auditor']) {
   test(`${role === 'auditor' ? 'an' : 'a'} ${role} asks, named as its row names it`, async () => {
@@ -390,15 +388,23 @@ for (const [when, options] of [
   })
 }
 
-for (const [who, options] of [
-  ['an agent with no row yet', { me: null, walk: 'Agent: a1', session: 's-agent' }],
-  ['an operator\'s session named by no role', { me: null, walk: 'Fix the login bug', session: 's-operator' }],
-  ['a session whose walk finds nothing', { me: null, session: 's-nothing' }],
+test('an agent with no row yet is still refused', async () => {
+  const { dollar, files } = world({ me: null, walk: 'Agent: a1', session: 's-agent' })
+  expect((await ask(dollar, FULL)).isError).toBe(true)
+  expect(stored(files)).toEqual([])
+})
+
+// A session of no role asks as it is: its question carries the name it has and no role, and names it nothing else.
+for (const [who, options, name] of [
+  ['an operator\'s session named by no role', { me: null, walk: 'Fix the login bug', session: 's-operator' }, 'Fix the login bug'],
+  ['a session with no name', { me: null, session: 's-nothing' }, 'session s-nothin'],
 ] as const) {
-  test(`${who} is still refused: no keeper's name is known`, async () => {
+  test(`${who} asks as it is, its question stored and shown under its name with no role`, async () => {
     const { dollar, files } = world(options as Options)
-    expect((await ask(dollar, FULL)).isError).toBe(true)
-    expect(stored(files)).toEqual([])
+    const answer = await ask(dollar, FULL)
+    expect(answer.isError).toBeUndefined()
+    expect(stored(files)[0]?.sender).toMatchObject({ role: NO_ROLE, name, session: options.session })
+    expect(answer.result).toContain(`Question 1 of 1** (${stored(files)[0]?.id})`)
   })
 }
 
@@ -780,4 +786,20 @@ test('of three open questions from two askers, the later asker\'s one urgent, th
   expect(drawn(entries)).toEqual(['Orch: two · orchestrator · box-1', 'Urgent — subject of 2026-11-14T10:03:00Z'])
   const settled = entries.map(entry => (entry.urgent ? { ...entry, status: 'answered' as const } : entry))
   expect(drawn(settled)).toEqual(['Orch: one · orchestrator · box-1', 'subject of 2026-11-14T10:00:00Z'])
+})
+
+test('a session of no role closes the question it asked, not one another session asked, and no work is put on a list', async () => {
+  const { dollar, files } = world({ me: null, walk: 'Fix the login bug', session: 's-operator' })
+  await ask(dollar, FULL)
+  const own = stored(files)[0]!
+  const path = [...files.keys()].find(p => p.startsWith(`${ROUND}/`))!
+  // Another session's question, in the same round.
+  files.set(`${ROUND}/q-other.json`, JSON.stringify({ ...own, id: 'q-other', sender: { ...own.sender, session: 's-else', name: 'Orch: acme', role: 'orchestrator' } }))
+  const refused = await settle(dollar, { id: 'q-other', outcome: 'answered-here', text: 'yes', author: null, work: null }, NOW)
+  expect(refused.isError).toBe(true)
+  expect(refused.result).toBe('q-other is not a question this session asked: nothing changed.')
+  const done = await settle(dollar, { id: own.id, outcome: 'answered-here', text: 'yes, tag it', author: null, work: 'tag the release' }, NOW)
+  expect(done.isError).toBeUndefined()
+  expect(done.result).not.toContain('to-do')
+  expect(parseAsked(files.get(path) ?? '')?.status ?? 'archived').not.toBe('open')
 })
