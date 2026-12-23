@@ -4,7 +4,7 @@
 // version that the relay's entries do not carry, its block written to the transcript by the module;
 // and the lines the pane draws from those objects, grouped by asker.
 import { expect, test } from 'claude-code/testing'
-import { ASK_TOOL, ASK_VERSION, EXCHANGE_MS, NO_ROLE, STOP_SPOKEN, askStop, stopAnswered, stopQuestion, stopSpoken, askTurnStarted, askedGroups, askedLines, askId, callAsk, claimAsked, parseAsk, parseAsked, questionBlock, settle, settleClaimed, register as registerQuestion, type Asked } from '../question.ts'
+import { ASK_TOOL, ASK_VERSION, EXCHANGE_MS, NO_ROLE, STOP_SPOKEN, stopAnswered, stopDeclared, stopDue, stopLifted, stopQuestion, stopSpoken, askTurnStarted, askedGroups, askedLines, askId, callAsk, claimAsked, parseAsk, parseAsked, questionBlock, settle, settleClaimed, register as registerQuestion, type Asked } from '../question.ts'
 import { parseRoundEntry } from '../supervision.ts'
 import { DECLARATIONS, Declarations, register as registerWait } from '../wait.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -50,11 +50,13 @@ function world(options: Options = {}) {
   if (options.walk !== undefined) files.set(`${HOME}/.claude/sessions/4242.json`, JSON.stringify({ pid: 4242, sessionId: sid, name: options.walk, status: 'busy' }))
   const shown: string[] = []
   const logs: string[] = []
+  // The timers the module armed, in order: a test fires one by calling its `run`.
+  const timers: { ms: number; run: () => Promise<void> }[] = []
   const dollar = hostOf({
     plugin: { root: '/plugins/orch' },
     env: { get: async (key: string) => (key === 'HOME' ? HOME : undefined) },
     session: { id: async () => sid },
-    clock: { sleep: async () => undefined },
+    clock: { sleep: async () => undefined, after: (ms: number, run: () => Promise<void>) => { timers.push({ ms, run }) } },
     ui: {
       log: (text: string) => {
         if (options.logThrows) throw new Error(options.logThrows)
@@ -85,7 +87,7 @@ function world(options: Options = {}) {
       },
     },
   })
-  return { dollar, files, shown, logs }
+  return { dollar, files, shown, logs, timers }
 }
 
 const stored = (files: Map<string, string>): Asked[] =>
@@ -821,21 +823,24 @@ test('a question a session of no role asked is drawn in the pane as any other, u
 const STOP = '« arrête-toi et réponds-moi », 23/12 à 17 h 12'
 const STOPS = `${MODULE}/store/stops/s-me`
 const BELT: [string, string] = ['orchestrator', 'Orch: belt [a1b2c3]']
+const T0 = NOW.getTime()
+const kept = (files: Map<string, string>): unknown => (files.get(STOPS) ? JSON.parse(files.get(STOPS)!) : null)
+const answer = (files: Map<string, string>, id: string, text: string) => {
+  const path = `${ROUND}/${id}.json`
+  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)!), status: 'answered', answer: { text, by: 'pane', at: NOW.toISOString(), settler: 'Coord: general [a1b2c3]' } }))
+}
 
-test('his own words date the exchange: a session he spoke to less than the bound ago still has him there', () => {
+test('his own words date the exchange, and what reaches the session from anyone else dates nothing', () => {
   const declarations = new Declarations()
-  expect(declarations.spokeWithin(500, 1200)).toBe(false)
+  expect(declarations.spokeAt()).toBe(null)
   declarations.heard(true, 1000)
-  expect(declarations.spokeWithin(500, 1200)).toBe(true)
-  expect(declarations.spokeWithin(500, 1500)).toBe(false)
-  // What reaches the session from anyone else dates nothing.
   declarations.heard(false, 2000)
-  expect(declarations.spokeWithin(500, 2100)).toBe(false)
+  expect(declarations.spokeAt()).toBe(1000)
 })
 
-test('a stop on his order is asked back to him in the session\'s name, once: two choices, none recommended, read back whole', async () => {
-  const { dollar, files, logs } = world({ me: BELT })
-  const id = await askStop(dollar, STOP, NOW)
+test('a stop whose exchange is over is asked back to him in the session\'s name: two choices, none recommended, read back whole', async () => {
+  const { dollar, files, logs, timers } = world({ me: BELT })
+  const id = await stopDeclared(dollar, STOP, T0 - EXCHANGE_MS, NOW)
   const [entry] = stored(files)
   expect(entry?.id).toBe(id)
   expect(entry?.sender.name).toBe(BELT[1])
@@ -846,53 +851,91 @@ test('a stop on his order is asked back to him in the session\'s name, once: two
   expect(entry?.recommended).toBe(null)
   expect(parseAsked(JSON.stringify(entry))).toEqual(entry)
   expect(questionBlock(entry!, { i: 1, n: 1 })).toContain('_Question_ : Cet ordre tient-il encore ?')
-  expect(files.get(STOPS)).toBe(`${id}\n`)
+  expect(kept(files)).toEqual({ asked: id })
+  expect(timers).toEqual([])
   expect(logs.some(line => line.includes(`its stop on his order asked back to him as ${id}`))).toBe(true)
-  // A later turn that ends on the same stop asks nothing more.
-  expect(await askStop(dollar, STOP, new Date(NOW.getTime() + 1))).toBe(null)
+  // A later turn that ends on the same stop asks nothing more, whatever his last words' date.
+  expect(await stopDeclared(dollar, STOP, null, new Date(T0 + 1))).toBe(null)
   expect(stored(files).length).toBe(1)
   expect(stopQuestion(BELT[1], STOP).blocks).toBe(`le travail de ${BELT[1]}`)
 })
 
+test('a stop ordered within the exchange is kept, and asked back by its timer when the exchange ends, a reload of the module between the two included', async () => {
+  const { dollar, files, timers } = world({ me: BELT })
+  expect(await stopDeclared(dollar, STOP, T0 - 5 * 60_000, NOW)).toBe(null)
+  expect(stored(files)).toEqual([])
+  expect(kept(files)).toEqual({ due: T0 + EXCHANGE_MS - 5 * 60_000, blocks: STOP })
+  expect(timers.map(timer => timer.ms)).toEqual([EXCHANGE_MS - 5 * 60_000])
+  // The session's start after a reload reads what was kept: not due, it arms again; due, it asks.
+  expect(await stopDue(dollar, new Date(T0 + 60_000))).toBe(null)
+  expect(timers.map(timer => timer.ms)).toEqual([EXCHANGE_MS - 5 * 60_000, EXCHANGE_MS - 6 * 60_000])
+  // The first timer is no longer the one armed: it asks nothing. The second asks once its time has come.
+  await timers[0]!.run()
+  expect(stored(files)).toEqual([])
+  const id = await stopDue(dollar, new Date(T0 + EXCHANGE_MS))
+  expect(stored(files).map(entry => entry.id)).toEqual([id!])
+  expect(kept(files)).toEqual({ asked: id })
+  expect(await stopDue(dollar, new Date(T0 + 2 * EXCHANGE_MS))).toBe(null)
+})
+
+test('a stop with no word of his known, as after a reload, is asked back at once', async () => {
+  const { dollar, files } = world({ me: BELT })
+  expect(await stopDeclared(dollar, STOP, null, NOW)).not.toBe(null)
+  expect(stored(files).length).toBe(1)
+})
+
+test('a stop kept that stands no longer is asked of nobody', async () => {
+  const { dollar, files } = world({ me: BELT })
+  await stopDeclared(dollar, STOP, T0, NOW)
+  await stopLifted(dollar)
+  expect(kept(files)).toBe(null)
+  expect(await stopDue(dollar, new Date(T0 + EXCHANGE_MS))).toBe(null)
+  expect(stored(files)).toEqual([])
+})
+
 test('a worker\'s stop is asked of nobody: it asks the session that launched it', async () => {
   const { dollar, files } = world({ me: ['worker', 'Work: belt c1'] })
-  expect(await askStop(dollar, STOP, NOW)).toBe(null)
+  expect(await stopDeclared(dollar, STOP, null, NOW)).toBe(null)
   expect(stored(files)).toEqual([])
 })
 
 test('his words in the session\'s own tab withdraw the question of its stop, and a later stop is asked again', async () => {
   const { dollar, files } = world({ me: BELT })
-  const id = await askStop(dollar, STOP, NOW)
+  const id = await stopDeclared(dollar, STOP, null, NOW)
   await stopSpoken(dollar, NOW)
   const [entry] = stored(files)
   expect(entry?.status).toBe('withdrawn')
   expect(entry?.answer?.text).toBe(STOP_SPOKEN)
-  expect(files.get(STOPS)).toBe('')
-  const again = await askStop(dollar, STOP, new Date(NOW.getTime() + 1))
+  expect(kept(files)).toBe(null)
+  const again = await stopDeclared(dollar, STOP, null, new Date(T0 + 1))
   expect(again).not.toBe(null)
   expect(again).not.toBe(id)
-  // With no question kept, his words withdraw nothing.
+  // A stop only kept, or none: his words withdraw nothing.
   const { dollar: other, files: none } = world({ me: BELT })
+  await stopDeclared(other, STOP, T0, NOW)
   await stopSpoken(other, NOW)
+  expect(kept(none)).toBe(null)
   expect(stored(none)).toEqual([])
 })
 
 test('his answer to the question of a stop ends the stop once, and no stop is asked back again until he speaks in the tab', async () => {
   const { dollar, files } = world({ me: BELT })
   expect(await stopAnswered(dollar)).toBe(false)
-  const id = (await askStop(dollar, STOP, NOW))!
+  const id = (await stopDeclared(dollar, STOP, null, NOW))!
   expect(await stopAnswered(dollar)).toBe(false)
-  const path = `${ROUND}/${id}.json`
-  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)!), status: 'answered', answer: { text: 'B', by: 'pane', at: NOW.toISOString(), settler: 'Coord: general [a1b2c3]' } }))
+  answer(files, id, 'B')
   expect(await stopAnswered(dollar)).toBe(true)
+  expect(kept(files)).toEqual({ asked: id, ended: true })
   expect(await stopAnswered(dollar)).toBe(false)
-  expect(await askStop(dollar, STOP, new Date(NOW.getTime() + 1))).toBe(null)
+  expect(await stopDeclared(dollar, STOP, null, new Date(T0 + 1))).toBe(null)
+  // His words then withdraw nothing, the question being closed, and free the next stop.
   await stopSpoken(dollar, NOW)
-  expect(await askStop(dollar, STOP, new Date(NOW.getTime() + 2))).not.toBe(null)
+  expect(stored(files)[0]?.status).toBe('answered')
+  expect(await stopDeclared(dollar, STOP, null, new Date(T0 + 2))).not.toBe(null)
 })
 
-test('a turn that ends on a stop asks him only once he has left the exchange, and his answer ends the stop at the next turn', async () => {
-  const { dollar, files } = world({ me: BELT })
+test('through the hooks: a turn that ends on a stop within the exchange asks nothing, the same stop once he has left is put to him, and his answer ends it', async () => {
+  const { dollar, files, timers } = world({ me: BELT })
   const handlers = mounted()
   const next = async (x: unknown) => x
   const ends = () => handlers['turn.complete'](dollar, {} as Events['turn.complete'], next)
@@ -901,20 +944,20 @@ test('a turn that ends on a stop asks him only once he has left the exchange, an
   DECLARATIONS.declare({ kind: 'stopped', blocks: STOP })
   await ends()
   expect(stored(files)).toEqual([])
-  // His last words are now as old as the bound: the same stop, at a later turn's end, is put to him.
+  expect(timers.length).toBe(1)
+  // His last words are now as old as the bound: the same stop, at a later turn's end, is put to him, once.
   DECLARATIONS.heard(true, Date.now() - EXCHANGE_MS)
   DECLARATIONS.declare({ kind: 'stopped', blocks: STOP })
   await ends()
   await ends()
   expect(stored(files).map(entry => entry.subject)).toEqual(['Arrêt sur ton ordre'])
   // His answer closes the question: the next turn's start ends the stop that stood.
-  const [entry] = stored(files)
-  files.set(`${ROUND}/${entry!.id}.json`, JSON.stringify({ ...entry, status: 'answered', answer: { text: 'A', by: 'pane', at: NOW.toISOString(), settler: 'Coord: general [a1b2c3]' } }))
+  answer(files, stored(files)[0]!.id, 'A')
   expect(DECLARATIONS.standing()?.kind).toBe('stopped')
   await handlers['turn.start'](dollar, {} as Events['turn.start'], next)
   expect(DECLARATIONS.standing()).toBe(null)
   // His words typed in the tab empty what was kept.
   await handlers['prompt.submit'](dollar, { text: 'reprends', origin: { kind: 'composer' } } as unknown as Events['prompt.submit'], next)
-  expect(files.get(STOPS)).toBe('')
+  expect(kept(files)).toBe(null)
   DECLARATIONS.turnStarted()
 })

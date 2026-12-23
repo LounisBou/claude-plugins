@@ -10,7 +10,7 @@
 // An operator wait is refused while a row of the record is ready with nobody on it (unattended.ts, `readyRefusal`).
 // A stopped wait is the session stopped on the operator's order, his words in its blocks: no row, to-do or pull request
 // holds it, and it stands through the turns the module opens until something else reaches the session (`turnStarted`).
-// A turn that ends on it once he has left the exchange has the module ask him whether it still holds (question.ts, `askStop`).
+// Once he has left the exchange it was ordered in, the module asks him whether it still holds (question.ts, `stopDeclared`).
 // The refusals of a done or deferred wait live in stop-gate.ts; the turn's end reads the declaration
 // itself (supervision.ts). The model's own line decides nothing.
 import {
@@ -140,9 +140,9 @@ export class Declarations {
     if (byHim || !onQuestions(this.last)) this.last = null
   }
 
-  // Whether his own words reached the session less than `ms` ago: he is still in the exchange.
-  spokeWithin(ms: number, now = Date.now()): boolean {
-    return this.spoke !== null && now - this.spoke < ms
+  // When his own words last reached the session (ms), or null: the exchange a stop was ordered in is dated from it.
+  spokeAt(): number | null {
+    return this.spoke
   }
 
   // The last wait declared, while the turns since brought nothing that ends it.
