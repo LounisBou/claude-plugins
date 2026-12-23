@@ -295,7 +295,7 @@ test('create: the checkout carries the local material, minus what never travels,
 test('create: the project\'s setup runs in the new checkout, and one that fails leaves no checkout', async () => {
   const src = repo(join(dir, 'src', 'setup'))
   mkdirSync(join(src, '.claude'), { recursive: true })
-  writeFileSync(join(src, '.gitignore'), '.venv/\n.claude/\n')
+  writeFileSync(join(src, '.gitignore'), '.venv/\n/.claude/\n')
   g(src, 'add', '.gitignore')
   g(src, 'commit', '-q', '-m', 'Ignore')
   // Seen 2026-12-23: a checkout made with no install ran the suite under the machine's interpreter.
@@ -309,7 +309,7 @@ test('create: the project\'s setup runs in the new checkout, and one that fails 
     assert.deepEqual([r.code, r.out], [0, `${c}\n`], r.err)
     assert.equal(readFileSync(join(c, '.venv', 'where'), 'utf8').trim(), realpathSync(c))
     assert.equal(readFileSync(join(c, '.venv', 'env'), 'utf8'), 'unset', "the caller's virtual environment is not the checkout's")
-    assert.equal(r.err.split('\n').at(-2), 'workspace: setup: ran .claude/workspace-setup')
+    assert.equal(r.err.split('\n').at(-2), "workspace: setup: ran the project's workspace-setup")
     assert.equal(g(c, 'status', '--porcelain'), '')
     writeFileSync(join(src, '.claude', 'workspace-setup'), 'echo resolving >&2\necho "the lock file is out of date" >&2\nexit 3\n')
     const failed = await ws(w, 'create', src, 'phase-2')

@@ -756,7 +756,7 @@ Every listing of the source's local material is read NUL-separated (`ls-files -z
 
 Never copied, even when listed: `.git`, `node_modules`, `vendor`, and anything `.gitignore` covers that the manifest does not name; build trees and caches rebuild, and copying them makes a huge checkout and copies secrets by accident. The copied material is kept out of the checkout's own history the way the source keeps it out of its own, so a checkout does not read dirty from birth. The root must be writable under the sandbox for implementer sessions and readable for the orchestrator's clone, a request to the session in charge of the host's configuration.
 
-What no copy gives is made in place: a project that keeps a shell script at `.claude/workspace-setup` has it run by `create` in the new checkout once the copies are made (an install from the lock file, `uv sync --locked --extra dev`, `npm ci`), bounded to fifteen minutes and without the caller's `VIRTUAL_ENV`. A setup that fails is said with its last lines and leaves no checkout; a project with no such file gets none.
+What no copy gives is made in place: a project that keeps a shell script at `<repo>/.claude/workspace-setup` has it run by `create` in the new checkout once the copies are made (an install from the lock file, `uv sync --locked --extra dev`, `npm ci`), bounded to fifteen minutes and without the caller's `VIRTUAL_ENV`. A setup that fails is said with its last lines and leaves no checkout; a project with no such file gets none.
 
 ## 31. The trust record is the host's file too
 

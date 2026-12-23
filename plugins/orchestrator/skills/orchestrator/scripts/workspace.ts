@@ -1177,7 +1177,7 @@ export async function create(ctx: Context, argv: readonly string[]): Promise<voi
       const said = (ran.stderr.trim() || ran.stdout.trim()).split('\n').slice(-3).join(' | ')
       fail(`setup failed (${how})${said === '' ? '' : `: ${said}`}`)
     }
-    say(ctx, 'setup: ran .claude/workspace-setup')
+    say(ctx, "setup: ran the project's workspace-setup")
   }
   await openEntry(ctx, target, 'clone', (await gitOut(ctx, target, ['symbolic-ref', '--short', '-q', 'HEAD'])) ?? '')
   out(ctx, target)
