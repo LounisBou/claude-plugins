@@ -292,6 +292,36 @@ test('create: the checkout carries the local material, minus what never travels,
   }
 })
 
+test('create: the project\'s setup runs in the new checkout, and one that fails leaves no checkout', async () => {
+  const src = repo(join(dir, 'src', 'setup'))
+  mkdirSync(join(src, '.claude'), { recursive: true })
+  writeFileSync(join(src, '.gitignore'), '.venv/\n.claude/\n')
+  g(src, 'add', '.gitignore')
+  g(src, 'commit', '-q', '-m', 'Ignore')
+  // Seen 2026-12-23: a checkout made with no install ran the suite under the machine's interpreter.
+  writeFileSync(join(src, '.claude', 'workspace-setup'), 'mkdir -p .venv && pwd -P > .venv/where && printf "%s" "${VIRTUAL_ENV-unset}" > .venv/env\n')
+  const w = world()
+  const before = process.env['VIRTUAL_ENV']
+  process.env['VIRTUAL_ENV'] = '/the/callers/venv'
+  try {
+    const r = await ws(w, 'create', src, 'phase-1')
+    const c = join(dir, 'root', 'setup', 'phase-1')
+    assert.deepEqual([r.code, r.out], [0, `${c}\n`], r.err)
+    assert.equal(readFileSync(join(c, '.venv', 'where'), 'utf8').trim(), realpathSync(c))
+    assert.equal(readFileSync(join(c, '.venv', 'env'), 'utf8'), 'unset', "the caller's virtual environment is not the checkout's")
+    assert.equal(r.err.split('\n').at(-2), 'workspace: setup: ran .claude/workspace-setup')
+    assert.equal(g(c, 'status', '--porcelain'), '')
+    writeFileSync(join(src, '.claude', 'workspace-setup'), 'echo resolving >&2\necho "the lock file is out of date" >&2\nexit 3\n')
+    const failed = await ws(w, 'create', src, 'phase-2')
+    assert.deepEqual([failed.code, failed.out], [1, ''])
+    assert.equal(failed.err.split('\n').at(-2), 'workspace: create: setup failed (exit 3): resolving | the lock file is out of date')
+    assert.ok(!existsSync(join(dir, 'root', 'setup', 'phase-2')), 'a setup that fails leaves no checkout')
+  } finally {
+    if (before === undefined) delete process.env['VIRTUAL_ENV']
+    else process.env['VIRTUAL_ENV'] = before
+  }
+})
+
 test('create: a remote-tracking base, a source without origin, a base the source does not know', async () => {
   const src = pushed('proj2')
   const other = join(dir, 'elsewhere')

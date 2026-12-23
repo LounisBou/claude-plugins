@@ -92,6 +92,11 @@
 // starts a comment; an absent path is said on stderr and skipped, and a path leaving the
 // repository is refused.
 //
+// Setup: <repo>/.claude/workspace-setup, a shell script of the project's, run by `create` in the new checkout once
+// the copies are made (bash, at most SETUP_MS, no VIRTUAL_ENV of the caller's): what makes the checkout able to run
+// its suite, an install from the lock file (`uv sync --locked --extra dev`, `npm ci`). A setup that fails is said with
+// its last lines and leaves no checkout. A project with no such file gets none.
+//
 // Why it exists: a git worktree writes into its source repository, so no single sandbox
 // path contains it; a clone does, and a clone per phase makes the one-writer rule a fact
 // instead of a queue. But a clone carries what git tracks and nothing else — not the
@@ -123,6 +128,8 @@ import {
 
 export const USAGE = 'usage: workspace.sh {create|pin|delete|keep|told|sweep|list|ledger} ... (see header)'
 
+/** How long the project's setup is given to make a new checkout able to run its suite. */
+export const SETUP_MS = 15 * 60_000
 /** How long the process table is given to answer. */
 export const LSOF_MS = 20_000
 /** Branches a pull request of another fork shares by name: never swept on a name. */
@@ -815,7 +822,7 @@ const underSettings = (f: string): boolean => `/${f}`.startsWith('/.claude/')
 /*
  * A predicate on a listed path: whether it lies in a Python virtual environment of `src` (a directory holding `pyvenv.cfg`).
  * Such a tree never travels: it is bound to the path it was made at, and what a global pattern (`__*__/`) names inside it
- * would copy alone, leaving a `.venv/lib` with no `bin/python` that `uv` refuses; the checkout's agent runs `uv sync`.
+ * would copy alone, leaving a `.venv/lib` with no `bin/python` that `uv` refuses; the project's setup makes the checkout's own.
  */
 function inVirtualEnv(src: string): (rel: string) => boolean {
   const known = new Map<string, boolean>()
@@ -1158,6 +1165,19 @@ export async function create(ctx: Context, argv: readonly string[]): Promise<voi
       }
     }
     say(ctx, missing.length > 0 ? `manifest: ${copied} copied, missing: ${missing.join(' ')}` : `manifest: ${copied} copied, 0 missing`)
+  }
+
+  // 4. The project's own setup. A checkout made without its install ran the suite under the machine's interpreter,
+  //    on the main checkout's code, and read green on code it never imported (seen 2026-12-23).
+  const setup = join(src, '.claude', 'workspace-setup')
+  if (isFile(setup)) {
+    const ran = await ctx.deps.run(['env', '-u', 'VIRTUAL_ENV', 'bash', setup], { cwd: target, stderr: 'pipe', signal: AbortSignal.timeout(SETUP_MS) })
+    if (ran.status !== 0) {
+      const how = ran.status === null ? `no end within ${SETUP_MS / 60_000} min` : `exit ${ran.status}`
+      const said = (ran.stderr.trim() || ran.stdout.trim()).split('\n').slice(-3).join(' | ')
+      fail(`setup failed (${how})${said === '' ? '' : `: ${said}`}`)
+    }
+    say(ctx, 'setup: ran .claude/workspace-setup')
   }
   await openEntry(ctx, target, 'clone', (await gitOut(ctx, target, ['symbolic-ref', '--short', '-q', 'HEAD'])) ?? '')
   out(ctx, target)
