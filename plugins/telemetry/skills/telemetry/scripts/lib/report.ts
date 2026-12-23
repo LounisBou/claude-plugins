@@ -4,7 +4,7 @@
 // the tooling checkout's own `npm run prompts` and `npm run rules` (their `--json`); a figure none of them holds
 // prints `n/a` and says why, never an estimate. Days are Paris days (the operator's), the store's
 // are UTC. Time is injected.
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DEPLOY_MARKETPLACE, DEPLOY_STATE_FILE, DEPLOYS_DIR, parseDeployState, type DeployState } from '../../../../core/deploy-state.ts'
 import { journalDir, journalEntryOf, JOURNAL_FOLD_FILE, LEARNING_CONTRACT, parseJournalEvent } from '../../../../core/learning.ts'
@@ -414,9 +414,14 @@ interface DispatchRow {
   readonly row: Row
   /** The record that holds it: a row id is unique within one. */
   readonly record: string
+  /** When that record was last written. */
+  readonly written: number
   readonly opened: number
   readonly closed: number | undefined
 }
+
+/** A record nothing wrote for this long is no longer worked: its open rows are said apart. */
+export const RECORD_IDLE_MS = 30 * 24 * 3_600_000
 
 /** The rows of every dispatch record the registry points at, the ledger lines left out. */
 function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
@@ -427,15 +432,17 @@ function dispatchRows(module: string, skipped: { n: number }): DispatchRow[] {
   const rows: DispatchRow[] = []
   for (const path of paths) {
     let body = ''
+    let written = 0
     try {
       body = readFileSync(path, 'utf8')
+      written = statSync(path).mtimeMs
     } catch { /* a record that is gone holds no row */ }
     for (const line of body.split('\n')) {
       try {
         const row = record(JSON.parse(line))
         const [opened, closed] = [Date.parse(text(row['opened']) ?? ''), Date.parse(text(row['closed']) ?? '')]
-        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ row, record: path, opened, closed })
-        else if (row['state'] === 'open' && Number.isFinite(opened)) rows.push({ row, record: path, opened, closed: undefined })
+        if (row['state'] === 'closed' && Number.isFinite(opened) && Number.isFinite(closed)) rows.push({ row, record: path, written, opened, closed })
+        else if (row['state'] === 'open' && Number.isFinite(opened)) rows.push({ row, record: path, written, opened, closed: undefined })
       } catch { /* a line that is no row */ }
     }
   }
@@ -474,7 +481,7 @@ export function compactionLine(turns: readonly { session: string; tokens: number
  * transcript, opening.ts), and how many rows
  * stand open against how many the week opened and closed.
  */
-export function driftLines(openers: ReadonlyMap<string, number>, rows: readonly { row: Record<string, unknown>; opened: number; closed: number | undefined }[], inWindow: (day: string) => boolean): string[] {
+export function driftLines(openers: ReadonlyMap<string, number>, rows: readonly { row: Record<string, unknown>; opened: number; closed: number | undefined; record?: string; written?: number }[], inWindow: (day: string) => boolean, now = 0): string[] {
   const all = [...openers.values()].reduce((n, count) => n + count, 0)
   const his = openers.get('operator') ?? 0
   const byPlugins = openers.get('module') ?? 0
@@ -483,10 +490,13 @@ export function driftLines(openers: ReadonlyMap<string, number>, rows: readonly 
   const classes = new Map<string, number>()
   for (const r of opened) classes.set(text(r.row['class']) ?? 'no class', (classes.get(text(r.row['class']) ?? 'no class') ?? 0) + 1)
   const byClass = [...classes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([name, count]) => `${name} ${count}`).join(', ')
+  // The open rows of the records nothing wrote for a month: a list no session works, counted apart from the live one.
+  const idle = rows.filter(r => r.closed === undefined && r.written !== undefined && now - r.written > RECORD_IDLE_MS)
+  const apart = idle.length === 0 ? '' : ` (${idle.length} of them in ${new Set(idle.map(r => r.record)).size} records nothing wrote for ${Math.round(RECORD_IDLE_MS / (24 * 3_600_000))} days)`
   return [
     'drift',
     `  turns by who opened them: ${all === 0 ? NA('no turn_end of the week says who opened it') : `${his} by him, ${byPlugins} by a plugin's module, of ${all} (${each})`}`,
-    `  dispatch rows: ${rows.filter(r => r.closed === undefined).length} open now; the week opened ${opened.length}${opened.length === 0 ? '' : ` (${byClass})`} and closed ${rows.filter(r => r.closed !== undefined && inWindow(parisDay(r.closed))).length}`,
+    `  dispatch rows: ${rows.filter(r => r.closed === undefined).length} open now${apart}; the week opened ${opened.length}${opened.length === 0 ? '' : ` (${byClass})`} and closed ${rows.filter(r => r.closed !== undefined && inWindow(parisDay(r.closed))).length}`,
   ]
 }
 
@@ -971,7 +981,7 @@ export function report(input: ReportInput): string[] {
   const night = tools.length === 0 ? NA('no tool repository') : tools.map(repo => `${repo} ${lastNight(input.gh, repo)}`).join('; ')
   numbered.splice(6, 0, `  last scheduled CI on main: ${night}`)
   out.push('', ...numbered)
-  out.push('', ...driftLines(openers, rows, day => inWindow(day)), compactionLine(turns, session => sessions.get(session)?.role ?? 'other'))
+  out.push('', ...driftLines(openers, rows, day => inWindow(day), input.now), compactionLine(turns, session => sessions.get(session)?.role ?? 'other'))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out
