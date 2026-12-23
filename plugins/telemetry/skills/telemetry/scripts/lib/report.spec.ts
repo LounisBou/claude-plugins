@@ -82,7 +82,7 @@ test('an empty store prints every figure it cannot compute as n/a with its reaso
 test('the other machines\' events count with this one\'s: each machine said with its sessions and its last event, a session of another machine attributed by its project alone', () => {
   const there = [
     ev('2026-11-10T09:00:00Z', 'session_start', S(5), { project: 'acme/product', cwd: '/home/there/product' }),
-    ev('2026-11-10T09:30:00Z', 'turn_end', S(5), { role: 'orchestrator', cost_usd: 3, turn_cost_usd: 3, context_tokens: 250_000, opened_by: 'module' }),
+    ev('2026-11-10T09:30:00Z', 'turn_end', S(5), { role: 'orchestrator', cost_usd: 3, turn_cost_usd: 3, context_tokens: 350_000, opened_by: 'module' }),
     ev('2026-11-11T08:15:00Z', 'turn_end', S(6), { cwd: '/home/there/elsewhere', cost_usd: 1, turn_cost_usd: 1, context_tokens: 50_000, opened_by: 'operator' }),
   ].map(e => JSON.stringify(e))
   const others = { machines: [{ machine: 'there', days: ['2026-11-10.jsonl', '2026-11-11.jsonl', '2026-11-12.jsonl'], read: (name: string) => (name === '2026-11-12.jsonl' ? undefined : `${there.filter(l => l.includes(name.slice(0, 10))).join('\n')}\n`) }] }
@@ -98,7 +98,7 @@ test('the other machines\' events count with this one\'s: each machine said with
     assert.equal(find(out, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository; 1 left unattributed (1 ran on another machine and names no project)')
     assert.match(find(out, '  acme/product '), /product +\$3\.00/)
     assert.match(find(out, 'spend by day'), /machines here, there$/)
-    assert.match(find(out, '1 context height'), /^1 context height: 1 of 3 turns above 200k/)
+    assert.match(find(out, '1 context height'), /^1 context height: 1 of 3 turns above 300k/)
     assert.equal(find(out, '  turns by who opened them'), '  turns by who opened them: 2 by him, 1 by a plugin\'s module, of 3 (operator 2, module 1)')
   })
   scratch({ events }, config => {
@@ -214,6 +214,22 @@ test('a turn end that carries the session\'s whole cumulative cost as its own, w
   })
 })
 
+// Seen 2026-12-23: one audit changed session seventeen times in a day, and no figure of the report said it.
+test('the life of an auditor\'s and a coordinator\'s sessions is said beside the orchestrators\'', () => {
+  const events = [
+    ev('2026-11-10T09:00:00Z', 'session_end', S(1), { duration_ms: 7_200_000, role: 'orchestrator' }),
+    ev('2026-11-10T09:00:00Z', 'session_end', S(2), { duration_ms: 1_200_000, role: 'auditor' }),
+    ev('2026-11-10T10:00:00Z', 'session_end', S(3), { duration_ms: 2_400_000, role: 'auditor' }),
+    ev('2026-11-10T10:00:00Z', 'session_end', S(4), { duration_ms: 3_600_000, role: 'worker' }),
+  ]
+  scratch({ events }, config => {
+    assert.equal(find(lines(config), '2 '), '2 life of an orchestrator session: median 2.0 h over 1 orchestrator sessions (target ≥ 2.0 h); auditor median 30 min over 2')
+  })
+  scratch({ events: events.slice(1) }, config => {
+    assert.equal(find(lines(config), '2 '), '2 life of an orchestrator session: n/a — no orchestrator session ended in the week; auditor median 30 min over 2')
+  })
+})
+
 test('a start written while the session runs, by a module loaded again, is no new session: its turn there is no first turn', () => {
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),
@@ -310,7 +326,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),
     turn('2026-11-10T08:01:00Z', S(1), 80_000),
-    turn('2026-11-10T08:02:00Z', S(1), 250_000),
+    turn('2026-11-10T08:02:00Z', S(1), 350_000),
     ev('2026-11-10T09:00:00Z', 'session_end', S(1), { duration_ms: 3_600_000, role: 'orchestrator' }),
     ev('2026-11-10T08:00:00Z', 'session_start', S(2), { role: 'agent' }),
     turn('2026-11-10T08:01:00Z', S(2), 40_000),
@@ -329,7 +345,7 @@ test('context height by role, an orchestrator\'s life and first turn, and the li
   ]
   scratch({ events, measure, record }, config => {
     const out = lines(config)
-    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 200k (25 %), peak 250k; orchestrator 1/2, worker 0/1, other 0/1')
+    assert.equal(find(out, '1 '), '1 context height: 1 of 4 turns above 300k (25 %), peak 350k; orchestrator 1/2 median 215k, worker 0/1 median 40k, other 0/1 median 41k')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 3.0 h over 2 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 65k over 2 orchestrator sessions (target ≤ 60k)')
     assert.match(find(out, '4 '), /\(target ≤ 60 min\); row open → close median 2\.0 h over 2$/)
@@ -549,6 +565,16 @@ test('ancestry: several siblings that agree, the nearest checkout above wins ove
   const explicit = only([ended('2026-11-10', S(1), 1, { cwd: '/p/a', project: 'acme/other' }), ended('2026-11-10', S(2), 5, { cwd: '/p/gone' })], { '/p/a': 'acme/app' })
   assert.match(find(explicit, '  acme/app '), /^ {2}acme\/app +product +\$5\.00 /)
   assert.match(find(explicit, '  acme/other '), /^ {2}acme\/other +product +\$1\.00 /)
+  // An orchestrator run from its data directory names the pull requests of one repository: its spend is that repository's.
+  // Seen 2026-12-23: the tool's own orchestrator, 120 dollars of the week, was read as unattributed. One that names two stays so.
+  const pull = (session: string, repo: string, pr: number): Record<string, unknown> => ev('2026-11-10T08:00:00Z', 'tool_call', session, { target: { repo, pr } })
+  const named = only([
+    ended('2026-11-10', S(1), 4, { cwd: '/data' }), pull(S(1), 'Acme/Tool', 7), pull(S(1), 'acme/tool', 8),
+    ended('2026-11-10', S(2), 2, { cwd: '/data' }), pull(S(2), 'acme/tool', 7), pull(S(2), 'acme/app', 3),
+  ], {})
+  assert.match(find(named, '  acme/tool '), /^ {2}acme\/tool +tool +\$4\.00 /)
+  assert.match(find(named, '  unattributed'), /^ {2}unattributed +unattributed +\$2\.00 /)
+  assert.equal(find(named, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository, 1 by the one repository whose pull requests the session names; 1 left unattributed (1 directory names no repository, no known checkout around it)')
   const alone = only([ended('2026-11-10', S(1), 5, { cwd: '/z/gone' })], {})
   assert.equal(find(alone, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository; 1 left unattributed (1 directory names no repository, no known checkout around it)')
   // The nearest checkout above wins over the checkouts below a nearer directory, nested repositories included.
@@ -635,7 +661,7 @@ test('what happened before or after the week is read for the cost baseline only:
   const prs = merged([[7, '2026-11-10T09:00:00Z', '2026-11-10T09:30:00Z']])
   scratch({ events }, config => {
     const out = lines(config, { gh: ghFor({ prs: { 'acme/tool': prs }, runs: { 'acme/tool': '[]' } }) })
-    assert.equal(find(out, '1 '), '1 context height: 0 of 1 turns above 200k (0 %), peak 50k; orchestrator 0/1')
+    assert.equal(find(out, '1 '), '1 context height: 0 of 1 turns above 300k (0 %), peak 50k; orchestrator 0/1 median 50k')
     assert.equal(find(out, '2 '), '2 life of an orchestrator session: median 2.0 h over 1 orchestrator sessions (target ≥ 2.0 h)')
     assert.equal(find(out, '3 '), '3 first turn of a new session: median 50k over 1 orchestrator sessions (target ≤ 60k)')
     assert.equal(find(out, '  acme/tool#7 '), '  acme/tool#7    30 min  $2.00')
@@ -885,11 +911,11 @@ test('cold rewrites: the write floor is inclusive, a write not above the read is
 
 test('api_call events enter no cost, context or token figure of the report', () => {
   const events = [
-    ev('2026-11-09T09:00:00Z', 'turn_end', S(1), { cost_usd: 5, turn_cost_usd: 5, context_tokens: 300_000 }),
+    ev('2026-11-09T09:00:00Z', 'turn_end', S(1), { cost_usd: 5, turn_cost_usd: 5, context_tokens: 350_000 }),
     apiCall(S(1), '2026-11-09T09:30:00.000Z', 'p1', 'm1', usageOf(0, 30_000)),
   ]
   scratch({ events }, config => {
-    assert.match(find(lines(config), '1 context height'), /^1 context height: 1 of 1 turns above 200k/)
+    assert.match(find(lines(config), '1 context height'), /^1 context height: 1 of 1 turns above 300k/)
   })
 })
 
@@ -1049,7 +1075,7 @@ test('a launched orchestrator\'s first call, the operator\'s wait and the idle t
   const events = [
     ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator', spawned: true }),
     ev('2026-11-10T08:00:00Z', 'session_start', S(2), { role: 'orchestrator', spawned: false }),
-    call('2026-11-10T08:00:10Z', S(1), 'a', 50_000, 'p1'),
+    call('2026-11-10T08:00:10Z', S(1), 'a', 55_000, 'p1'),
     call('2026-11-10T09:00:10Z', S(1), 'b', 60_000, 'p2'),
     // A second call of the same turn, an hour on: no gap between turns.
     call('2026-11-10T10:00:10Z', S(1), 'b2', 60_000, 'p2'),
@@ -1061,7 +1087,7 @@ test('a launched orchestrator\'s first call, the operator\'s wait and the idle t
   ]
   scratch({ events }, config => {
     const out = lines(config)
-    assert.equal(find(out, '9 '), '9 first call of a launched orchestrator: median 50k over 1 sessions, 1 above 30k (target ≤ 30k)')
+    assert.equal(find(out, '9 '), '9 first call of a launched orchestrator: median 55k over 1 sessions, 1 above 50k (target ≤ 50k)')
     assert.match(line(out, 'operator wait:'), /: 2 answered questions, median 10 min, total 20 min /)
     assert.match(line(out, 'sessions idle between turns:'), /: orchestrator median 60 min over 1 gaps/)
   })
@@ -1092,7 +1118,7 @@ test('spend weighs each count of a call at its rate; the context over 300k and t
   scratch({ events }, config => {
     const out = lines(config)
     assert.equal(line(out, '  2026-11-10  0.'), '  2026-11-10  0.17M, 2 calls; over 300k of context 50.0 % of calls, 96.0 % of tokens')
-    assert.match(find(out, '9 '), /: median 370k over 1 sessions, 1 above 30k /)
+    assert.match(find(out, '9 '), /: median 370k over 1 sessions, 1 above 50k /)
   })
 })
 
@@ -1183,4 +1209,28 @@ test('the last scheduled CI run of main is said under « main green », and when
   assert.equal(under(red.slice(3)), '  last scheduled CI on main: acme/tool success on 2026-11-01')
   assert.equal(under(red.slice(0, 3)), '  last scheduled CI on main: acme/tool cancelled on 2026-11-13, red since 2026-11-02 or earlier (no green one in the 2 listed)')
   assert.equal(under([]), '  last scheduled CI on main: acme/tool n/a — no completed scheduled run')
+})
+
+// The nights of December 2026: red six times in ten, each time for jobs the forge gave no macOS runner, once for a suite.
+test('a night that is not green says how many of its jobs failed and how many never got a runner', () => {
+  const nights = [{ createdAt: '2026-11-13T02:00:00Z', conclusion: 'failure', status: 'completed', databaseId: 77 }, { createdAt: '2026-11-12T02:00:00Z', conclusion: 'success', status: 'completed', databaseId: 76 }]
+  const jobs = [
+    { name: 'a on macos-latest', conclusion: 'cancelled', steps: [] },
+    { name: 'b on macos-latest', conclusion: 'cancelled', steps: [] },
+    { name: 'c on macos-latest', conclusion: 'failure', steps: [{ name: 'suite', conclusion: 'failure' }] },
+    { name: 'd on macos-latest', conclusion: 'cancelled', steps: [{ name: 'suite', conclusion: 'cancelled' }] },
+    { name: 'ci', conclusion: 'failure', steps: [{ name: 'gate', conclusion: 'failure' }] },
+    { name: 'e on macos-latest', conclusion: 'success', steps: [{ name: 'suite', conclusion: 'success' }] },
+  ]
+  const asked: string[][] = []
+  const gh: Gh = args => {
+    asked.push([...args])
+    if (args[1] === 'view') return args[2] === '77' ? { status: 0, stdout: JSON.stringify({ jobs }), stderr: '' } : { status: 1, stdout: '', stderr: 'no such run' }
+    return { status: 0, stdout: args.includes('schedule') ? JSON.stringify(nights) : '[]', stderr: '' }
+  }
+  scratch({}, config => {
+    const out = lines(config, { gh })
+    assert.equal(out[out.findIndex(l => l.startsWith('6 ')) + 1], '  last scheduled CI on main: acme/tool failure on 2026-11-13 (2 jobs failed, 2 got no runner), red since 2026-11-13')
+    assert.equal(asked.filter(a => a[1] === 'view').length, 1)
+  })
 })

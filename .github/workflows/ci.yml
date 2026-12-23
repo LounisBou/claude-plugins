@@ -130,6 +130,10 @@ jobs:
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
+      # The night asks for a macOS runner per plugin. Asked all at once, the forge served four in half an
+      # hour and dropped the others (« not acquired by Runner », nine of thirteen jobs on 2026-12-23, red
+      # six nights of ten that month with no suite failing). Three at a time, each waits its own turn.
+      max-parallel: ${{ github.event_name == 'schedule' && 3 || 64 }}
       matrix: ${{ fromJSON(needs.repository.outputs.matrix || '{"include":[{"plugin":"no plugin suite","os":"ubuntu-latest","blocking":false}]}') }}
     runs-on: ${{ matrix.os }}
     # 50 for the orchestrator's whole suite on macOS: 2 646 of its ~2 733 tests passed in 35 min on 2026-12-12 (claude-plugins#1002), 32 min on main on 2026-12-11.

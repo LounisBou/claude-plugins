@@ -21,8 +21,15 @@ import { dayFiles, eventsDir } from './store.ts'
 import { readPrices, UnitCosts, type Merged } from './unitcosts.ts'
 
 
-/** What each figure of the target is held to. */
-export const TARGETS = { contextTokens: 200_000, generationMs: 2 * 3_600_000, firstTurnTokens: 60_000, lineToMergeMs: 3_600_000, toolSpendPercent: 20, unheldMs: 15 * 60_000, mergeToServiceMs: 2 * 3_600_000, firstCallTokens: 30_000 } as const
+/* What each figure of the target is held to.
+ * `contextTokens` is the context gate, where the orchestrator's module compacts a session in place: a turn that
+ * ends above it is one the relief did not hold. Under 200,000 it read about half of an orchestrator's turns every
+ * week, by construction (a session relieved at 300,000 lives between 75,000 and 300,000).
+ * `firstCallTokens` is what a launch loads before the session reads anything. Measured 2026-12-23 on a session
+ * with no plugin at all: 27,000 tokens, the host's own; with the plugins an orchestrator is launched with, in
+ * service, a median of 48,000. Under 30,000 every launch of every week read above the target.
+ */
+export const TARGETS = { contextTokens: 300_000, generationMs: 2 * 3_600_000, firstTurnTokens: 60_000, lineToMergeMs: 3_600_000, toolSpendPercent: 20, unheldMs: 15 * 60_000, mergeToServiceMs: 2 * 3_600_000, firstCallTokens: 50_000 } as const
 
 /** A cold rewrite: a turn's first call, after an idle gap, that wrote at least this many tokens to the prompt cache and wrote more than it read. */
 export const COLD_REWRITE = { minWriteTokens: 10_000 } as const
@@ -541,9 +548,34 @@ function ghJson(gh: Gh, args: readonly string[], limit: number): unknown[] | str
 /** Scheduled runs are read this far back to date a red streak. */
 const NIGHTS_READ = 100
 
-/** The last completed scheduled run of a repository's main and, when not green (cancelled included), the first night after the last green one. */
+/**
+ * Why a run that is not green is not: its jobs that failed or were cut while running, apart from those that never ran
+ * (no step: the forge gave them no runner, seen on six of ten nights in December 2026, each time on macOS). Nothing
+ * when its jobs cannot be read.
+ */
+function notGreen(gh: Gh, repo: string, run: Record<string, unknown>): string {
+  const id = num(run['databaseId'])
+  if (id === undefined) return ''
+  const r = gh(['run', 'view', String(id), '-R', repo, '--json', 'jobs'])
+  if (r.status !== 0) return ''
+  let jobs: Record<string, unknown>[]
+  try {
+    const listed: unknown = record(JSON.parse(r.stdout))['jobs']
+    if (!Array.isArray(listed)) return ''
+    jobs = listed.map(record)
+  } catch {
+    return ''
+  }
+  // The gate job, named as the workflow, fails with the others: it is not one of them.
+  const ended = jobs.filter(j => j['name'] !== 'ci' && (j['conclusion'] === 'failure' || j['conclusion'] === 'cancelled' || j['conclusion'] === 'timed_out'))
+  const unrun = ended.filter(j => Array.isArray(j['steps']) && j['steps'].length === 0).length
+  const failed = ended.length - unrun
+  return failed + unrun === 0 ? '' : ` (${failed} jobs failed, ${unrun} got no runner)`
+}
+
+/** The last completed scheduled run of a repository's main and, when not green (cancelled included), why and the first night after the last green one. */
 function lastNight(gh: Gh, repo: string): string {
-  const r = gh(['run', 'list', '-R', repo, '--branch', 'main', '--workflow', 'ci.yml', '--event', 'schedule', '--json', 'conclusion,status,createdAt', '--limit', String(NIGHTS_READ)])
+  const r = gh(['run', 'list', '-R', repo, '--branch', 'main', '--workflow', 'ci.yml', '--event', 'schedule', '--json', 'conclusion,status,createdAt,databaseId', '--limit', String(NIGHTS_READ)])
   if (r.status !== 0) return NA(`gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`)
   let listed: unknown
   try {
@@ -560,7 +592,7 @@ function lastNight(gh: Gh, repo: string): string {
   const said = `${text(last['conclusion']) ?? 'no conclusion'} on ${day(last)}`
   if (last['conclusion'] === 'success') return said
   const green = runs.findIndex(x => x['conclusion'] === 'success')
-  return `${said}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
+  return `${said}${notGreen(gh, repo, last)}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
 }
 
 /** The JSON a script of the checkout printed, or why there is none. A script that fails with figures still prints them: only a missing or unparsable answer is n/a. */
@@ -680,16 +712,28 @@ export function report(input: ReportInput): string[] {
   }
   const unattributed = { gone: 0, ambiguous: 0, none: 0, elsewhere: 0 }
   let byAncestry = 0
+  let byPulls = 0
+  // A pull request target is kept in lower case: a repository is named as the tools, the sessions and the checkouts spell it.
+  const spelt = new Map<string, string>()
+  for (const name of [...tools, ...kept.flatMap(({ s }) => (s.project?.includes('/') ? [s.project] : [])), ...checkouts.values()]) {
+    if (!spelt.has(name.toLowerCase())) spelt.set(name.toLowerCase(), name)
+  }
   const attribute = (s: Session): string | undefined => {
+    // A session no directory attributes (an orchestrator run from its data directory, a scratch directory) belongs to
+    // the one repository whose pull requests it names, when they all agree; one that names several stays unattributed.
+    const orNamed = (why: keyof typeof unattributed): string | undefined => {
+      const repos = new Set([...s.targets].map(target => target.slice(0, target.lastIndexOf('#'))))
+      const [repo] = repos
+      if (repos.size !== 1 || repo === undefined) {
+        unattributed[why]++
+        return undefined
+      }
+      byPulls++
+      return spelt.get(repo) ?? repo
+    }
     if (s.project?.includes('/')) return s.project
-    if (s.machine !== undefined) {
-      unattributed.elsewhere++
-      return undefined
-    }
-    if (s.cwd === undefined) {
-      unattributed.none++
-      return undefined
-    }
+    if (s.machine !== undefined) return orNamed('elsewhere')
+    if (s.cwd === undefined) return orNamed('none')
     const direct = checkouts.get(s.cwd)
     if (direct !== undefined) return direct
     // A directory that names no repository (a deleted worktree): the repository of the nearest known checkout
@@ -704,15 +748,11 @@ export function report(input: ReportInput): string[] {
     for (const dir of ancestors) {
       const below = new Set([...checkouts].filter(([path]) => path.startsWith(`${dir}/`)).map(([, repo]) => repo))
       if (below.size === 0) continue
-      if (below.size > 1) {
-        unattributed.ambiguous++
-        return undefined
-      }
+      if (below.size > 1) return orNamed('ambiguous')
       byAncestry++
       return [...below][0]
     }
-    unattributed.gone++
-    return undefined
+    return orNamed('gone')
   }
   const groups = new Map<string, { cost: number; tokens: number }>()
   const prCost = new Map<string, number>()
@@ -747,9 +787,9 @@ export function report(input: ReportInput): string[] {
   const verdict = low > TARGETS.toolSpendPercent ? `above the ${cap}` : upper <= TARGETS.toolSpendPercent ? `within the ${cap}` : `the range straddles the ${cap}`
   out.push(spent === 0 || tools.length === 0 ? `  cap     ${NA(tools.length === 0 ? 'no tool repository' : 'no cost known in the week')}` : `  cap     tool ${low} % of the week's spend (range ${low}–${upper} %: ${Math.round(unattributedShare)} % unattributed), cost known for ${known} of ${counted} sessions: ${verdict}`)
   const left = unattributed.gone + unattributed.ambiguous + unattributed.none + unattributed.elsewhere
-  if (left > 0 || byAncestry > 0) {
+  if (left > 0 || byAncestry > 0 || byPulls > 0) {
     const why = [[unattributed.gone, 'directory names no repository, no known checkout around it'], [unattributed.ambiguous, 'directory names no repository, the checkouts around it name several'], [unattributed.none, 'no directory and no project'], [unattributed.elsewhere, 'ran on another machine and names no project']] as const
-    out.push(`  attribution: ${byAncestry} by the ancestry of a directory that names no repository; ${left} left unattributed${left > 0 ? ` (${why.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join('; ')})` : ''}`)
+    out.push(`  attribution: ${byAncestry} by the ancestry of a directory that names no repository${byPulls > 0 ? `, ${byPulls} by the one repository whose pull requests the session names` : ''}; ${left} left unattributed${left > 0 ? ` (${why.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join('; ')})` : ''}`)
   }
   if (restartedSummed + restartedUnknown > 0) out.push(`  restarted: ${restartedSummed + restartedUnknown} resumed sessions whose cumulative cost restarted lower: ${restartedSummed} summed from their per-turn costs, ${restartedUnknown} n/a`)
   for (const [name, g] of [...groups].sort(([, a], [, b]) => b.cost - a.cost || b.tokens - a.tokens)) {
@@ -861,7 +901,10 @@ export function report(input: ReportInput): string[] {
   }
   const high = turns.filter(t => t.tokens > TARGETS.contextTokens).length
   const orchestrators = [...sessions].filter(([, s]) => s.role === 'orchestrator')
-  const lives = orchestrators.flatMap(([, s]) => (s.life !== undefined && Number.isFinite(s.life) ? [s.life] : []))
+  const livesOf = (role: string): number[] => [...sessions].flatMap(([, s]) => (s.role === role && s.life !== undefined && Number.isFinite(s.life) ? [s.life] : []))
+  const lives = livesOf('orchestrator')
+  // The other roles that hold a mission across sessions: a short life there is a succession every few minutes.
+  const otherLives = ['auditor', 'coordinator'].flatMap(role => { const xs = livesOf(role); return xs.length === 0 ? [] : [`${role} median ${span(median(xs) ?? 0)} over ${xs.length}`] })
   const starts = new Map<string, number>()
   for (const { name, value } of filesOf(join(module, MEASURE_DIR), json, skipped, '.json')) {
     const measured = parseMeasure(JSON.stringify(value))
@@ -911,8 +954,8 @@ export function report(input: ReportInput): string[] {
   const failed = runs.find(([, r]) => typeof r === 'string')
   const onMain = runs.flatMap(([, r]) => (typeof r === 'string' ? [] : r.map(record).filter(x => inWindow(dayOf(text(x['createdAt']))))))
   const figures: string[] = [
-    turns.length === 0 ? NA('no turn_end event with a context fill in the week') : `${high} of ${turns.length} turns above ${tok(TARGETS.contextTokens)} (${pct(high, turns.length)}), peak ${tok(turns.reduce((n, t) => Math.max(n, t.tokens), 0))}; ${[...roleTurns].map(([role, xs]) => `${role} ${xs.filter(x => x > TARGETS.contextTokens).length}/${xs.length}`).join(', ')}`,
-    lives.length === 0 ? NA('no orchestrator session ended in the week') : `median ${span(median(lives) ?? 0)} over ${lives.length} orchestrator sessions (target ≥ ${span(TARGETS.generationMs)})`,
+    turns.length === 0 ? NA('no turn_end event with a context fill in the week') : `${high} of ${turns.length} turns above ${tok(TARGETS.contextTokens)} (${pct(high, turns.length)}), peak ${tok(turns.reduce((n, t) => Math.max(n, t.tokens), 0))}; ${[...roleTurns].map(([role, xs]) => `${role} ${xs.filter(x => x > TARGETS.contextTokens).length}/${xs.length} median ${tok(median(xs) ?? 0)}`).join(', ')}`,
+    `${lives.length === 0 ? NA('no orchestrator session ended in the week') : `median ${span(median(lives) ?? 0)} over ${lives.length} orchestrator sessions (target ≥ ${span(TARGETS.generationMs)})`}${otherLives.length === 0 ? '' : `; ${otherLives.join(', ')}`}`,
     firsts.length === 0 ? NA('no orchestrator start in a measure file and no turn_end of one') : `median ${tok(median(firsts) ?? 0)} over ${firsts.length} orchestrator sessions (target ≤ ${tok(TARGETS.firstTurnTokens)})`,
     merged === undefined && lineMedian === undefined ? NA('no pull request merged and no line closed in the week') : `pull request ${merged === undefined ? NA('none merged') : `median ${span(merged)} over ${delays.length}${unlisted > 0 ? `, ${unlisted} repository listing(s) n/a` : ''}`}; row → merge ${mergeMedian === undefined ? NA('no row names a pull request merged in the week') : `median ${span(mergeMedian)} over ${toMerge.length}`} (target ≤ ${span(TARGETS.lineToMergeMs)}); row open → close ${lineMedian === undefined ? NA('none closed') : `median ${span(lineMedian)} over ${lines.length}`}`,
     round.length === 0 ? NA('no operator question in round/ for the week') : `${repeated} of ${round.length} questions repeat an earlier one's blocks line, exact match (a floor; target 0)`,
