@@ -91,7 +91,9 @@ it. `/github:doctor` then confirms everything is ready.
   and its records here all copied from the forge) is listed and copied but not
   gated, its reading removed; under `Ready`, a head holding none is gated once. That machine off, a change of CI alone is not
   reflected here; `pr-ready` and `pr-merge` read the gate again. An idle repository is listed
-  less often, up to every five minutes; a low quota waits for its reset; touching
+  less often, up to every five minutes; a low quota waits for its reset (the quota is the account's, shared by
+  every session of every machine: a `gh run watch` a session runs with no `--interval` is given 30 seconds, its
+  own 3 seconds spending the hour's quota in two watches); touching
   `<config>/pr-reconcile/.edge` lists at the next beat. A GitHub that cannot be reached is one
   line an outage, with its first reason; the outage is over, said in one line, at a listing that goes
   through five minutes or more after the first that did, none having found it unreachable between. Those two

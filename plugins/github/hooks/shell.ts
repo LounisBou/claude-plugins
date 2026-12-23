@@ -101,3 +101,16 @@ export function engineOption(call: EngineCall, flag: string): string | undefined
 export function engineFlag(call: EngineCall, flag: string): boolean {
   return call.opts.some(([f]) => f === flag)
 }
+
+/*
+ * `gh run watch` asks GitHub for the run, its workflow and its jobs at each refresh, every 3 seconds unless told: one
+ * watch left to that spends most of the account's hourly quota, and two spend it all, for every session of every
+ * machine (seen 2026-12-23, and 2026-12-01). A watch that names no interval is given this one.
+ */
+export const RUN_WATCH_INTERVAL_S = 30
+const RUN_WATCH = /\bgh\s+run\s+watch\b(?![^;&|\n]*\s(?:--interval|-i)(?:[\s=]|\d))/g
+
+// The command line with each `gh run watch` that names no interval given RUN_WATCH_INTERVAL_S; the line itself when none is.
+export function pacedRunWatch(line: string): string {
+  return line.replace(RUN_WATCH, (watch) => `${watch} --interval ${RUN_WATCH_INTERVAL_S}`)
+}

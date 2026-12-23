@@ -42,6 +42,7 @@ import {
   COMPUTING_ITEM, bareHeldText, computesRepo, namesGhRepo, onlyComputing, outsideMethod,
   type Act, type Carried, type Gate, type HeadRead, type RecordFile,
 } from './ready.ts'
+import { pacedRunWatch } from './shell.ts'
 
 // Where a line goes: `transcript` shows it in the session, `debug` keeps it in the host's debug log, off screen.
 type Sink = 'transcript' | 'debug'
@@ -3737,7 +3738,8 @@ export function register(on: On<Mod>): void {
       return await refuse($, REFUSED.ready, guardThrew(current, err), await bashRefused($, line, current))
     }
     const started = Date.now()
-    const result = await next(e)
+    const paced = pacedRunWatch(line)
+    const result = await next(paced === line ? e : { ...e, command: paced })
     // Observed for an E2E record. A run gone to the background is kept as not ended; a refused background call ran nothing.
     const ended = e['run_in_background'] !== true && !inBackground(result)
     if (ended || !failed(result)) await noteRun($, line, started, result, ended)

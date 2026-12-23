@@ -4,7 +4,7 @@
 // zsh -c read again, one level deep).
 import { expect, test } from 'claude-code/testing'
 import { gitSubcommand, simpleCommands } from '../core/shell.ts'
-import { engineCall } from './shell.ts'
+import { engineCall, pacedRunWatch } from './shell.ts'
 
 // push options that take a value: `git push --repo x --force-with-lease` still forces.
 const PUSHVALUED = new Set(['--repo', '--push-option', '--receive-pack', '--exec'])
@@ -197,5 +197,16 @@ test('--stdin-json is a stdin call only when it is the sole engine argument', ()
     const call = engineCall(simpleCommands(line)[0] ?? [])
     expect(call?.command, line).toBe('label-add')
     expect(call?.positionals.slice(0, 2), line).toEqual(['12', 'Ready'])
+  }
+})
+
+test('a gh run watch that names no interval is given one, and any other line is left as it is', () => {
+  expect(pacedRunWatch('gh run watch 51299827918 -R o/r --exit-status')).toBe('gh run watch --interval 30 51299827918 -R o/r --exit-status')
+  // Seen 2026-12-23: two such loops at once spent the account's hourly quota.
+  expect(pacedRunWatch('for r in 1 2; do gh run watch $r -R o/r --exit-status >/dev/null 2>&1; echo "$r exit=$?"; done'))
+    .toBe('for r in 1 2; do gh run watch --interval 30 $r -R o/r --exit-status >/dev/null 2>&1; echo "$r exit=$?"; done')
+  expect(pacedRunWatch('gh run watch 1 -R o/r && gh run watch 2 -R o/r --interval 120')).toBe('gh run watch --interval 30 1 -R o/r && gh run watch 2 -R o/r --interval 120')
+  for (const kept of ['gh run watch 1 -R o/r --interval 120', 'gh run watch 1 -i 60', 'gh run watch -i5 1', 'gh run watch 1 --interval=90', 'gh run view 1 -R o/r', 'gh pr checks 5 --watch', 'git status']) {
+    expect(pacedRunWatch(kept)).toBe(kept)
   }
 })

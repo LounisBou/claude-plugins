@@ -1684,6 +1684,20 @@ test('a fresh session commits, opens a pull request and comments with no read of
   expect(runs.length).toBe(1)
 })
 
+test('a gh run watch that names no interval reaches the shell with one', async ($, on) => {
+  const bash: string[] = []
+  await stubMod(on, [], [], undefined, { decision: 'allow' })
+  on('tool.call', { tool: 'Bash' }, (_$, e) => {
+    bash.push(String(e['command']))
+    return { result: { stdout: '', stderr: '', interrupted: false } }
+  })
+  await startSession($)
+
+  await $.tool.call({ tool: 'Bash', command: 'gh run watch 7 -R o/r --exit-status' })
+  await $.tool.call({ tool: 'Bash', command: 'gh run watch 7 -R o/r --interval 120' })
+  expect(bash).toEqual(['gh run watch --interval 30 7 -R o/r --exit-status', 'gh run watch 7 -R o/r --interval 120'])
+})
+
 test('a failed guard refuses, from the call alone, what it still refuses and lets the rest through', () => {
   for (const command of ['gh pr merge 5', 'gh pr ready 5', 'cat ~/.claude/plugins/data/github/auto-deploy.json']) {
     expect(bashNetRefusal(command)).toBe(NET_REFUSAL)
