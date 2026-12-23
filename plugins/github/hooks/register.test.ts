@@ -261,6 +261,19 @@ test('a rejected process.run surfaces as isError, not a skipped hook', async ($,
   expect(out.isError).toBe(true)
 })
 
+test('auth-check names the folder the module runs from, after what the engine printed', async ($, on) => {
+  const runs: GhRun[] = []
+  await stubMod(on, runs, [], { exitCode: 0, stdout: '{"login": "someone"}\n', stderr: '' })
+  await startSession($)
+
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'auth-check' })
+  expect(out.isError).toBeUndefined()
+  const [printed, folder, ...more] = String(out.result).split('\n')
+  expect(printed).toBe('{"login": "someone"}')
+  expect(folder).toMatch(/^module: \/\S+$/)
+  expect(more).toEqual([])
+})
+
 test('a usage error from the engine comes back as isError', async ($, on) => {
   const runs: GhRun[] = []
   await stubMod(on, runs, [], { exitCode: 1, stdout: '', stderr: 'error: missing argument "pr" for pr-status\n' })
