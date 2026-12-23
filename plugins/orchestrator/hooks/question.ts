@@ -27,7 +27,7 @@ import { DECLARATIONS } from './wait.ts'
 import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
-import { callTodo, whoAmI } from './todo.ts'
+import { callTodo, holderSelf, NO_ROLE, whoAmI } from './todo.ts'
 import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionNameOf, sessionRole, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, storeIo } from './module-io.ts'
@@ -685,23 +685,13 @@ export async function callAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
   }
 }
 
-// The one question of this turn, validated: stored in the round, or answered from its record or its open twin.
-/** The role a question of a session of no role carries: it asks as it is, and takes none. */
-export const NO_ROLE = 'none'
+export { NO_ROLE }
 
-// The session as an asker: the keeper of a list by its role (todo.ts whoAmI), else a session of no role under the name
-// it has. Null for a worker, which asks the session that launched it.
-async function askerOf($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, sessionId: string): Promise<{ name: string; role: string } | null> {
-  const me = await whoAmI($)
-  if (me !== null) return me
-  const name = await sessionNameOf($, sessionId).catch(() => null)
-  if (roleOf(name) !== null) return null
-  return { name: name?.trim() || `session ${sessionId.slice(0, 8)}`, role: NO_ROLE }
-}
-
+// The one question of this turn, validated: stored in the round, or answered from its record or its open twin. The
+// session asks as the holder of its list (todo.ts holderSelf): null for a worker, which asks the session that launched it.
 async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, fields: AskFields, now: Date): Promise<Answer> {
   const sessionId = await $.session.id()
-  const me = await askerOf($, sessionId)
+  const me = await holderSelf($)
   if (me === null) return refuse('A worker asks the session that launched it, by message.')
   const sender = { session: sessionId, name: me.name, role: me.role, machine: await machineOf($) }
   const made = askedEntry(fields, sender, askId(sessionId, now), now)
@@ -762,7 +752,7 @@ async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 's
  */
 export async function settle($: Held, request: SettleRequest, now: Date = new Date()): Promise<Answer> {
   const sessionId = await $.session.id()
-  const who = await askerOf($, sessionId)
+  const who = await holderSelf($)
   if (who === null) return refuse('A worker settles no question.')
   const me: Me = { ...who, session: sessionId }
   // A session of no role closes the questions it asked, and no other.

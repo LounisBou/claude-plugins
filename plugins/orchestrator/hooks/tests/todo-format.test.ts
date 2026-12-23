@@ -2,7 +2,7 @@
 // The to-do list's format (todo-format.ts): the grammar of a line, the numbering, the closing and the deferring.
 import { expect, test } from 'claude-code/testing'
 import {
-  addTodo, closeTodo, deferTodo, deferredTodos, holderOf, openTodos, parseTodoItem, pendingTodos, rowTodo, todoImagesLine, todoItems, todoFile, todoLabel, todoName, todoPath, TODO_VERSION,
+  addTodo, closeTodo, deferTodo, deferredTodos, holderOf, openTodos, ownTodos, parseTodoItem, pendingTodos, rowTodo, waitTodo, todoImagesLine, todoItems, todoFile, todoLabel, todoName, todoPath, TODO_VERSION,
 } from '../todo-format.ts'
 
 const NOW = new Date('2026-11-14T15:00:00Z')
@@ -120,3 +120,20 @@ test('writes the former shape of a holder under the former prefix the current wa
   expect(holderOf('Agent : x [abc]')).toBe('Agent: x')
   expect(holderOf('Agent:x')).toBe('Agent: x')
 })
+
+test('the items a session holds itself: open, put off by no ruling, taken by no row nor agent, and waiting on nothing still ahead', () => {
+  const wait = { on: 'acme/app#46 merged', why: 'the port needs its fix', until: '2026-11-15T09:00:00Z', deadline: '2026-11-17T18:00:00Z' }
+  let text = ''
+  for (const set of [{ words: 'mine' }, { words: 'an agent\'s', owner: { agent: 'Agent: takes-it [9]' } }, { words: 'a row\'s', owner: { rows: [4] } }, { words: 'waits', owner: { waits: wait } }, { words: 'put off' }, { words: 'closed' }, { words: 'his voie rapide', fast: true as const }]) {
+    text = addTodo(text, { said_at: '2026-11-14T14:58:00Z', from: 'Fix the login bug', ...set }, new Date('2026-11-14T15:00:00Z')).text
+  }
+  const deferred = deferTodo(text, 5, 'after the release')
+  const closed = closeTodo('text' in deferred ? deferred.text : text, 6, 'acme/app#52', new Date('2026-11-14T16:00:00Z'))
+  const items = todoItems('text' in closed ? closed.text : text)
+  expect(ownTodos(items, Date.parse(wait.until) - 1).map(item => item.words)).toEqual(['mine'])
+  // The end of a wait passed: the item is its holder's again.
+  expect(ownTodos(items, Date.parse(wait.until)).map(item => item.words)).toEqual(['mine', 'waits'])
+  const again = waitTodo('text' in closed ? closed.text : text, 4, { ...wait, until: '2026-11-16T09:00:00Z' })
+  expect(ownTodos(todoItems('text' in again ? again.text : ''), Date.parse(wait.until)).map(item => item.words)).toEqual(['mine'])
+})
+

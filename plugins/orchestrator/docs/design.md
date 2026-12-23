@@ -201,7 +201,7 @@ hooks/close-agent.ts                 the module's close of an agent done with it
 hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it; a review session closed on its own recorded verdict
 hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
 hooks/relief.ts                      the relief in place: at the turn end past the context gate the module compacts an orchestrator or an auditor where it runs, then has it read its state again (`succession.sh state`; an auditor, its brief and its report); it is told nothing of the gate
-hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): told to their orchestrator, else closed once done or told to the operator once
+hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): told to their orchestrator, else closed once done or told to the operator once; a rest is dated from the end of the session's last turn, whatever the host dates since
 hooks/row-due.ts                     the open rows whose `until` date has come, told to their orchestrator on the beat of `resting.ts`, once a date
 hooks/mem-watch.ts, hooks/mem-watch-tick.ts  the machine's memory: the reading, the limits and the spawn's refusal (the launcher's); the minute's reading in each orchestrator's and the coordinator's session, the coordinator's line and the operator's push
 hooks/unpushed.ts                    whether a checkout's commits are on its remote, a pull request's pin held to its head on the origin
@@ -211,7 +211,7 @@ hooks/ledger.ts                      the ledger line of a pull request written w
 hooks/row-owner.ts                   who owns an open row, pure, read by succession.ts and ledger.ts
 hooks/settle.ts                      the `settle` tool's pure half: the call's fields checked and what a closure writes
 hooks/todo-format.ts                 the to-do list's format, owned here and in no core
-hooks/todo.ts                        the `todo` tool: a request of the operator that outlasts the turn, recorded in the holder's own list
+hooks/todo.ts                        the `todo` tool: a request of the operator that outlasts the turn, recorded in the holder's own list; a session of no role keeps one too, and is woken at rest for the items it holds itself
 hooks/asked-key.ts                   what makes two questions one, pure: the key a question asked with `ask` is stored under
 hooks/question.ts                    the `ask` and `settle` tools, and the one closure of a round entry
 hooks/op-question-format.ts          the operator's own questions to the sessions, one file a month, pure

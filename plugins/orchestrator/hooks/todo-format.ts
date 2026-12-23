@@ -353,5 +353,12 @@ export const pendingTodos = (items: readonly TodoItem[]): TodoItem[] => owedTodo
 /** The open items he put off. */
 export const deferredTodos = (items: readonly TodoItem[]): TodoItem[] => owedTodos(items).filter(isDeferred)
 
+/**
+ * The open items a session of no role holds itself at `now`: put off by no ruling, taken by no row nor agent, and
+ * waiting on nothing still ahead. The work nobody else does, which its holder at rest is woken for (todo.ts wakeOwn).
+ */
+export const ownTodos = (items: readonly TodoItem[], now: number): TodoItem[] =>
+  pendingTodos(items).filter(item => (item.rows ?? []).length === 0 && item.agent === undefined && (item.waits === undefined || Date.parse(item.waits.until) <= now))
+
 /** `<id> (<label>)`, the way a refusal lists an item. */
 export const todoName = (item: TodoItem): string => `${item.id} (${item.label === '' ? 'no label' : item.label})`

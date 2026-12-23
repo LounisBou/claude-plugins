@@ -3,7 +3,9 @@
 // is for another session, recorded in the holder's own list (todo-format.ts, docs/contracts.md). No item
 // is left aside: each names who takes it (a dispatch row, an agent) or what it waits on, why, until when
 // and its deadline (but for his voie rapide, `fast`, which waits on his own words), and the module
-// surfaces it to its holder when either date passes (registerSurface).
+// surfaces it to its holder when either date passes (registerSurface). A session of no role keeps a list too, under the
+// name it has: an item of its list names no taker when the work is its own, and the module wakes it at rest while one
+// is open, taken by no one and waiting on nothing (wakeOwn).
 // The model judges that a request is one and records it; code keeps the list, under the store's lock, and
 // holds the session's « done » while an item is open (the declared wait and the
 // coordinator's end). A request for another session is written into that session's list first, then
@@ -14,7 +16,7 @@
 // the pull of its machine (leaveLine).
 import { updateOver } from '../core/store-io.ts'
 import {
-  addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
+  addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, ownTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
   isImageList, parseTodoItem, untoldTodos, waitTodo, DROPPED, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
@@ -80,6 +82,23 @@ export async function whoAmI($: Listing): Promise<{ name: string; role: string }
 export async function ownOrchestrator($: Held): Promise<string | null> {
   const me = await whoAmI($)
   return me?.role === 'orchestrator' ? me.name : null
+}
+
+/** The role a session of no role carries where one is written: it keeps its list and asks as it is, and takes none. */
+export const NO_ROLE = 'none'
+
+/**
+ * The session as the holder of a list: a keeper by its role (whoAmI), else a session of no role under the name it has.
+ * Null for an agent, which keeps none and asks the session that launched it. `named`: null too while it has no name,
+ * for a list, which is kept under one.
+ */
+export async function holderSelf($: Listing, named = false): Promise<{ name: string; role: string } | null> {
+  const me = await whoAmI($)
+  if (me !== null) return me
+  const sessionId = await $.session.id()
+  const name = (await sessionNameOf($, sessionId).catch(() => null))?.trim() ?? ''
+  if (roleOf(name) !== null || (named && name === '')) return null
+  return { name: name || `session ${sessionId.slice(0, 8)}`, role: NO_ROLE }
 }
 
 /** The items a holder's list keeps, open or closed; none when there is no list. */
@@ -190,7 +209,7 @@ function messageOfRequest(item: TodoItem | null, set: { words: string; said_at: 
     + (item === null ? '' : ` Read your list with todo list; ${closing}`)
 }
 
-async function add($: Held, me: { name: string }, e: Record<string, unknown>, now: Date): Promise<Answer> {
+async function add($: Held, me: { name: string; role: string }, e: Record<string, unknown>, now: Date): Promise<Answer> {
   const words = typeof e['words'] === 'string' ? e['words'].trim() : ''
   if (words === '') return refuse('add records his words: pass them as given in `words`.')
   if (e['said_at'] !== undefined && (typeof e['said_at'] !== 'string' || e['said_at'].trim() === '')) return refuse('said_at is when he said it, as a date.')
@@ -200,8 +219,8 @@ async function add($: Held, me: { name: string }, e: Record<string, unknown>, no
   if (images !== undefined && !isImageList(images)) return refuse(`images lists the absolute paths of the images he gave, at most ${TODO_IMAGES_MAX}.`)
   const from = holderOf(me.name)
   const to = typeof e['to'] === 'string' ? e['to'].trim() : null
-  // His voie rapide waits on his own ending words: the bare call is enough.
-  const owned = parseOwner(e, to ?? me.name, e['fast'] === true || (to !== null && holderOf(to) !== from))
+  // His voie rapide waits on his own ending words: the bare call is enough. So is one a session of no role takes itself.
+  const owned = parseOwner(e, to ?? me.name, e['fast'] === true || (to !== null && holderOf(to) !== from) || me.role === NO_ROLE)
   if ('error' in owned) return refuse(owned.error)
   const set = {
     words, said_at: typeof e['said_at'] === 'string' ? e['said_at'].trim() : `${now.toISOString().slice(0, 19)}Z`, from,
@@ -551,7 +570,7 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   if (e['agentId']) return refuse("only the session's main thread keeps a to-do list.")
   const action = ACTIONS.find(known => known === e['action'])
   if (action === undefined) return refuse(`action is one of ${ACTIONS.join(', ')}.`)
-  const me = await whoAmI($)
+  const me = await holderSelf($, true)
   if (me === null) return refuse('This session keeps no to-do list.')
   if (action === 'list') {
     const items = await readTodos($, me.name)
@@ -670,8 +689,37 @@ export async function surfaceDue($: Surfacing, name: string, now: number = Date.
   return due
 }
 
-/** The one timer armed and whose it is, whether a reading is under way, the session's turns (one running, when the last ended), and the due items last held back. */
-type Surface = { armed: { sessionId: string; name: string; timer: Timer } | null; running: boolean; inTurn: boolean; ended: number; held: string }
+/** How long a session of no role rests on the same open items of its own before it is woken again: doubled at each wake, up to OWN_REST_MAX_MS. */
+export const OWN_REST_MS = 10 * 60_000
+export const OWN_REST_MAX_MS = 2 * 60 * 60_000
+
+/** What a session of no role at rest is told of the items of its list that are its own to carry on. */
+export function ownText(own: readonly TodoItem[]): string {
+  return [`[module] This session is at rest and ${own.length === 1 ? 'a request of the operator in its list is' : `${own.length} requests of the operator in its list are`} open, taken by no one and waiting on nothing:`,
+    ...own.map(item => `- to-do ${todoName(item)}`),
+    'Carry one on now. One that cannot go on: say what it waits on and until when (todo wait), or close it with its proof (todo done).'].join('\n')
+}
+
+/** The one timer armed and whose it is, whether a reading is under way, the session's turns (one running, when the last ended), the due items last held back, and the wakes made for the same items of its own. */
+type Surface = { armed: { sessionId: string; name: string; timer: Timer } | null; running: boolean; inTurn: boolean; ended: number; held: string; own: { keys: string; wakes: number; at: number } }
+
+/**
+ * One reading of the list of a session of no role at rest: the items that are its own to carry on, told in one line.
+ * The same items are told again after OWN_REST_MS, doubled at each wake: a session that leaves them is woken less and
+ * less often, never left. Answers the items told.
+ */
+export async function wakeOwn($: Surfacing, memory: Pick<Surface, 'own'>, name: string, now: number = Date.now()): Promise<TodoItem[]> {
+  const own = ownTodos(await readTodos($, name), now)
+  const keys = own.map(item => item.id).join()
+  if (keys !== memory.own.keys) memory.own = { keys, wakes: 0, at: 0 }
+  const rest = memory.own.wakes === 0 ? 0 : Math.min(OWN_REST_MS * 2 ** (memory.own.wakes - 1), OWN_REST_MAX_MS)
+  if (own.length === 0 || now - memory.own.at < rest || await standingDown($, await $.session.id(), async () => name)) return []
+  const why = dropped(await $.prompt.submit({ text: ownText(own) }))
+  if (why !== null) throw new Error(`the host dropped the wake: ${why}`)
+  memory.own = { keys, wakes: memory.own.wakes + 1, at: now }
+  await logLine($, 'todo', `${own.length} open to-dos of its own told to the session at rest (wake ${memory.own.wakes})`)
+  return own
+}
 
 // The host's clock, which a test sets; the machine's when it gives none.
 async function clockMs($: Surfacing): Promise<number> {
@@ -686,14 +734,16 @@ async function clockMs($: Surfacing): Promise<number> {
 // A session in a turn, or whose last ended less than a beat ago, is told beside its next prompt, not woken.
 const isActive = async ($: Surfacing, memory: Surface): Promise<boolean> => memory.inTurn || await clockMs($) - memory.ended < SURFACE_TICK_MS
 
-// The timer armed for this holder; answers the reading it runs.
-function armSurface($: Surfacing, memory: Surface, sessionId: string, name: string): () => Promise<void> {
+// The timer armed for this holder; answers the reading it runs. `own`: a session of no role, woken at rest for the
+// items it holds itself, in a reading that told none due.
+function armSurface($: Surfacing, memory: Surface, sessionId: string, name: string, own = false): () => Promise<void> {
   memory.armed?.timer.cancel()
   const tick = async (): Promise<void> => {
     if (memory.running) return
     memory.running = true
     try {
-      await surfaceDue($, name)
+      const due = await surfaceDue($, name)
+      if (own && due.length === 0 && !await isActive($, memory)) await wakeOwn($, memory, name, await clockMs($))
     } catch (err) {
       await logLine($, 'todo', `surface: ${messageOf(err)}`)
     } finally {
@@ -720,7 +770,7 @@ function armSurface($: Surfacing, memory: Surface, sessionId: string, name: stri
 // module reloaded under a resting session, which sees no turn end of its own: nothing is submitted during it.
 // The beat wakes a resting session alone: an active one reads what fell due beside its next prompt.
 export function registerSurface(on: On<Surfacing>): void {
-  const memory: Surface = { armed: null, running: false, inTurn: false, ended: 0, held: '' }
+  const memory: Surface = { armed: null, running: false, inTurn: false, ended: 0, held: '', own: { keys: '', wakes: 0, at: 0 } }
   on('turn.start', {}, async ($, e, next) => {
     if (!e.agentId) memory.inTurn = true
     return next(e)
@@ -761,7 +811,8 @@ export function registerSurface(on: On<Surfacing>): void {
       const sessionId = await $.session.id()
       // Not whoAmI: it keeps « no name » a minute, and the first turn's end would then arm nothing.
       const name = memory.armed?.sessionId === sessionId ? null : await sessionNameOf($, sessionId)
-      if (name && KEEPERS.includes(roleOf(name) ?? '')) armSurface($, memory, sessionId, name)
+      const role = roleOf(name)
+      if (name && (role === null || KEEPERS.includes(role))) armSurface($, memory, sessionId, name, role === null)
     } catch (err) {
       await logLine($, 'todo', `surface: ${messageOf(err)}`)
     }
@@ -776,12 +827,13 @@ export function registerSurface(on: On<Surfacing>): void {
     memory.ended = await clockMs($)
     try {
       const sessionId = await $.session.id()
-      const me = await whoAmI($)
+      const me = await holderSelf($, true)
       if (me === null) return next(e)
       // At every turn's end: a successor shows the list it took over.
       await showFast($, me)
-      if (memory.armed?.sessionId === sessionId) return next(e)
-      await armSurface($, memory, sessionId, me.name)()
+      // A session of no role named since its start reads the list of the name it has now.
+      if (memory.armed?.sessionId === sessionId && memory.armed.name === me.name) return next(e)
+      await armSurface($, memory, sessionId, me.name, me.role === NO_ROLE)()
     } catch (err) {
       await logLine($, 'todo', `surface: ${messageOf(err)}`)
     }
