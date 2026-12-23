@@ -116,8 +116,10 @@ interface Session {
   tokens: number
   life: number | undefined
   firstContext: number | undefined
-  /** The session began in the window, or an event of it came before. */
+  /** The session began in the window: its start is there, and it was not running then. */
   began: boolean
+  /** A turn of the session ended and the session has not ended since, as read so far. */
+  ran: boolean
   /** Launched by the orchestrator rather than by the operator. */
   spawned: boolean
   seenBefore: boolean
@@ -179,7 +181,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       unit.add(e, day)
       spend.add(e, day)
       if (file.machine !== undefined && (text(e['ts']) ?? '') > (reach.get(file.machine) ?? '')) reach.set(file.machine, text(e['ts']) ?? '')
-      const s = sessions.get(id) ?? { machine: file.machine, cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, spawned: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
+      const s = sessions.get(id) ?? { machine: file.machine, cwd: undefined, project: undefined, role: undefined, plan: undefined, planTurns: new Map<string, number>(), before: 0, upTo: undefined, peak: undefined, restarted: false, turnCost: 0, turnCosted: 0, turnUncosted: false, inside: false, tokens: 0, life: undefined, firstContext: undefined, began: false, ran: false, spawned: false, seenBefore: false, live: false, targets: new Set<string>(), refused: [], summarized: undefined }
       sessions.set(id, s)
       s.cwd = text(e['cwd']) ?? s.cwd
       s.project = text(e['project']) ?? s.project
@@ -194,6 +196,10 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
         continue
       }
       const inWindow = day >= start && day <= end
+      // A start written after a turn ended, the session not ended since, is a module loaded again in a running session: no new session.
+      const reloaded = kind === 'session_start' && s.ran
+      if (kind === 'turn_end' && e['agent'] === undefined) s.ran = true
+      else if (kind === 'session_end') s.ran = false
       if (day < start) s.seenBefore = true
       if (kind === 'tool_call') s.live = true
       const cost = num(e['cost_usd'])
@@ -209,7 +215,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       }
       if (!inWindow) continue
       s.inside = true
-      if (kind === 'session_start') {
+      if (kind === 'session_start' && !reloaded) {
         s.began = true
         s.spawned ||= e['spawned'] === true
       }

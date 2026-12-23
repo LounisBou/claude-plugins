@@ -214,6 +214,21 @@ test('a turn end that carries the session\'s whole cumulative cost as its own, w
   })
 })
 
+test('a start written while the session runs, by a module loaded again, is no new session: its turn there is no first turn', () => {
+  const events = [
+    ev('2026-11-10T08:00:00Z', 'session_start', S(1), { role: 'orchestrator' }),
+    ev('2026-11-10T08:01:00Z', 'turn_end', S(1), { context_tokens: 40_000 }),
+    // Before the week, then loaded again in the week: the first turn of the week is far from a first turn.
+    ev('2026-11-05T08:00:00Z', 'session_start', S(2), { role: 'orchestrator' }),
+    ev('2026-11-05T08:01:00Z', 'turn_end', S(2), { context_tokens: 30_000 }),
+    ev('2026-11-10T09:00:00Z', 'session_start', S(2), { role: 'orchestrator' }),
+    ev('2026-11-10T09:01:00Z', 'turn_end', S(2), { context_tokens: 280_000 }),
+  ]
+  scratch({ events }, config => {
+    assert.equal(find(lines(config), '3 '), '3 first turn of a new session: median 40k over 1 orchestrator sessions (target ≤ 60k)')
+  })
+})
+
 test('a session whose directory names no repository, or that has none, is unattributed, never product', () => {
   const events = [ev('2026-11-10T11:00:00Z', 'session_summary', S(1), { cwd: '/w/gone', totals: { in: 0, out: 0, cache_read: 50, cache_write: 0 } }), ev('2026-11-10T11:00:00Z', 'session_summary', S(2), { totals: { in: 0, out: 0, cache_read: 50, cache_write: 0 } })]
   scratch({ events }, config => {
