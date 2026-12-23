@@ -1,6 +1,6 @@
 // hooks/gauge.ts
 import { gateThresholds } from '../core/env.ts'
-import { gateTokensOf, MEASURE_DIR, MEASURE_VERSION } from '../core/orchestration.ts'
+import { gateTokensOf, MEASURE_VERSION } from '../core/orchestration.ts'
 import { measureFilePath, hasFigures, keptBriefPath, parseMeasure, startOf, type MeasureReading, type MeasureStart } from './gauge-core.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { removeArgv } from '../core/store-io.ts'
@@ -67,31 +67,7 @@ async function removeMeasure($: Host<'env' | 'process'>, sessionId: string): Pro
   if (removed.exitCode !== 0) throw new Error(`the measure file ${path} could not be removed${removed.stderr ? `: ${removed.stderr.trim()}` : ''}`)
 }
 
-// The 0-byte measure files an earlier version left behind (it wrote an empty file at every session
-// end and compaction), removed at the next start: past a day, so no file a write is about to fill.
-const EMPTY_MEASURE_AGE_MS = 24 * 3600 * 1000
-
-async function sweepEmptyMeasures($: Host<'env' | 'fs' | 'process'>): Promise<void> {
-  const dir = `${await moduleDir($)}/${MEASURE_DIR}`
-  const now = Date.now()
-  const stale = (await $.fs.list(dir))
-    .filter(entry => entry.kind === 'file' && entry.size === 0 && entry.name.endsWith('.json') && now - (entry.mtimeMs ?? now) > EMPTY_MEASURE_AGE_MS)
-    .map(entry => `${dir}/${entry.name}`)
-  if (stale.length > 0) await $.process.run(removeArgv(...stale), { timeoutMs: 5000, cwd: CHILD_CWD })
-}
-
 export function register(on: On<Gauge>): void {
-  on('session.start', {}, async ($, e, next) => {
-    try {
-      await sweepEmptyMeasures($)
-    } catch (err) {
-      await logLine($, 'gauge', messageOf(err))
-    }
-    return next(e)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'gauge', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
   on('session.measure', async ($, e, next) => {
     try {
       await measure($, e.sessionId ?? await $.session.id())

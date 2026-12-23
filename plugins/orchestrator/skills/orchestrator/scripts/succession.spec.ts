@@ -297,23 +297,9 @@ test('the name is the record\'s owner unless given; a record without one, or non
   assert.match(w.err.at(-1) ?? '', /no dispatch record at/)
 })
 
-// `--mode` is what an older successor or wake line still passes: accepted and ignored for one release.
-test('a takeover whose line still passes --mode, build or investigate, is not refused, and prints what one without it prints', () => {
-  const w = world()
-  assert.equal(w.run(), 0)
-  const bare = w.text()
-  assert.ok(!/^Mode:/m.test(bare), 'no mode line')
-  for (const mode of ['build', 'investigate']) {
-    w.out.length = 0
-    assert.equal(w.run('--mode', mode), 0)
-    assert.equal(w.text(), bare)
-  }
-})
-
 test('the command line: takeover and a record, flags checked', () => {
   const read = { record: '/w/r.jsonl', tty: '/dev/ttys1', name: '', session: '', worktree: '/w' }
   assert.deepEqual(parseArgs(['takeover', 'r.jsonl', '--tty', '/dev/ttys1'], '/w'), read)
-  assert.deepEqual(parseArgs(['takeover', 'r.jsonl', '--mode', 'investigate', '--tty', '/dev/ttys1'], '/w'), read)
   assert.match((parseArgs(['live', 'b.md'], '/w') as { error: string }).error, /^usage:/)
   assert.match((parseArgs(['takeover'], '/w') as { error: string }).error, /^usage:/)
   const fromPlugin = '/Users/x/.claude/deploys/lounisbou/' + 'a'.repeat(40) + '/plugins/orchestrator/skills/orchestrator'

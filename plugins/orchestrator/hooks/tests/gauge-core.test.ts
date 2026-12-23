@@ -8,7 +8,7 @@ import { capture, hooksOn, hostOf, type HostParts } from '../../core/capture.ts'
 import type { Events, SessionContextUsage } from '../../core/host.ts'
 
 // The gauge's hooks, each called with a host made of the parts a test hands it.
-type GaugeEvent = 'session.start' | 'session.measure' | 'session.compact' | 'session.end'
+type GaugeEvent = 'session.measure' | 'session.compact' | 'session.end'
 function gaugeHooks(): { [K in GaugeEvent]: (parts: HostParts, e: Events[K]) => Promise<unknown> } {
   const hooks = capture(registerGauge)
   const call = <K extends GaugeEvent>(event: K) => (parts: HostParts, e: Events[K]) => {
@@ -16,7 +16,7 @@ function gaugeHooks(): { [K in GaugeEvent]: (parts: HostParts, e: Events[K]) => 
     if (hook === undefined) throw new Error(`no hook ${event}`)
     return hook.handler(hostOf(parts), e, async (x: Events[K]) => x)
   }
-  return { 'session.start': call('session.start'), 'session.measure': call('session.measure'), 'session.compact': call('session.compact'), 'session.end': call('session.end') }
+  return { 'session.measure': call('session.measure'), 'session.compact': call('session.compact'), 'session.end': call('session.end') }
 }
 // A measure event: the gauge reads its figures from the session, not from the event.
 const MEASURED: Events['session.measure'] = { context: { window: 0 } }
@@ -387,28 +387,6 @@ test('a resumed session\'s cost row is found after a compaction removed its meas
   await handlers['session.measure'](resumed, MEASURED)
   expect(await briefRowOf(hostOf(resumed), 'Agent: x', 's-resumed')).toEqual({ row: 9, dir: '/briefs/app' })
   takeDrift()
-})
-
-test('a session start removes the module\'s own empty measure files older than a day, and nothing else', async () => {
-  const handlers = gaugeHooks()
-  const DAY = 24 * 3600 * 1000
-  const now = Date.now()
-  const d = disk(new Map([
-    [`${MEASURES}/old-empty.json`, ''], [`${MEASURES}/new-empty.json`, ''],
-    [`${MEASURES}/old-full.json`, '{"context_tokens":1}\n'], [`${MEASURES}/old-empty.json.tmp-1-abc`, ''],
-  ]))
-  const age: Record<string, number> = { 'old-empty.json': 2 * DAY, 'new-empty.json': 1000, 'old-full.json': 9 * DAY, 'old-empty.json.tmp-1-abc': 2 * DAY }
-  const $ = {
-    ...d,
-    fs: { ...d.fs, list: async () => [...d.files.keys()].map(path => {
-      const name = path.slice(path.lastIndexOf('/') + 1)
-      return { name, kind: 'file' as const, size: d.files.get(path)!.length, isLink: false, mtimeMs: now - (age[name] ?? 0) }
-    }) },
-    env: { get: async (name: string) => (name === 'CLAUDE_CONFIG_DIR' ? '/tmp/cfg' : undefined) },
-  }
-  const e = { cwd: '/w' }
-  expect(await handlers['session.start']($, e)).toBe(e)
-  expect([...d.files.keys()].sort()).toEqual([`${MEASURES}/new-empty.json`, `${MEASURES}/old-empty.json.tmp-1-abc`, `${MEASURES}/old-full.json`])
 })
 
 // The gate the session is held to, in tokens, is written beside its figures: the readers that

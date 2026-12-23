@@ -18,7 +18,7 @@ import {
   isImageList, parseTodoItem, untoldTodos, waitTodo, DROPPED, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
-import { coordinatorAddress, machineOf, parseSessionRow, publishShown, readOldRemoteRows, sessionKey, sessionNameOf, sessionRole, storeOf, walkedName } from './supervision.ts'
+import { coordinatorAddress, machineOf, parseSessionRow, publishShown, sessionKey, sessionNameOf, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
 import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
@@ -140,10 +140,8 @@ const briefly = (item: TodoItem): string => `${todoName(item)}${state(item, item
 async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregistered' | 'nowhere' | null> {
   const holder = holderOf(to)
   const store = await storeOf($)
-  let remote: string[] = []
   for (const dir of ['sessions', REMOTE_ROWS_DIR]) {
     const entries = await $.fs.list(`${store}/${dir}`).catch(() => [])
-    if (dir === REMOTE_ROWS_DIR) remote = entries.map(entry => entry.name)
     for (const entry of entries) {
       if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
       const text = String(await $.fs.read(`${store}/${dir}/${entry.name}`).catch(() => ''))
@@ -151,7 +149,6 @@ async function remoteOf($: Held, to: string): Promise<'row' | 'seen' | 'unregist
       if (name && holderOf(name) === holder) return dir === REMOTE_ROWS_DIR ? 'row' : null
     }
   }
-  if ((await readOldRemoteRows($, remote)).some(row => holderOf(row.name) === holder)) return 'row'
   for (const entry of await $.fs.list(`${store}/${REMOTE_SEEN_DIR}`).catch(() => [])) {
     if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
     const seen = parseSeen(String(await $.fs.read(`${store}/${REMOTE_SEEN_DIR}/${entry.name}`).catch(() => '')))

@@ -3271,23 +3271,6 @@ function remoteRow(fx: Fx, name: string, machine: string, updatedAt = new Date()
   }) + '\n')
 }
 
-// What a coordinator stored before the switch, or stores while it still runs an earlier release.
-test('a question from another machine whose sender\'s row is only in the earlier releases\' directory is drawn: pending, being delivered, not delivered', async () => {
-  const replica = askedObject('s-far', 'Orch: belt', '2026-10-30T10:04:00.000Z', { origin: { machine: 'far', address: FAR } })
-  const { fx, render } = await askedPane([replica])
-  const drawnNow = async () => texts(await render())
-  fx.files.set(`${HOME}/.claude/claude-orchestrator/store/remote/Orch__belt`, JSON.stringify({
-    name: 'Orch: belt', role: 'orchestrator', context_tokens: 1, context_percent: 30, window: 100, waiting: 'operator', blocks: 'phase 3',
-    waiting_since: '2026-10-30T10:03:00.000Z', updated_at: new Date().toISOString(), machine: 'far', repo: null, prs: [],
-  }) + '\n')
-  expect(await drawnNow()).toContain('Questions for you — 1 pending')
-  const answered = { ...replica, status: 'answered', answer: { text: 'A : acme/app#1 first', by: 'pane', at: '2026-10-30T10:05:00.000Z', settler: 'Coord: main' } }
-  fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify({ ...answered, delivery: { state: 'sent', at: '2026-10-30T10:05:00.000Z', attempts: 1 } }) + '\n')
-  expect(await drawnNow()).toContain('being delivered: the answer to Orch: belt on far (blocks: acme/app#1) — sent 1 of 3, not acknowledged yet')
-  fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify({ ...answered, delivery: { state: 'failed', at: '2026-10-30T10:05:00.000Z', attempts: 1, reason: 'no answer' } }) + '\n')
-  expect(await drawnNow()).toContain('not delivered: no answer — the answer to Orch: belt on far (blocks: acme/app#1)')
-})
-
 test('a replica of a question asked with ask on another machine is drawn with no row of its asker, hidden by a row of its asker measured on another machine', async () => {
   const replica = askedObject('s-far', 'Orch: belt', '2026-10-30T10:04:00.000Z', { origin: { machine: 'far', address: FAR } })
   const { fx, render } = await askedPane([replica])
@@ -3419,31 +3402,6 @@ const storedIn = (fx: Fx, id: string) => JSON.parse(String(fx.files.get(`${ROUND
 // shown between questions — the coordinator's settle sends the answer in the same call, not at the
 // round's next reading up to 30 seconds later.
 const settleHere = (id: string, answer = 'A, ship it') => ({ id, outcome: 'answered-here' as const, text: answer, author: null, work: null })
-
-// An operator entry of an older release left in the round (the relay writes none now): the
-// round's wake withdraws it, by the coordinator, and tells its sender to ask it with ask — a
-// session here by a message, once; one on another machine is told nothing, no line going there but
-// by the inbox, which its release does not read; it is never due.
-test('an open operator entry of an older release is withdrawn by the wake, its sender here told once to ask it again, never woken for', async () => {
-  const { fx, tick } = await wakingCoordinator([])
-  const sent = sends(fx)
-  const here = entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })
-  // A remote entry's id in the shape the lines between machines carry.
-  const there = entry('Orch: b', minutesAgo(2), { id: 'sb-17-abc1', session: 'sb', urgent: true, origin: { machine: 'bench-mac', address: 'bridge:peer' } })
-  const old = entry('Orch: c', minutesAgo(3), { id: 'sc-17-abc2', session: 'sc', urgent: true, origin: { machine: 'bench-mac', address: 'bridge:old' } })
-  for (const e of [here, there, old]) {
-    fx.files.set(`${ROUND}/${e.id}.json`, JSON.stringify(e) + '\n')
-    fx.files.set(`${SESSIONS}/${e.session}`, JSON.stringify(row({ role: 'orchestrator', name: e.from })) + '\n')
-  }
-  await tick()
-  for (const e of [here, there, old]) expect(storedIn(fx, e.id)).toMatchObject({ status: 'withdrawn', answer: { by: 'coordinator', text: `withdrawn: Your question ${e.id} was withdrawn: the coordinator's machine runs a newer release, which takes questions through the ask tool only. Ask it again with the ask tool.` } })
-  expect(sent.length).toBe(1)
-  expect(sent.find(s => JSON.stringify(s.to) === JSON.stringify({ sessionId: 'sa' }))?.text).toBe(`[module] Your question ${here.id} was withdrawn: the coordinator's machine runs a newer release, which takes questions through the ask tool only. Ask it again with the ask tool.`)
-  expect([fx.notices, fx.submitted]).toEqual([[], []])
-  expect(fx.written.filter(l => l.includes('| round: an operator question of an older release withdrawn:')).length).toBe(3)
-  await tick()
-  expect(sent.length).toBe(1)
-})
 
 test('a settle refused, or one from a session that is no coordinator, sends nothing and closes nothing', async () => {
   const open = entry('Orch: a', minutesAgo(1), { session: 'sa', kind: 'done', blocks: null })

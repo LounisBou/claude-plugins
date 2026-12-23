@@ -125,7 +125,6 @@ export function sleep(ctx: Context, args: readonly string[]): number {
   const prs: string[] = []
   const checkouts: string[] = []
   const auditors: Array<{ name: string; session: string; dir: string }> = []
-  // `--mode` is what an older pause line still passes: accepted and ignored for one release.
   for (let i = 0; i < args.length; i += 2) {
     const option = args[i] ?? ''
     const value = args[i + 1]
@@ -137,7 +136,7 @@ export function sleep(ctx: Context, args: readonly string[]): number {
       const read = AUDITOR_LINE.exec(value ?? '')
       if (read === null) die(`sleep: refused: --auditor reads "<name> | session <id> | dir <absolute path>", as the close printed it, got '${value ?? ''}'`)
       auditors.push({ name: read[1] ?? '', session: read[2] ?? '', dir: read[3] ?? '' })
-    } else if (['--name', '--brief', '--dir', '--model', '--effort', '--session', '--mode', '--config', '--machine'].includes(option)) {
+    } else if (['--name', '--brief', '--dir', '--model', '--effort', '--session', '--config', '--machine'].includes(option)) {
       if (value === undefined) die(`sleep: ${option} needs a value`)
       single.set(option, value)
     } else {
