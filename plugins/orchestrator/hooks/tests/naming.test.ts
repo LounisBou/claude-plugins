@@ -7,7 +7,7 @@ import type { Reply } from 'claude-code/testing'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type CapturedOn } from '../../core/capture.ts'
 import type { Events, Host, Noun, ProcessRunInit, ToolSpec } from '../../core/host.ts'
-import { checkName, END_TOOL, register as registerNaming, NOT_GIVEN, RENAME_TOOL, roleTyped, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
+import { checkName, END_TOOL, register as registerNaming, NOT_GIVEN, RENAME_TOOL, roleTyped, SKILL_KEPT, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
 
 type World = Host<Noun>
 
@@ -130,6 +130,25 @@ test('a session the operator gave no role sees no rename tool, and is refused a 
   // The role he gave, and no other.
   expect(await handlers['tool.call'](fx.dollar, { name: 'Coord: general' })).toEqual({ result: NOT_GIVEN, isError: true })
   expect((await handlers['tool.call'](fx.dollar, { name: 'Orch: belt' })).isError).toBeUndefined()
+})
+
+test('a role\'s skill a session of no role loads of its own decision is handed one line; his command, a role or the launcher gives the skill', async () => {
+  const hooks = capture<World>(registerNaming)
+  const load = (skill: string) => callOf(hooksOn(hooks, 'skill.prompt').find(h => h.matcher?.['skill'] === skill)!)
+  const e = { skill: 'orchestrator:orchestrator', text: '# Orchestrator' }
+  const fx = fakeDollar(false)
+  expect(await load('orchestrator:orchestrator')(fx.dollar, e, pass)).toEqual({ text: SKILL_KEPT })
+  expect(await load('orchestrator:coordination')(fx.dollar, { skill: 'orchestrator:coordination', text: '# Coordination' }, pass)).toEqual({ text: SKILL_KEPT })
+  expect(fx.logged.some(line => line.includes('orchestrator:orchestrator not loaded'))).toBe(true)
+  // He types the orchestrator's command: its skill loads, the coordinator's still does not.
+  await mounted().handlers['prompt.submit'](fx.dollar, { text: '/orchestrator:orchestrator belt', origin: { kind: 'composer' } }, pass)
+  expect(await load('orchestrator:orchestrator')(fx.dollar, e, pass)).toBe(e)
+  expect(await load('orchestrator:coordination')(fx.dollar, { skill: 'orchestrator:coordination', text: '# Coordination' }, pass)).toEqual({ text: SKILL_KEPT })
+  // A session that carries a role, and one the launcher opened, load it as before.
+  expect(await load('orchestrator:orchestrator')(movingDollar({ exitCode: 0, stdout: '' }).dollar, e, pass)).toBe(e)
+  const spawned = fakeDollar(false)
+  spawned.dollar.env.get = async (name: string) => (name === 'ORCHESTRATOR_SPAWNED' ? '1' : name === 'HOME' ? '/tmp/h' : undefined)
+  expect(await load('orchestrator:orchestrator')(spawned.dollar, e, pass)).toBe(e)
 })
 
 test('the end is asked by a call and run when the turn completes, after the rename', async () => {

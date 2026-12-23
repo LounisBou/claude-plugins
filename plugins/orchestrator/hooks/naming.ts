@@ -99,6 +99,12 @@ export function roleTyped(text: string): string | null {
   return /^\/(?:orchestrator:)?(orchestrator|coordinator)(?:\s|$)/.exec(text.trimStart())?.[1] ?? null
 }
 
+// The skills that are the work of a role, by that role.
+const ROLE_SKILLS: readonly (readonly [string, string])[] = [['orchestrator:orchestrator', 'orchestrator'], ['orchestrator:coordination', 'coordinator']]
+
+/** What a session of no role is handed in place of a role's skill it loads of its own decision. */
+export const SKILL_KEPT = 'Not loaded: this skill is the work of a role, and this session has none.'
+
 /** The refusal of a role name the operator did not give. */
 export const NOT_GIVEN = 'This session keeps the name it has: it is given no role name.'
 
@@ -175,6 +181,23 @@ export function register(on: On<Held>): void {
     await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
+
+  // A role's skill loads for a session the launcher opened, one that carries a role, or one he gave that role by his
+  // command; a session of no role that loads it of its own decision is handed one line. A role that cannot be read
+  // withholds nothing.
+  for (const [skill, role] of ROLE_SKILLS) {
+    on('skill.prompt', { skill }, async ($, e, next) => {
+      if (await $.env.get('ORCHESTRATOR_SPAWNED')) return next(e)
+      const sessionId = await $.session.id()
+      const own = await sessionRole($, sessionId).catch(() => undefined)
+      if (own !== null || (await givenRoles($, sessionId)).includes(role)) return next(e)
+      await logLine($, 'naming', `${skill} not loaded: the session has no role and the operator typed no command of that role`)
+      return { text: SKILL_KEPT }
+    }).catch(async ($, e, next) => {
+      await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+      return next(e)
+    })
+  }
 
   on('tool.call', { tool: `mcp__orchestrator__${RENAME_TOOL}` }, async ($, e) => {
     if (e.agentId) return { result: MAIN_THREAD_ONLY, isError: true }
