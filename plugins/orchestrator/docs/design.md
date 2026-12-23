@@ -213,7 +213,7 @@ hooks/settle.ts                      the `settle` tool's pure half: the call's f
 hooks/todo-format.ts                 the to-do list's format, owned here and in no core
 hooks/todo.ts                        the `todo` tool: a request of the operator that outlasts the turn, recorded in the holder's own list; a session of no role keeps one too, and is woken at rest for the items it holds itself
 hooks/asked-key.ts                   what makes two questions one, pure: the key a question asked with `ask` is stored under
-hooks/question.ts                    the `ask` and `settle` tools, and the one closure of a round entry
+hooks/question.ts                    the `ask` and `settle` tools, and the one closure of a round entry; a stop on his order asked back to him once he has left the exchange
 hooks/op-question-format.ts          the operator's own questions to the sessions, one file a month, pure
 hooks/op-question.ts                 his command `/question`: his question written, handed to the session, answered by the turn that takes it
 hooks/op-question-pane.ts            the « Réponses » tab of `/supervision`: those questions and their answers, every machine's
