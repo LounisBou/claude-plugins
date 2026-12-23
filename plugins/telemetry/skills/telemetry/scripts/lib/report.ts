@@ -712,16 +712,28 @@ export function report(input: ReportInput): string[] {
   }
   const unattributed = { gone: 0, ambiguous: 0, none: 0, elsewhere: 0 }
   let byAncestry = 0
+  let byPulls = 0
+  // A pull request target is kept in lower case: a repository is named as the tools, the sessions and the checkouts spell it.
+  const spelt = new Map<string, string>()
+  for (const name of [...tools, ...kept.flatMap(({ s }) => (s.project?.includes('/') ? [s.project] : [])), ...checkouts.values()]) {
+    if (!spelt.has(name.toLowerCase())) spelt.set(name.toLowerCase(), name)
+  }
   const attribute = (s: Session): string | undefined => {
+    // A session no directory attributes (an orchestrator run from its data directory, a scratch directory) belongs to
+    // the one repository whose pull requests it names, when they all agree; one that names several stays unattributed.
+    const orNamed = (why: keyof typeof unattributed): string | undefined => {
+      const repos = new Set([...s.targets].map(target => target.slice(0, target.lastIndexOf('#'))))
+      const [repo] = repos
+      if (repos.size !== 1 || repo === undefined) {
+        unattributed[why]++
+        return undefined
+      }
+      byPulls++
+      return spelt.get(repo) ?? repo
+    }
     if (s.project?.includes('/')) return s.project
-    if (s.machine !== undefined) {
-      unattributed.elsewhere++
-      return undefined
-    }
-    if (s.cwd === undefined) {
-      unattributed.none++
-      return undefined
-    }
+    if (s.machine !== undefined) return orNamed('elsewhere')
+    if (s.cwd === undefined) return orNamed('none')
     const direct = checkouts.get(s.cwd)
     if (direct !== undefined) return direct
     // A directory that names no repository (a deleted worktree): the repository of the nearest known checkout
@@ -736,15 +748,11 @@ export function report(input: ReportInput): string[] {
     for (const dir of ancestors) {
       const below = new Set([...checkouts].filter(([path]) => path.startsWith(`${dir}/`)).map(([, repo]) => repo))
       if (below.size === 0) continue
-      if (below.size > 1) {
-        unattributed.ambiguous++
-        return undefined
-      }
+      if (below.size > 1) return orNamed('ambiguous')
       byAncestry++
       return [...below][0]
     }
-    unattributed.gone++
-    return undefined
+    return orNamed('gone')
   }
   const groups = new Map<string, { cost: number; tokens: number }>()
   const prCost = new Map<string, number>()
@@ -779,9 +787,9 @@ export function report(input: ReportInput): string[] {
   const verdict = low > TARGETS.toolSpendPercent ? `above the ${cap}` : upper <= TARGETS.toolSpendPercent ? `within the ${cap}` : `the range straddles the ${cap}`
   out.push(spent === 0 || tools.length === 0 ? `  cap     ${NA(tools.length === 0 ? 'no tool repository' : 'no cost known in the week')}` : `  cap     tool ${low} % of the week's spend (range ${low}–${upper} %: ${Math.round(unattributedShare)} % unattributed), cost known for ${known} of ${counted} sessions: ${verdict}`)
   const left = unattributed.gone + unattributed.ambiguous + unattributed.none + unattributed.elsewhere
-  if (left > 0 || byAncestry > 0) {
+  if (left > 0 || byAncestry > 0 || byPulls > 0) {
     const why = [[unattributed.gone, 'directory names no repository, no known checkout around it'], [unattributed.ambiguous, 'directory names no repository, the checkouts around it name several'], [unattributed.none, 'no directory and no project'], [unattributed.elsewhere, 'ran on another machine and names no project']] as const
-    out.push(`  attribution: ${byAncestry} by the ancestry of a directory that names no repository; ${left} left unattributed${left > 0 ? ` (${why.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join('; ')})` : ''}`)
+    out.push(`  attribution: ${byAncestry} by the ancestry of a directory that names no repository${byPulls > 0 ? `, ${byPulls} by the one repository whose pull requests the session names` : ''}; ${left} left unattributed${left > 0 ? ` (${why.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join('; ')})` : ''}`)
   }
   if (restartedSummed + restartedUnknown > 0) out.push(`  restarted: ${restartedSummed + restartedUnknown} resumed sessions whose cumulative cost restarted lower: ${restartedSummed} summed from their per-turn costs, ${restartedUnknown} n/a`)
   for (const [name, g] of [...groups].sort(([, a], [, b]) => b.cost - a.cost || b.tokens - a.tokens)) {

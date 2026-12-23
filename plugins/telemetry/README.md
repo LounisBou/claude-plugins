@@ -81,7 +81,7 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   machine is read alone. What is read from this machine's own files stays its own, and a line says
   so: the refusals per guard source, the dispatch rows, the round's questions and the installs. It
   prints the spend of the tool against the products' and the unattributed (by repository, from the
-  events, a session's directory naming its repository), with the tool's share held to its 20 % cap, each pull request merged with its delay
+  events, a session's directory naming its repository or, when none does, the one repository whose pull requests it names), with the tool's share held to its 20 % cap, each pull request merged with its delay
   (`gh`) and the cost of the sessions that name only it, questions and refusals per day (the round
   files, the events; of the refusals, those a plugin decided and, apart, those a hook of the settings decided, the operator's or the project's), the week's refusals per guard source (plugin and guard code, from the learning
   journals, which are where the code is kept, with a coverage line: its count against the role table's and the plugins that refused with no journal) and per role (orchestrator, coordinator, auditor, worker,
