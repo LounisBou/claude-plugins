@@ -204,6 +204,16 @@ test('the spend by plan: a session resumed on the other plan splits its cost by 
   })
 })
 
+test('a turn end that carries the session\'s whole cumulative cost as its own, written by a module just loaded again, counts what it adds only', () => {
+  const turn = (ts: string, cost: number, turnCost: number): Record<string, unknown> => ev(ts, 'turn_end', S(1), { cost_usd: cost, turn_cost_usd: turnCost, plan: 'plan1', launch_tier: 'standard', effort: 'high', role: 'worker' })
+  const events = [turn('2026-11-10T10:00:00Z', 2, 2), turn('2026-11-10T11:00:00Z', 5, 5), turn('2026-11-10T12:00:00Z', 6, 1)]
+  scratch({ events }, config => {
+    const out = lines(config)
+    assert.match(find(out, '  plan1 '), /^ {2}plan1 +100 % +\$6\.00 /)
+    assert.match(find(out, '  2026-11-10  standard/high'), /^ {2}2026-11-10 {2}standard\/high \$6\.00 \(1 sessions\)/)
+  })
+})
+
 test('a session whose directory names no repository, or that has none, is unattributed, never product', () => {
   const events = [ev('2026-11-10T11:00:00Z', 'session_summary', S(1), { cwd: '/w/gone', totals: { in: 0, out: 0, cache_read: 50, cache_write: 0 } }), ev('2026-11-10T11:00:00Z', 'session_summary', S(2), { totals: { in: 0, out: 0, cache_read: 50, cache_write: 0 } })]
   scratch({ events }, config => {

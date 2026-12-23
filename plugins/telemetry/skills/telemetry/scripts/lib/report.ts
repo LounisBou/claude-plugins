@@ -168,6 +168,11 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
       const id = text(e['session'])
       const day = dayOf(text(e['ts']))
       if (kind === undefined || id === undefined || day === undefined) continue
+      // A turn end written by a module just loaded again in its session carries the session's whole cumulative cost
+      // as its own, its collector's baseline lost: its own cost is what it adds to the highest figure seen before.
+      const seen = sessions.get(id)?.peak?.cost
+      const whole = num(e['cost_usd'])
+      if (kind === 'turn_end' && seen !== undefined && seen > 0 && whole !== undefined && whole >= seen && num(e['turn_cost_usd']) === whole) e['turn_cost_usd'] = Math.round((whole - seen) * 1e9) / 1e9
       unit.add(e, day)
       spend.add(e, day)
       if (file.machine !== undefined && (text(e['ts']) ?? '') > (reach.get(file.machine) ?? '')) reach.set(file.machine, text(e['ts']) ?? '')

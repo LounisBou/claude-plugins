@@ -13,7 +13,11 @@ const S = '60ed5626-9879-4041-892a-5db0ff0bad69'
 
 type Handler = ($: Host, e: Record<string, unknown>, next: (e: unknown) => Promise<unknown>) => Promise<unknown>
 
-function host(options: { costs?: number[]; exitCode?: number; failUsage?: boolean; stdout?: string; transcript?: string; head?: string | Error; headExit?: number; repo?: unknown; remotes?: string; messages?: unknown; env?: Record<string, string> } = {}) {
+/** True while a `session.start` hook runs: the host then answers the cumulative cost of a session's start. */
+let starting = false
+
+/** `startCost` is the cumulative cost the host holds at the session's start: none spent yet, unless a test loads the module again in a running session. */
+function host(options: { costs?: number[]; startCost?: number; exitCode?: number; failUsage?: boolean; stdout?: string; transcript?: string; head?: string | Error; headExit?: number; repo?: unknown; remotes?: string; messages?: unknown; env?: Record<string, string> } = {}) {
   const costs = [...(options.costs ?? [])]
   let clock = Date.parse('2026-11-13T20:00:00.000Z')
   const runs: { argv: readonly string[]; stdin: string | undefined }[] = []
@@ -38,6 +42,7 @@ function host(options: { costs?: number[]; exitCode?: number; failUsage?: boolea
       model: async () => 'claude-opus-5-5',
       usage: async () => {
         if (options.failUsage) throw new Error('no usage')
+        if (starting) return { ...fixture['usage'], cost: { usd: options.startCost ?? 0 } }
         const cost = costs.shift()
         return cost === undefined ? fixture['usage'] : { ...fixture['usage'], cost: { usd: cost } }
       },
@@ -64,7 +69,15 @@ function hooks(collector = new Collector()) {
   const hook = (name: string): Handler => {
     const handler = map.get(name)
     if (handler === undefined) throw new Error(`no hook ${name}`)
-    return handler
+    if (name !== 'session.start') return handler
+    return async (...args: Parameters<Handler>) => {
+      starting = true
+      try {
+        return await handler(...args)
+      } finally {
+        starting = false
+      }
+    }
   }
   return { hook, names: [...map.keys()] }
 }
@@ -211,6 +224,18 @@ test('turn_end: each turn records its own cost, and the turns\' costs add up to 
   assert.deepEqual(turns.map(e => e['cost_usd']), [0.5, 1.25, 1.25, 4])
   assert.deepEqual(turns.map(e => e['turn_cost_usd']), [0.5, 0.75, 0, 2.75])
   assert.equal(turns.reduce((sum, e) => sum + (e['turn_cost_usd'] as number), 0), 4)
+})
+
+test('a module loaded again in a running session: the cost spent before is the next turn\'s baseline, and neither the start nor the first turn is written again', async () => {
+  const { $, runs } = host({ startCost: 12.5, costs: [13.0, 13.75] })
+  const { hook } = hooks()
+  await hook('session.start')($, F('session.start'), through({ cwd: '/w' }))
+  await hook('turn.start')($, F('turn.start'), through({}))
+  for (let turn = 0; turn < 2; turn++) await hook('turn.complete')($, F('turn.complete'), through({ text: '' }))
+  const events = runs.flatMap(r => (r.stdin ?? '').trim().split('\n')).filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
+  assert.deepEqual(events.filter(e => e['event'] === 'session_start' || e['event'] === 'first_turn'), [])
+  const turns = events.filter(e => e['event'] === 'turn_end')
+  assert.deepEqual(turns.map(e => [e['cost_usd'], e['turn_cost_usd']]), [[13, 0.5], [13.75, 0.75]])
 })
 
 test('past the threshold a tool call writes without waiting for the turn\'s end', async () => {

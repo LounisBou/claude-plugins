@@ -784,6 +784,18 @@ export class Collector {
     return Math.round(Math.max(0, costUsd - before) * 1e9) / 1e9
   }
 
+  /**
+   * Whether the session already ran when this collector starts, from the cumulative cost it holds
+   * then: none, or zero, is a session's start. A figure above zero is a session the module was
+   * loaded again in: it is the baseline of the next turn's cost, and its first turn is behind it.
+   */
+  alreadyRan(costUsd: number | undefined): boolean {
+    if (costUsd === undefined || costUsd <= 0) return false
+    this.costSoFar = Math.max(this.costSoFar ?? 0, costUsd)
+    this.firstTurnSeen = true
+    return true
+  }
+
   /** The session's title, once known. */
   get title(): string | undefined {
     return this.actor?.title
