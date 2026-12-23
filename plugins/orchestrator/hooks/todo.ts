@@ -552,7 +552,7 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   const action = ACTIONS.find(known => known === e['action'])
   if (action === undefined) return refuse(`action is one of ${ACTIONS.join(', ')}.`)
   const me = await whoAmI($)
-  if (me === null) return refuse("Only an orchestrator, a coordinator or an auditor keeps a to-do list, once the host names it.")
+  if (me === null) return refuse('This session keeps no to-do list.')
   if (action === 'list') {
     const items = await readTodos($, me.name)
     if (e['id'] !== undefined) {
