@@ -79,6 +79,36 @@ test('an empty store prints every figure it cannot compute as n/a with its reaso
   })
 })
 
+test('the other machines\' events count with this one\'s: each machine said with its sessions and its last event, a session of another machine attributed by its project alone', () => {
+  const there = [
+    ev('2026-11-10T09:00:00Z', 'session_start', S(5), { project: 'acme/product', cwd: '/home/there/product' }),
+    ev('2026-11-10T09:30:00Z', 'turn_end', S(5), { role: 'orchestrator', cost_usd: 3, turn_cost_usd: 3, context_tokens: 250_000, opened_by: 'module' }),
+    ev('2026-11-11T08:15:00Z', 'turn_end', S(6), { cwd: '/home/there/elsewhere', cost_usd: 1, turn_cost_usd: 1, context_tokens: 50_000, opened_by: 'operator' }),
+  ].map(e => JSON.stringify(e))
+  const others = { machines: [{ machine: 'there', days: ['2026-11-10.jsonl', '2026-11-11.jsonl', '2026-11-12.jsonl'], read: (name: string) => (name === '2026-11-12.jsonl' ? undefined : `${there.filter(l => l.includes(name.slice(0, 10))).join('\n')}\n`) }] }
+  const events = [ev('2026-11-10T10:00:00Z', 'turn_end', S(1), { project: 'acme/tool', cost_usd: 2, turn_cost_usd: 2, context_tokens: 90_000, opened_by: 'operator' })]
+  scratch({ events }, config => {
+    // A directory of another machine is never asked for its repository here.
+    const asked: string[] = []
+    const out = lines(config, { machine: 'here', others, repositoryAt: dir => void asked.push(dir) })
+    assert.equal(out[0], 'weekly report 2026-11-08 → 2026-11-14 (Europe/Paris), tool: acme/tool (1 unreadable event lines or files left out)')
+    assert.equal(out[1], 'machines: here 1 sessions (its store); there 2 sessions (the logs repository, its events up to 2026-11-11 09:15)')
+    assert.equal(out[2], '  read on here alone, from its own files: the refusals by guard source, the dispatch rows, the round\'s questions and the installs (figures 5, 7, 8 and 10)')
+    assert.deepEqual(asked.filter(dir => dir.startsWith('/home/there')), [])
+    assert.equal(find(out, '  attribution:'), '  attribution: 0 by the ancestry of a directory that names no repository; 1 left unattributed (1 ran on another machine and names no project)')
+    assert.match(find(out, '  acme/product '), /product +\$3\.00/)
+    assert.match(find(out, 'spend by day'), /machines here, there$/)
+    assert.match(find(out, '1 context height'), /^1 context height: 1 of 3 turns above 200k/)
+    assert.equal(find(out, '  turns by who opened them'), '  turns by who opened them: 2 by him, 1 by a plugin\'s module, of 3 (operator 2, module 1)')
+  })
+  scratch({ events }, config => {
+    const out = lines(config, { machine: 'here', others: { machines: [], note: 'this machine has no clone of the logs repository (its first export makes it)' } })
+    assert.equal(out[1], 'machines: here 1 sessions (its store) — this machine has no clone of the logs repository (its first export makes it)')
+    assert.match(find(out, 'spend by day'), /machine here only: each machine's store holds its own calls$/)
+    assert.equal(find(out, '  read on here alone'), 'missing   read on here alone')
+  })
+})
+
 test('the drift lines: who opened the week\'s turns, and the rows open now against those the week opened and closed', () => {
   const at = (day: string) => Date.parse(`${day}T10:00:00Z`)
   const inWeek = (day: string) => day >= '2026-11-08' && day <= '2026-11-14'

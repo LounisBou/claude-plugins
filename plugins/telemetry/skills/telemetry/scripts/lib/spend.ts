@@ -1,7 +1,7 @@
 // What the week spent, call by call, and what opened and prolonged its turns: the weighted tokens of
 // each Paris day with their share over 300 000 of context, by role and by model; the turns a plugin's
 // message opened, by cause; the turns' ends a stop hook refused; and the `declare_wait` calls that
-// repeated the session's previous one. Read from the store's events alone, this machine's. Pure.
+// repeated the session's previous one. Read from the events alone. Pure.
 import { BIG_CONTEXT, weightedOf } from '../../../../core/usage-cost.ts'
 import { num, record, text } from './manifest.ts'
 
@@ -44,10 +44,10 @@ export class Spend {
     }
   }
 
-  lines(input: { days: readonly string[]; machine: string; roleOf: (session: string) => string }): string[] {
+  lines(input: { days: readonly string[]; machines: readonly string[]; roleOf: (session: string) => string }): string[] {
     const inWeek = new Set(input.days)
     const calls = [...this.calls.values()]
-    const out = ['', `spend by day, weighted tokens (input + 0.1 cache read + 2 cache write 1 h + 1.25 cache write 5 min + 5 output), machine ${input.machine} only: each machine's store holds its own calls`]
+    const out = ['', `spend by day, weighted tokens (input + 0.1 cache read + 2 cache write 1 h + 1.25 cache write 5 min + 5 output), ${input.machines.length === 1 ? `machine ${input.machines[0]} only: each machine's store holds its own calls` : `machines ${input.machines.join(', ')}`}`]
     for (const day of input.days) {
       const today = calls.filter(c => c.day === day)
       if (today.length === 0) {

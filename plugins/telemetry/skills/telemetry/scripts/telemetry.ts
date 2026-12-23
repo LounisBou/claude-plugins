@@ -36,6 +36,7 @@ import { clearFailing, failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
 import { exportExclusive, logsRepo, machineName, type Git, type GitResult } from './lib/export.ts'
 import { openings } from './lib/opening.ts'
+import { otherMachines } from './lib/machines.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
 import { parseEnvFile, type EnvSecrets } from './lib/redact.ts'
 import { append, check, eventsDir, parseEvent } from './lib/store.ts'
@@ -258,7 +259,8 @@ export function run(args: readonly string[], deps: Deps): number {
       deps.err(`report: ${options}`)
       return 2
     }
-    for (const line of report({ config, env: deps.env, now: deps.now(), ...options, cwd: deps.cwd, gh: deps.gh, check: deps.check, repositoryAt: deps.repositoryAt, machine: machineName(deps.env['TELEMETRY_MACHINE'] || hostname()) })) deps.out(line)
+    const machine = machineName(deps.env['TELEMETRY_MACHINE'] || hostname())
+    for (const line of report({ config, env: deps.env, now: deps.now(), ...options, cwd: deps.cwd, gh: deps.gh, check: deps.check, repositoryAt: deps.repositoryAt, machine, others: otherMachines(stateDir, machine, deps.git) })) deps.out(line)
     return 0
   }
   if (sub === 'errors') {
