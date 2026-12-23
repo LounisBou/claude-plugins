@@ -31,6 +31,13 @@
 // on their way to tmux: the Space is given, the second answer is « busy ». It says « ready » as it starts,
 // which is what lets that relay mark a Space at all.
 //
+// It also shows what that relay says of a dictation (the recording sign, the words as they are heard, why a
+// text was not given) on the bottom line of this view's client and of no other, with tmux's own
+// display-message: nothing is written into the terminal's stream nor typed in the pane, a key typed
+// meanwhile reaches the pane, and an empty line clears it. One tmux command runs at a time and is never
+// waited for; the last line asked for wins. It says « shows » after « ready », which is what lets that relay
+// ask for a line at all.
+//
 // No backtick and no dollar followed by a brace below: this is a template literal read as raw text.
 export const VIEW_RELAY = String.raw`import os, sys, pty, select, signal, fcntl, termios, tty, time, re, errno, subprocess
 
@@ -49,10 +56,14 @@ CLASSES = (
     (b'\x1b]10;?', re.compile(rb'\x1b\]10;[^\x07\x1b]*(?:\x07|\x1b\\)')),
     (b'\x1b]11;?', re.compile(rb'\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)')),
 )
-HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?|\](?:7(?:7(?:7(?:1(?:;[a-z]*)?)?)?)?)?)')
+HALF = re.compile(rb'\x1b(?:\[(?:[?>][0-9;]*\$?|2(?:0(?:0)?)?)?|P>[^\x1b]*\x1b?|\]1[01];?[^\x07\x1b]*\x1b?|\](?:7(?:7(?:7(?:1(?:;[a-z]*(?:;[0-9a-f]*)?)?)?)?)?)?)')
 ASK = b'\x1b]7771;space\x07'
 CHECK = b'\x1b]7771;check\x07'
+SHOW = re.compile(rb'\x1b\]7771;show;((?:[0-9a-f]{2})*)\x07')
 started = None  # the pane 'start' was answered for
+client = None  # this view's tmux client, by its name
+wanted = None  # the line the client is to show next
+showing = None  # the tmux command that shows the line before it
 STYLE = re.compile(r'\x1b\[([0-9;:]*)m')
 PASTE = b'\x1b[200~'
 PASTE_END = b'\x1b[201~'
@@ -130,8 +141,26 @@ def blank_prompt():
         return None
 
 
+def shown():
+    # The line asked for last, on this view's client alone; empty, the line is cleared.
+    global client, wanted, showing
+    if wanted is None or (showing is not None and showing.poll() is None):
+        return
+    line, wanted = re.sub(r'[\x00-\x1f\x7f-\x9f]', ' ', wanted).replace('#', '##'), None
+    try:
+        tmux = [argv[0], '-u', '-L', argv[argv.index('-L') + 1]]
+        if client is None:
+            rows = subprocess.run(tmux + ['list-clients', '-F', '#{client_pid} #{client_name}'], stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=2, check=True).stdout.decode('utf-8', 'replace').split('\n')
+            client = [row.split(' ', 1)[1] for row in rows if row.split(' ', 1)[0] == str(pid)][0]
+        showing = subprocess.Popen(tmux + ['display-message', '-c', client, '-d', '0' if line else '1', '--', line or ' '],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        pass
+
+
 def filtered(data):
-    global pasting, ptail, started
+    global pasting, ptail, started, wanted
     out = bytearray()
     i = 0
     while True:
@@ -171,6 +200,11 @@ def filtered(data):
             to_term.extend(b'\x1b]7771;empty\x07' if same else b'\x1b]7771;busy\x07')
             started = None
             i = j + len(CHECK)
+            continue
+        m = SHOW.match(data, j)
+        if m:
+            wanted = bytes.fromhex(m.group(1).decode()).decode('utf-8', 'replace')
+            i = m.end()
             continue
         for k, (_, answer) in enumerate(CLASSES):
             m = answer.match(data, j)
@@ -218,7 +252,7 @@ signal.signal(signal.SIGWINCH, resized)
 signal.signal(signal.SIGHUP, hung_up)
 signal.signal(signal.SIGTERM, hung_up)
 
-to_term = bytearray(b'\x1b]7771;ready\x07')
+to_term = bytearray(b'\x1b]7771;ready\x07\x1b]7771;shows\x07')
 to_child = bytearray()
 held = b''
 hold_until = 0.0
@@ -234,7 +268,10 @@ while child_open or to_term:
         wl.append(1)
     if to_child:
         wl.append(master)
+    shown()
     wait = max(0.0, hold_until - time.monotonic()) if held else None
+    if wanted is not None:  # behind a command still running
+        wait = 0.05 if wait is None else min(wait, 0.05)
     try:
         r, w, _ = select.select(rl, wl, [], wait)
     except InterruptedError:
