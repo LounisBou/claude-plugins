@@ -8,7 +8,7 @@ geonative-api │ ⎇ main* ↑1↓2 {3} │ a-model │ Fix the status bar…
 ctx: 26% │ 5h: 47% ▓▓▓▓▓░░░░░ → 2h13 │ 7d: 50% ▓▓▓▓▓░░░░░ → 3d │ +649/-167
 ```
 
-**Line 1** — current directory · enriched git branch · open PR · model · session name · open questions
+**Line 1** — current directory · enriched git branch · open PR · model · session name · machine · plan · open questions
 **Line 2** — context consumed · 5-hour quota · 7-day quota · lines added/removed
 **Line 3** — only while a quota window, at its pace so far, is used up before it resets. When the
 window's projected use at its reset is 5 % or more over its quota, in red:
@@ -154,10 +154,11 @@ revoke the cookie by signing out on the web if it matters to you.
 
 ## How it works
 
-Every value comes from the JSON payload the host sends on stdin. The only
-external command is a single
+Most values come from the JSON payload the host sends on stdin, read by one `jq` call. The one
+command run on the repository is a single
 `git status --porcelain=v2 --branch --show-stash`, which yields branch,
-cleanliness, ahead/behind and stash count in one shot. It runs with
+cleanliness, ahead/behind and stash count in one shot; `hostname -s` names the machine and `date`
+formats the reset times. The `git status` runs with
 `GIT_OPTIONAL_LOCKS=0`, so the bar never takes the index lock an agent beside it may need.
 
 In an orchestration session, the context segment shows the tokens against the

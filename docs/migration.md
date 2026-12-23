@@ -5,6 +5,10 @@ second host profile first planned (`~/.claude-next`) was left (`specs/program-de
 This file says how the former repositories are kept from diverging, what « stable » means, and
 what the cutover changes.
 
+The cutover is done: since December 2026 the operator's three machines install each green commit
+of `main` from this catalogue. The sections below are kept as the record of how it was led;
+`specs/program-design.md`, which they cite, is superseded by `objectives.md`.
+
 ## Until the cutover: one line of development
 
 - The eight current repositories are **frozen**. They receive only urgent fixes: a security
@@ -61,5 +65,6 @@ inventory to keep current, by kind:
 
 1. Merge the configuration's branch. Done (claude-code#43).
 2. On each machine: remove the former catalogue, add this repository's, update every
-   plugin, restart every session. Done on the MacBook; not recorded for IznoServer.
+   plugin, restart every session. Done on the three machines (the MacBook, IznoServer and
+   mini-tech2: each one's deploy log names the same commit of `main` on 2026-12-23).
 3. Archive the eight former repositories, each with a README pointing here.
