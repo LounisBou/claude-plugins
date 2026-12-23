@@ -3713,6 +3713,8 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     if (e.command === 'pr-create') await noteCreated($, ran.out)
     if (e.command === 'pr-ready' && e.args['for-ci']) await logForCiCall($, e)
     result = await afterRead($, e, result)
+    // The folder this module runs from: a tool's description keeps the one it was listed with, a reload or not.
+    if (e.command === 'auth-check') result = withNote(result, 'module: ' + $.plugin.root)
     if (GATE_READS.has(e.command)) result = withNote(result, ran.err)
     // A write changes what the open pane shows: its rows are stale, read again at once when the
     // pane is shown, else when it shows again. Unawaited.
