@@ -7,7 +7,7 @@ import type { Reply } from 'claude-code/testing'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type CapturedOn } from '../../core/capture.ts'
 import type { Events, Host, Noun, ProcessRunInit, ToolSpec } from '../../core/host.ts'
-import { checkName, END_TOOL, register as registerNaming, RENAME_TOOL, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
+import { checkName, END_TOOL, register as registerNaming, NOT_GIVEN, RENAME_TOOL, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
 
 type World = Host<Noun>
 
@@ -51,8 +51,12 @@ function mounted() {
 }
 
 type Run = { readonly command: string; readonly args?: string }
-function fakeDollar(): { dollar: World; registered: ToolSpec[]; runs: Run[]; submits: { text: string }[]; order: string[]; logged: string[] } {
+// What the store holds of the roles the operator gave the session by his typed command: both, unless a case says none.
+const givenRead = (path: string): string => (path.includes('/given-roles/') ? 'orchestrator\ncoordinator\n' : '')
+
+function fakeDollar(given = true): { dollar: World; registered: ToolSpec[]; runs: Run[]; submits: { text: string }[]; order: string[]; logged: string[]; wrote: Record<string, string> } {
   const logged: string[] = []
+  const wrote: Record<string, string> = {}
   const registered: ToolSpec[] = []
   const runs: Run[] = []
   const submits: { text: string }[] = []
@@ -62,15 +66,21 @@ function fakeDollar(): { dollar: World; registered: ToolSpec[]; runs: Run[]; sub
   const dollar = hostOf({
     plugin: { root: '/plugins/orch-root' },
     env: { get: async (name: string) => (name === 'HOME' ? '/tmp/h' : undefined) },
-    fs: { read: async () => '', write: async () => undefined, list: async () => [] },
+    fs: { read: async (path: string) => wrote[path] ?? (given ? givenRead(path) : ''), write: async (path: string, text: string) => { wrote[path] = text }, list: async () => [] },
     session: { id: async () => 'a1b2c3' },
     // The module's log lines, kept; any other run answers nothing.
-    process: { run: async (argv: readonly string[]) => { const line = logLineOf(argv); if (line !== null) logged.push(line); return { exitCode: 0, stdout: '', stderr: '' } } },
+    process: { run: async (argv: readonly string[]) => {
+      const line = logLineOf(argv)
+      if (line !== null) logged.push(line)
+      // The store's atomic write: its temporary file moved onto the path.
+      if (argv[0] === 'mv' && wrote[argv.at(-2)!] !== undefined) { wrote[argv.at(-1)!] = wrote[argv.at(-2)!]!; delete wrote[argv.at(-2)!] }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    } },
     tool: { register: async (spec: ToolSpec) => { registered.push(spec); return {} } },
     command: { run: (input: Run) => { runs.push(input); order.push(`command:${input.command}`); return Promise.resolve({ text: '' }) } },
     prompt: { submit: (input: { text: string }) => { submits.push(input); order.push('prompt'); return Promise.resolve({ text: input.text }) } },
   })
-  return { dollar, registered, runs, submits, order, logged }
+  return { dollar, registered, runs, submits, order, logged, wrote }
 }
 
 test('a session names itself Orch or Coord, the subject in the launcher\'s shape', () => {
@@ -95,6 +105,27 @@ test('every start declares the tool with its schema in the prompt', async () => 
   expect(await handlers['session.start'](fx.dollar, e, pass)).toBe(e)
   expect(fx.registered.map(spec => spec.name)).toEqual(['rename_session', 'end_session'])
   expect(fx.registered.every(spec => spec.isDeferred === false)).toBe(true)
+})
+
+// Seen 2026-12-23: a session of no role, refused `ask`, renamed itself « Orch: … » of its own decision.
+test('a session the operator gave no role sees no rename tool, and is refused a role name; his typed command gives it', async () => {
+  const hooks = capture<World>(registerNaming)
+  const { handlers } = mounted()
+  const fx = fakeDollar(false)
+  await handlers['session.start'](fx.dollar, { cwd: '/w' }, pass)
+  expect(fx.registered.map(spec => spec.name)).toEqual(['end_session'])
+  const refused = await handlers['tool.call'](fx.dollar, { name: 'Orch: belt' })
+  expect(refused).toEqual({ result: NOT_GIVEN, isError: true })
+  await handlers['turn.complete'](fx.dollar, {}, pass)
+  expect(fx.runs).toEqual([])
+  // He types the orchestrator's command: the fact is kept in the store, the tool offered, and that role's name taken.
+  const typed = hooksOn(hooks, 'command.run').find(h => h.matcher?.['command'] === 'orchestrator:orchestrator')!
+  await callOf(typed)(fx.dollar, { command: 'orchestrator:orchestrator', args: '' }, pass)
+  expect(Object.entries(fx.wrote).filter(([path]) => path.includes('/given-roles/a1b2c3')).map(([, text]) => text)).toEqual(['orchestrator\n'])
+  expect(fx.registered.map(spec => spec.name)).toEqual(['end_session', 'rename_session'])
+  // The role he gave, and no other.
+  expect(await handlers['tool.call'](fx.dollar, { name: 'Coord: general' })).toEqual({ result: NOT_GIVEN, isError: true })
+  expect((await handlers['tool.call'](fx.dollar, { name: 'Orch: belt' })).isError).toBeUndefined()
 })
 
 test('the end is asked by a call and run when the turn completes, after the rename', async () => {
@@ -231,7 +262,7 @@ function movingDollar(answer: { exitCode: number; stdout: string; stderr?: strin
   const row = JSON.stringify({ name, updated_at: '2026-11-15T20:00:00.000Z' })
   const dollar: World = {
     ...fx.dollar,
-    fs: { ...fx.dollar.fs, read: async (path: string) => (path.endsWith('/store/sessions/S-1') ? row : '') },
+    fs: { ...fx.dollar.fs, read: async (path: string) => (path.endsWith('/store/sessions/S-1') ? row : givenRead(path)) },
     plugin: { root: '/plugin' },
     session: { ...fx.dollar.session, id: async () => 'S-1' },
     process: {

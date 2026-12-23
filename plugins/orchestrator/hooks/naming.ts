@@ -14,6 +14,8 @@ import { currentSessionName, parseSessionName } from '../core/names.ts'
 import { CHILD_CWD, logLine, writeAtomic } from './module-io.ts'
 import { pausedKey, sessionNameOf, sessionRole, storeOf } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
+import { ownRun } from './commands.ts'
+import { commandForms } from './short-names.ts'
 import { keepingOn, standingDown } from './succession-standing.ts'
 import { ownOrchestrator } from './todo.ts'
 import { hostTasks } from './stop-gate.ts'
@@ -80,11 +82,46 @@ export const TAKEN_OVER_STAYED_TEXT = 'Your takeover is done but this session st
 // tmux, and none outlives its last tab of this machine (his order, 2026-11-27).
 const MOVES_HOME: ReadonlySet<string> = new Set(['orchestrator', 'coordinator'])
 
+/*
+ * The roles the operator gave this session: one for each command of a role he typed in it (command.run, which the
+ * model's own load of a skill never fires). Kept in the store, so a reload or a resume keeps them. A session takes a
+ * role name by no other fact.
+ */
+const givenPath = async ($: Host<'env' | 'fs'>, sessionId: string): Promise<string> => `${await storeOf($)}/given-roles/${sessionId}`
+export async function givenRoles($: Host<'env' | 'fs'>, sessionId: string): Promise<string[]> {
+  return String(await $.fs.read(await givenPath($, sessionId)).catch(() => '')).split('\n').filter(line => SELF_ROLES.has(line))
+}
+async function keepGiven($: Held, sessionId: string, role: string): Promise<void> {
+  const given = await givenRoles($, sessionId)
+  if (!given.includes(role)) await writeAtomic($, await givenPath($, sessionId), `${[...given, role].join('\n')}\n`)
+}
+
+// The commands that give a role, by the role: the forms the host hands command.run for each (short-names.ts).
+const ROLE_COMMANDS: readonly (readonly [string, string])[] = [['orchestrator', 'orchestrator'], ['coordinator', 'coordinator']]
+
+/** The refusal of a role name the operator did not give. */
+export const NOT_GIVEN = 'This session keeps the name it has: it is given no role name.'
+
 export function checkName(raw: unknown): { name: string } | { refused: string } {
   const name = typeof raw === 'string' ? raw : ''
   const role = parseSessionName(name)?.role
   if (role !== undefined && SELF_ROLES.has(role)) return { name: currentSessionName(name) }
   return { refused: `a session names itself "Orch: <subject>" or "Coord: <subject>", the subject at most 25 characters and neither starting nor ending with a space, got "${name}"` }
+}
+
+// The rename tool, listed with its schema, never behind the tool search: a model that must search for it first
+// would hand the operator the /rename line instead.
+async function offerRename($: Held): Promise<void> {
+  await $.tool.register({
+    name: RENAME_TOOL,
+    isDeferred: false,
+    description: 'Renames this session to its role name, "Orch: <subject>" or "Coord: <subject>" (subject at most 25 characters). The name is taken when the current turn ends.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'The full name, e.g. "Orch: <subject>"' } },
+      required: ['name'],
+    },
+  })
 }
 
 export function register(on: On<Held>): void {
@@ -116,17 +153,10 @@ export function register(on: On<Held>): void {
     try {
       const spawned = Boolean(await $.env.get('ORCHESTRATOR_SPAWNED'))
       operatorStarted = !spawned
+      // Offered only to a session he gave a role, or that carries one already: a session of none sees no tool that names it one.
       if (!spawned) {
-        await $.tool.register({
-          name: RENAME_TOOL,
-          isDeferred: false,
-          description: 'Renames this session to its role name, "Orch: <subject>" or "Coord: <subject>" (subject at most 25 characters). The name is taken when the current turn ends.',
-          inputSchema: {
-            type: 'object',
-            properties: { name: { type: 'string', description: 'The full name, e.g. "Orch: <subject>"' } },
-            required: ['name'],
-          },
-        })
+        const sessionId = await $.session.id()
+        if ((await givenRoles($, sessionId)).length > 0 || SELF_ROLES.has(await sessionRole($, sessionId).catch(() => null) ?? '')) await offerRename($)
       }
       if (!spawned) {
         await $.tool.register({
@@ -146,6 +176,22 @@ export function register(on: On<Held>): void {
     return next(e)
   })
 
+  // A command of a role he typed: the fact is kept, and the tool offered from then on.
+  for (const [role, file] of ROLE_COMMANDS) {
+    for (const command of commandForms(file, file)) {
+      on('command.run', { command }, async ($, e, next) => {
+        if (!(await $.env.get('ORCHESTRATOR_SPAWNED')) && await ownRun($, e)) {
+          await keepGiven($, await $.session.id(), role)
+          await offerRename($)
+        }
+        return next(e)
+      }).catch(async ($, e, next) => {
+        await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+        return next(e)
+      })
+    }
+  }
+
   on('tool.call', { tool: `mcp__orchestrator__${RENAME_TOOL}` }, async ($, e) => {
     if (e.agentId) return { result: MAIN_THREAD_ONLY, isError: true }
     if (await $.env.get('ORCHESTRATOR_SPAWNED')) {
@@ -159,6 +205,9 @@ export function register(on: On<Held>): void {
       await logLine($, 'naming', `the renaming session's role could not be read, its calls are not held: ${reasonOf(err)}`)
       return undefined
     })
+    // The role asked is the one it carries, or one he gave it by his command: no other.
+    const wanted = parseSessionName(checked.name)?.role ?? ''
+    if (role !== wanted && !(await givenRoles($, await $.session.id())).includes(wanted)) return { result: NOT_GIVEN, isError: true }
     becoming = role !== undefined && !SELF_ROLES.has(role ?? '')
     pending = checked.name
     return { result: `This session is renamed "${checked.name}" when this turn ends.` }
