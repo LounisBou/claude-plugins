@@ -28,9 +28,9 @@ import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
 import { callTodo, holderSelf, NO_ROLE, whoAmI } from './todo.ts'
-import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionNameOf, sessionRole, tellSettled } from './supervision.ts'
+import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionNameOf, sessionRole, storeOf, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Me, type Plan, type SettleRequest } from './settle.ts'
-import { CHILD_CWD, configDir, dataDir, logLine, storeIo } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { armInboxDue, awaitAnswer, readInbox, sendReply } from './remote-asked.ts'
 
@@ -746,6 +746,72 @@ async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 's
   return { result: `Asked as ${entry.id}: stored in the round. Write this block in your message as it stands, once, in your turn's last text, after every tool call (declare_wait included): the operator may see that text alone.\n\n${block}` }
 }
 
+// --- a stop on his order, put back to him ------------------------------------------------------------
+// A stop on his order (wait.ts) ends on his word alone, and nothing showed it to him: a session he told to stop for the
+// time of an exchange stayed stopped for hours, its pull requests and its worker waiting (2026-12-23). A turn that ends
+// on such a stop when he has typed nothing in the session for EXCHANGE_MS has the module ask him, in the session's name
+// and once, whether the order still holds: the question is the pane's like one asked with `ask`, and his answer ends the
+// stop. The id asked is kept in the session's store file, which his next words in its tab empty: they withdraw the
+// question, and a later stop is asked again.
+
+/** How long after his last words in a session he is still in the exchange: the bound a session at rest is told at (resting.ts). */
+export const EXCHANGE_MS = 20 * 60_000
+
+/** Why the question of a stop is withdrawn when he speaks in the session's own tab. */
+export const STOP_SPOKEN = 'he spoke in the session\'s own tab'
+
+const stopKey = (session: string): string => `stops/${session.replace(/[^A-Za-z0-9._-]/g, '_')}`
+
+/** The question a stop on his order is put back to him with; `blocks` is the stop's own, his words and their time. */
+export function stopQuestion(name: string, blocks: string): AskFields {
+  return {
+    subject: 'Arrêt sur ton ordre',
+    context: `${name} est à l'arrêt sur ton ordre (${blocks}). Rien n'y reprend sans ton mot, et tu n'as rien tapé dans son onglet depuis ${EXCHANGE_MS / 60_000} min.`,
+    ask: 'Cet ordre tient-il encore ?',
+    choices: [{ letter: 'A', text: 'Non : reprends le travail.' }, { letter: 'B', text: 'Oui : reste à l\'arrêt.' }],
+    recommended: null,
+    why: null,
+    blocks: `le travail de ${name}`,
+  }
+}
+
+/** The stop the session's turn ended on, asked back to him unless one already was since his last words there: the id asked, or null. */
+export async function askStop($: Held, blocks: string, now: Date = new Date()): Promise<string | null> {
+  const sessionId = await $.session.id()
+  const path = `${await storeOf($)}/${stopKey(sessionId)}`
+  if (String(await $.fs.read(path).catch(() => '')).trim() !== '') return null
+  const me = await holderSelf($)
+  if (me === null) return null
+  const entry = askedEntry(stopQuestion(me.name, blocks), { session: sessionId, name: me.name, role: me.role, machine: await machineOf($) }, askId(sessionId, now), now)
+  await updateOver(storeIo($), roundEntryPath(await dataDir($), entry.id), current => (current !== undefined ? undefined : `${JSON.stringify(entry)}\n`))
+  await writeAtomic($, path, `${entry.id}\n`)
+  await awaitAnswer($, entry)
+  await setSessionWindow($, sessionId, 'asks')
+  await logLine($, 'question', `${me.name}: its stop on his order asked back to him as ${entry.id}`)
+  return entry.id
+}
+
+/** His words reached the session's own tab: the question of its stop, if one is kept, leaves the pane, and nothing is kept. */
+export async function stopSpoken($: Held, now: Date = new Date()): Promise<void> {
+  const path = `${await storeOf($)}/${stopKey(await $.session.id())}`
+  const [id] = String(await $.fs.read(path).catch(() => '')).trim().split(' ')
+  if (!id) return
+  await writeAtomic($, path, '')
+  await withdrawWhere($, entry => entry.id === id, STOP_SPOKEN, now)
+}
+
+// What the store file holds once his answer ended the stop: no later stop is asked back until he speaks in the tab.
+const STOP_ENDED = ' answered'
+
+/** Whether his answer to the question of the session's stop has just closed it: said once, it ends the stop as his words in its tab do. */
+export async function stopAnswered($: Held): Promise<boolean> {
+  const path = `${await storeOf($)}/${stopKey(await $.session.id())}`
+  const kept = String(await $.fs.read(path).catch(() => '')).trim()
+  if (kept === '' || kept.endsWith(STOP_ENDED) || (await readAsked($)).some(entry => entry.id === kept && entry.status === 'open')) return false
+  await writeAtomic($, path, `${kept}${STOP_ENDED}\n`)
+  return true
+}
+
 /**
  * The `settle` tool: the entry closed through `closeRound` as `planAsked` or `planRelayed` decides,
  * then the work the answer asks added to the asker's list. Answers the tool's reply.
@@ -1003,7 +1069,11 @@ export function register(on: On<Held>): void {
   })
 
   on('turn.start', {}, async ($, e, next) => {
-    if (e.agentId === undefined) askTurnStarted()
+    if (e.agentId === undefined) {
+      askTurnStarted()
+      // His answer to the question of a stop ends the stop, whatever way it reached the session.
+      if (DECLARATIONS.standing()?.kind === 'stopped' && await stopAnswered($).catch(() => false)) DECLARATIONS.heard(true)
+    }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'question', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -1017,6 +1087,7 @@ export function register(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'question', `claim: ${messageOf(err)}`)
     }
+    if (e.agentId === undefined && typedByOperator(String(e.origin?.kind ?? ''))) await stopSpoken($).catch(err => logLine($, 'question', `stop: ${messageOf(err)}`))
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'question', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
@@ -1034,6 +1105,8 @@ export function register(on: On<Held>): void {
     } catch (err) {
       await logLine($, 'question', `claimed: ${messageOf(err)}`)
     }
+    // A stop on his order he is no longer there to see: asked back to him, once.
+    if (wait?.kind === 'stopped' && !DECLARATIONS.spokeWithin(EXCHANGE_MS)) await askStop($, wait.blocks).catch(err => logLine($, 'question', `stop: ${messageOf(err)}`))
     // The answers the coordinator's machine wrote here over ssh; its timer armed again, for a
     // session whose name or question its start did not know yet.
     await readInbox($)
