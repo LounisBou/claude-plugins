@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
-  agentClosed, agentSpawned, askOf, bashOf, checkOf, Collector, CUTS, cutFields, cutText, deciderOf, FLUSH_AT, firstTurn, LINE_MAX, MESSAGE_RAW_MAX, mcpOf, orchestrationOf, originOf, permissionAsk, projectOf, renamedTo, repositoryOf, roleOf,
+  agentClosed, agentSpawned, askOf, bashOf, checkOf, Collector, CUTS, cutFields, cutText, deciderOf, FLUSH_AT, firstTurn, LINE_MAX, MESSAGE_RAW_MAX, mcpOf, orchestrationOf, originOf, outcomeOf, permissionAsk, projectOf, renamedTo, repositoryOf, roleOf,
   sessionEnd, sessionStart, sessionTitleOf, titleFromTranscriptHead, toolEvents, transcriptToolEvents, turnEnd, usageFacts,
 } from '../../../../hooks/collect.ts'
 import { redactValue } from './redact.ts'
@@ -173,7 +173,14 @@ test('tool_call: who refused — auto mode, the user, a rule, a hook, a plugin a
   assert.equal(deciderOf('Permission to use Bash with command x has been denied.', checkOf(F('tool.check.deny'))), 'rule')
   assert.equal(deciderOf('Permission to use Bash with command x has been denied.', undefined), 'user')
   assert.equal(deciderOf('Permission for this command was denied by a built-in Claude Code safety check', undefined), 'safety')
-  assert.equal(deciderOf('<tool_use_error>Blocked: sleep 5 followed by: echo ok</tool_use_error>', undefined), 'hook')
+  // The host's own refusal of a wait by sleep is no hook's; another `Blocked:` text is a hook's.
+  assert.equal(deciderOf('<tool_use_error>Blocked: sleep 5 followed by: echo ok</tool_use_error>', undefined), 'safety')
+  assert.equal(deciderOf('Blocked: standalone sleep 30. To wait for a condition, use Monitor', undefined), 'safety')
+  assert.equal(deciderOf('Blocked: curl call missing --max-time N', undefined), 'hook')
+  // A refusal the host words itself for the plugins that checked the call: one named is the one, several leave it unsaid.
+  assert.equal(deciderOf('Permission to use Bash denied by plugin orchestrator: write the real path', { decision: 'ask' }), 'plugin:orchestrator')
+  assert.equal(deciderOf('Permission to use Bash denied by plugins orchestrator, telemetry: write the real path', { decision: 'ask' }), 'plugin')
+  assert.deepEqual(outcomeOf({ isError: true, text: 'Permission to use Bash denied by plugins orchestrator, telemetry: the host cannot check this script' }, { decision: 'ask' }), { outcome: 'refused', decided_by: 'plugin' })
   assert.equal(deciderOf('anything', { decision: 'deny', rule: 'Bash(rm:*)' }), 'rule')
   assert.equal(deciderOf('anything', { decision: 'deny', hook: 'PreToolUse' }), 'hook')
   assert.equal(deciderOf('anything', { decision: 'deny', plugin: 'norms' }), 'plugin:norms')

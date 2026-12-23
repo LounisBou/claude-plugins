@@ -265,6 +265,11 @@ export function deciderOf(errorText: string, check: Check | undefined): string |
   if (/denied by a built-in Claude Code safety/i.test(head)) return 'safety'
   if (/doesn't want to proceed|user (?:rejected|declined|denied)/i.test(head)) return 'user'
   if (/^Permission to use \S+ .*has been denied/i.test(head)) return check?.rule ? 'rule' : 'user'
+  // The host names every plugin that checked the call, so several named leave which one refused unsaid.
+  const named = /^Permission to use \S+ denied by plugins? ([^:]+): /.exec(head)
+  if (named !== null) return /^[a-z][a-z0-9-]{1,30}$/.test(named[1] ?? '') ? `plugin:${named[1]}` : 'plugin'
+  // The host's own refusal of a wait by `sleep`, which no hook wrote.
+  if (/^Blocked: (?:standalone )?sleep \d/.test(head)) return 'safety'
   const plugin = /^([a-z][a-z0-9-]{1,30}): /.exec(head)
   if (plugin !== null && head !== errorText) return `plugin:${plugin[1]}`
   if (/^Blocked: /.test(head)) return 'hook'
