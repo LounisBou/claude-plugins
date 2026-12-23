@@ -564,7 +564,7 @@ export type AskedLine = { text: string; look: 'asker' | 'label' | 'subject' | 'c
 
 /**
  * What the pane draws of the open questions asked with `ask`: the first one only, in the pane's
- * order, read from its fields, never from a text — its asker's name, role and machine, then its
+ * order, read from its fields, never from a text — its asker's name, role (a session of no role has none to say) and machine, then its
  * subject, context, question, the lettered choices with the recommended one marked, the
  * recommendation, what it blocks. The others stay stored; the next is drawn once this one is closed.
  */
@@ -573,7 +573,7 @@ export function askedLines(entries: readonly Asked[]): AskedLine[] {
   if (entry === undefined) return []
   const { sender } = entry
   return [
-    { text: `${sender.name} · ${sender.role} · ${sender.machine}`, look: 'asker', indent: 0 },
+    { text: [sender.name, ...(sender.role === NO_ROLE ? [] : [sender.role]), sender.machine].join(' · '), look: 'asker', indent: 0 },
     { text: `${entry.urgent ? 'Urgent — ' : ''}${entry.subject}`, look: 'subject', indent: 2 },
     { text: entry.context, look: 'context', indent: 4 },
     { text: entry.ask, look: 'question', indent: 4 },

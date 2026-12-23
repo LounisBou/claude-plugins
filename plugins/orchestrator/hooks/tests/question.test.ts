@@ -804,14 +804,14 @@ test('a session of no role closes the question it asked, not one another session
   expect(parseAsked(files.get(path) ?? '')?.status ?? 'archived').not.toBe('open')
 })
 
-test('a question a session of no role asked is drawn in the pane as any other, under its name and no role', () => {
+test('a question a session of no role asked is drawn in the pane as any other, under its name and its machine alone', () => {
   const sender = { session: 's9', name: 'Fix the login bug', role: NO_ROLE, machine: 'box-1' }
   const entries = [asked('s1', 'Orch: one', '2026-11-14T10:00:00Z'), asked('s9', 'Fix the login bug', '2026-11-14T10:01:00Z', { sender, urgent: true })]
   // Read back as the store holds it: a role no keeper carries is no reason to drop the entry.
   const read = entries.map(entry => parseAsked(JSON.stringify(entry))!)
   expect(askedGroups(read).map(group => group.map(entry => entry.sender.name))).toEqual([['Fix the login bug'], ['Orch: one']])
   expect(askedLines(read).slice(0, 2)).toEqual([
-    { text: 'Fix the login bug · none · box-1', look: 'asker', indent: 0 },
+    { text: 'Fix the login bug · box-1', look: 'asker', indent: 0 },
     { text: 'Urgent — subject of 2026-11-14T10:01:00Z', look: 'subject', indent: 2 },
   ])
 })
