@@ -3371,6 +3371,9 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an auditor whose subject no orchestrator carries keeps the tab path for the next one" \
     "0|probe,go,make_home,open_home_tab|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHPS="$WORK/ps-aih-none.txt" aih_spawn /dev/ttys900 '' --auditor --title 'Audit: other')|$(aih_bar)"
+  check "and an auditor whose homes cannot be read says so for the next one, never read as no orchestrator's" \
+    "1|1" \
+    "$(AIHUNREAD=1 AIHPS="$WORK/ps-aih-out.txt" aih_spawn /dev/ttys900 '' --auditor --title 'Audit: x' | cut -d'|' -f1)|$(grep -c "^spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV (refused) cannot be listed" "$WORK/aih.out")"
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"

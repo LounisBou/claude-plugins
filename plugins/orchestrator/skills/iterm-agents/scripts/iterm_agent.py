@@ -3108,7 +3108,7 @@ def audited_home(anchor, own):
         name = (session_name_on(own) if own and not DRY_RUN else "") or ""
         if title_role(name) == AUDIT:
             inside = orchestrator_home(socket) if pane is not None and pane.index != "0" else ("", "")
-            return inside if inside[0] or inside[1] else (subject_home(name), "")
+            return inside if inside[0] or inside[1] else subject_home(name)
         if pane is None or pane.index != "0":
             return "", ""
     else:
@@ -3121,17 +3121,23 @@ def audited_home(anchor, own):
 
 
 def subject_home(name):
-    """The home server whose window 0 runs the orchestrator of the subject `name` carries
-    (« Audit: x » audits « Orch: x »), when exactly one does; "" otherwise."""
+    """`(home server, why)`: the server whose window 0 runs the orchestrator of the subject `name`
+    carries (« Audit: x » audits « Orch: x »), when exactly one does. `why` names the servers whose
+    windows could not be listed when none was found."""
     subject = name.partition(":")[2].strip()
-    found = []
+    found, unread = [], []
     for socket in home_sockets():
-        panes, _ = home_panes(socket)
-        tty = next((t for index, t in panes or [] if index == "0"), "")
+        panes, why = home_panes(socket)
+        if panes is None:
+            unread.append("%s (%s)" % (socket, why))
+            continue
+        tty = next((t for index, t in panes if index == "0"), "")
         other = (session_name_on(tty) if tty else "") or ""
         if title_role(other) == ORCH and other.partition(":")[2].strip() == subject:
             found.append(socket)
-    return found[0] if len(found) == 1 else ""
+    if len(found) == 1:
+        return found[0], ""
+    return "", ("the windows of %s cannot be listed" % ", ".join(unread)) if unread and not found else ""
 
 
 def successor_window(own):
