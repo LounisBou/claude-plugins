@@ -682,3 +682,16 @@ test('a closing proposal takes no tab, from the coordinator as from its own send
   expect(entryOf(m, 'r-1').status).toBe('open')
   expect(m.sent).toEqual([])
 })
+
+test('a session of no role that asked is sent the answer the coordinator settles, by its session', async () => {
+  const m = machine()
+  m.files.set(`${SESSIONS}/s-plain`, row('', 'Fix the login bug').replace('"role":""', '"role":null'))
+  askTurnStarted()
+  const asking = await callAsk(m.as('s-plain'), { ...QUESTION, context: `${QUESTION.context} (asked by a session of no role)` }, NOW)
+  const id = /Asked as (\S+?):/.exec(asking.result)![1]!
+  expect(entryOf(m, id).sender).toMatchObject({ session: 's-plain', name: 'Fix the login bug', role: 'none' })
+  const answer = await settle(m.coordinator, request(id, { text: 'B' }), AT)
+  expect(answer.result).toContain('Sent to Fix the login bug')
+  expect(m.sent).toEqual([{ to: { sessionId: 's-plain' }, text: `[module] The operator answered your question ${id} « ${QUESTION.subject} » (blocks: acme/app#1) through ${COORD} at ${AT.toISOString()} — B` }])
+  expect(entryOf(m, id).delivery).toMatchObject({ state: 'delivered', attempts: 1 })
+})
