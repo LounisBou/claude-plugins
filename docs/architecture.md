@@ -272,4 +272,6 @@ of what one did.
 A push to `main` also runs only the plugins its merge commit changes (its diff against its first
 parent): a change of `packages/core` or `ci/` runs every plugin, a merge that changes none runs the
 cell without a suite, and a diff git cannot read runs every plugin and says so. The night keeps every
-plugin on macOS.
+plugin on macOS, three jobs at a time: asked for all at once, the forge's macOS runners served a few
+and dropped the rest unrun, which read as a red night with no suite failing. The weekly report says,
+of a night that is not green, how many jobs failed and how many got no runner.
