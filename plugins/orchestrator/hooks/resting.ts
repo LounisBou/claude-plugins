@@ -106,6 +106,16 @@ function launchedBy(rows: readonly [string, SessionRow][], chains: readonly { na
 }
 
 /*
+ * Since when a session rests: the end of its last turn as its own row holds it, when the host dates its idle state
+ * later. The host dates it anew with no turn run (it compacts an idle session), which would start the rest again:
+ * told twice, and closed that much later. A row in a turn, or with no instant, leaves the host's.
+ */
+export function restSince(row: Pick<SessionRow, 'busy' | 'updated_at'>, hostSince: number): number {
+  const ended = row.busy ? NaN : Date.parse(row.updated_at)
+  return Number.isFinite(ended) && ended < hostSince ? ended : hostSince
+}
+
+/*
  * The launched sessions (role worker, or of no role and launched by a live session of none) of this machine that have not been working for `idleMs`: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
  * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
@@ -132,7 +142,9 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     // A session of no role that none launched is the operator's own: never read.
     if (row.role === null && launcher === undefined) continue
     const record = hostRecordOf(await readOr($, `${row.config || await configDir($)}/sessions/${row.pid}.json`))
-    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy' || now - record.since < idleMs) continue
+    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy') continue
+    const since = restSince(row, record.since)
+    if (now - since < idleMs) continue
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
     if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
@@ -143,7 +155,7 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
-    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since: record.since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
+    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
       delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
   return found

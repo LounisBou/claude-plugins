@@ -3,7 +3,7 @@
 // alone under the store's lock; a request for another session written into that session's list first
 // and sent after, in one call; one for a session on another machine only sent, and said not recorded.
 import { expect, test } from 'claude-code/testing'
-import { SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, parseTodoLine, todoLine, register as registerTodo, registerSurface, surfaceDue } from '../todo.ts'
+import { OWN_REST_MAX_MS, OWN_REST_MS, SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, parseTodoLine, todoLine, register as registerTodo, registerSurface, surfaceDue, wakeOwn } from '../todo.ts'
 import { TODO_OWNER_FIELDS, dueTodos, todoItems } from '../todo-format.ts'
 import { register as registerWait, Declarations } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -769,3 +769,90 @@ test('todo wait given the dates alone answers the dates, without the text kept',
   const dates = { until: '2026-11-16T09:00:00Z', deadline: '2026-11-19T18:00:00Z' }
   expect((await bare(dollar, { action: 'wait', id: 1, ...dates })).result).toBe(`To-do 1 waits until ${dates.until}, deadline ${dates.deadline}.`)
 })
+
+// A session the operator opened by hand, of no role, under the name it has.
+const OWN_NAME = 'Fix the login bug'
+const ofNoRole = () => ({ files: { [`${MODULE}/store/sessions/s-me`]: JSON.stringify({ ...JSON.parse(row('worker', OWN_NAME)), role: null }) } })
+
+test('a session of no role keeps a list under the name it has, and an item it takes itself names no taker; an agent keeps none', async () => {
+  const { dollar, files } = world(ofNoRole())
+  const added = await bare(dollar, { action: 'add', words: 'tidy the plugins once the fixes are in', said_at: SAID })
+  expect(added.isError).toBe(undefined)
+  expect(listOf(files, OWN_NAME).map(item => [item.id, item.state, item.agent, item.rows, item.waits, item.from])).toEqual([[1, 'open', undefined, undefined, undefined, OWN_NAME]])
+  expect(String((await bare(dollar, { action: 'list' })).result)).toContain('1 open to-do')
+  expect((await bare(dollar, { action: 'done', id: 1, outcome: 'acme/app#52' })).isError).toBe(undefined)
+  expect(listOf(files, OWN_NAME).map(item => item.state)).toEqual(['closed'])
+  const agent = world({ me: ['worker', 'Work: phase 2'] })
+  expect((await bare(agent.dollar, { action: 'add', words: 'mine' })).result).toBe('This session keeps no to-do list.')
+})
+
+test('a session of no role at rest is woken for the open items it holds itself, then less and less often while they stay; one with a taker, a wait ahead or a close wakes nothing', async () => {
+  const made = world(ofNoRole())
+  const prompts: string[] = []
+  made.dollar.prompt.submit = async ({ text }: { text: string }) => { prompts.push(text); return undefined }
+  const { dollar } = made
+  await bare(dollar, { action: 'add', words: 'tidy the plugins' })
+  await bare(dollar, { action: 'add', words: 'with an agent', agent: 'Agent: takes-it [9]' })
+  await bare(dollar, { action: 'add', words: 'waits on a merge', ...WAIT })
+  const memory = { own: { keys: '', wakes: 0, at: 0 } }
+  const told = async (at: number) => (await wakeOwn(dollar, memory, OWN_NAME, at)).map(item => item.id)
+  const t0 = NOW.getTime()
+  expect(await told(t0)).toEqual([1])
+  expect(prompts[0]!.split('\n')).toEqual([
+    '[module] This session is at rest and a request of the operator in its list is open, taken by no one and waiting on nothing:',
+    '- to-do 1 (tidy the plugins)',
+    'Carry one on now. One that cannot go on: say what it waits on and until when (todo wait), or close it with its proof (todo done).',
+  ])
+  // The same item, left: told again after the rest, then after twice the rest, never more often than the bound.
+  expect(await told(t0 + OWN_REST_MS - 1)).toEqual([])
+  expect(await told(t0 + OWN_REST_MS)).toEqual([1])
+  expect(await told(t0 + 3 * OWN_REST_MS - 1)).toEqual([])
+  expect(await told(t0 + 3 * OWN_REST_MS)).toEqual([1])
+  memory.own = { ...memory.own, wakes: 30, at: t0 }
+  expect(await told(t0 + OWN_REST_MAX_MS - 1)).toEqual([])
+  expect(await told(t0 + OWN_REST_MAX_MS)).toEqual([1])
+  // Another item of its own starts the count again, and both are told.
+  await bare(dollar, { action: 'add', words: 'read the nightly run' })
+  expect(await told(t0 + OWN_REST_MAX_MS + 1)).toEqual([1, 4])
+  expect(prompts.at(-1)!.split('\n')[0]).toBe('[module] This session is at rest and 2 requests of the operator in its list are open, taken by no one and waiting on nothing:')
+  // Done, or given a wait still ahead: nothing left to wake for. The wait's end passed, the item is its own again.
+  await bare(dollar, { action: 'done', id: 1, outcome: 'acme/app#52' })
+  await bare(dollar, { action: 'wait', id: 4, ...WAIT })
+  expect(await told(Date.parse(WAIT.until) - 1)).toEqual([])
+  expect(await told(Date.parse(WAIT.until))).toEqual([3, 4])
+})
+
+test('the reading of a session of no role is armed at its turn end and wakes it only once at rest; a keeper is woken for no item of its own', async () => {
+  const hooks = capture<World>(registerSurface)
+  const turnEnd = hooksOn(hooks, 'turn.complete').at(-1)!.handler
+  const made = world(ofNoRole())
+  const prompts: string[] = []
+  made.dollar.prompt.submit = async ({ text }: { text: string }) => { prompts.push(text); return undefined }
+  const { dollar } = made
+  const beats: (() => void)[] = []
+  let later = 0
+  dollar.clock.now = async () => Date.now() + later
+  dollar.clock.every = (_ms: number, beat: () => void) => { beats.push(beat); return { cancel: () => undefined } }
+  const beat = async () => { beats.at(-1)!(); await new Promise(resolve => setTimeout(resolve, 20)) }
+  await bare(dollar, { action: 'add', words: 'tidy the plugins' })
+  await turnEnd(dollar, {}, async () => undefined)
+  expect(beats).toHaveLength(1)
+  // Its turn just ended: not at rest yet.
+  await beat()
+  expect(prompts).toEqual([])
+  later = SURFACE_TICK_MS + 1
+  await beat()
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('- to-do 1 (tidy the plugins)')
+  // A keeper's item names its taker or its wait: its beat tells what is due, and wakes it for nothing else.
+  const keeper = surfacing()
+  const kept: (() => void)[] = []
+  keeper.dollar.clock.now = async () => Date.now() + 2 * SURFACE_TICK_MS
+  keeper.dollar.clock.every = (_ms: number, tick: () => void) => { kept.push(tick); return { cancel: () => undefined } }
+  await bare(keeper.dollar, { action: 'add', words: 'his voie rapide', fast: true })
+  await hooksOn(capture<World>(registerSurface), 'turn.complete').at(-1)!.handler(keeper.dollar, {}, async () => undefined)
+  kept.at(-1)!()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(keeper.prompts).toEqual([])
+})
+

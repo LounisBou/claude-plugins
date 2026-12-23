@@ -2,7 +2,7 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, and what it closes, tells itself and tells the operator.
 import { expect, test } from 'claude-code/testing'
-import { CLOSE_MS, IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick } from '../resting.ts'
+import { CLOSE_MS, IDLE_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick, restSince } from '../resting.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
@@ -996,3 +996,21 @@ test('a session of no role arms its reading once it launched a session that live
   await timers[0]!()
   expect(timers).toHaveLength(1)
 })
+
+test('a rest is dated from the end of the session\'s last turn when the host dates its idle state later with no turn run', async () => {
+  const hostSince = NOW - 5 * 60_000
+  const ended = NOW - 80 * 60_000
+  expect(restSince({ busy: false, updated_at: new Date(ended).toISOString() }, hostSince)).toBe(ended)
+  // A turn under way, a row with no instant, a row written after the host's instant: the host's stands.
+  expect(restSince({ busy: true, updated_at: new Date(ended).toISOString() }, hostSince)).toBe(hostSince)
+  expect(restSince({ busy: false, updated_at: '' }, hostSince)).toBe(hostSince)
+  expect(restSince({ busy: false, updated_at: new Date(NOW).toISOString() }, hostSince)).toBe(hostSince)
+  // The host dated s-fresh idle less than IDLE_MS ago (it compacted the idle session); its row says its turn ended long before.
+  const { dollar, files } = world()
+  const resting = async () => (await restingSessions(dollar, NOW)).map(one => [one.session, one.since])
+  expect((await resting()).map(([session]) => session)).not.toContain('s-fresh')
+  const path = `${DATA}/store/sessions/s-fresh`
+  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)!), updated_at: new Date(ended).toISOString() }))
+  expect(await resting()).toContainEqual(['s-fresh', ended])
+})
+
