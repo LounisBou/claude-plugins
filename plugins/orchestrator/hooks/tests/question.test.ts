@@ -878,6 +878,17 @@ test('a stop ordered within the exchange is kept, and asked back by its timer wh
   expect(await stopDue(dollar, new Date(T0 + 2 * EXCHANGE_MS))).toBe(null)
 })
 
+test('a stop kept within the exchange and declared again once the module no longer knows his words waits for the time kept', async () => {
+  const { dollar, files, timers } = world({ me: BELT })
+  expect(await stopDeclared(dollar, STOP, T0 - 5 * 60_000, NOW)).toBe(null)
+  // The module reloaded: the turn that declares the same stop again gives no date for his words.
+  expect(await stopDeclared(dollar, STOP, null, new Date(T0 + 60_000))).toBe(null)
+  expect(stored(files)).toEqual([])
+  expect(kept(files)).toEqual({ due: T0 + EXCHANGE_MS - 5 * 60_000, blocks: STOP })
+  expect(timers.map(timer => timer.ms)).toEqual([EXCHANGE_MS - 5 * 60_000, EXCHANGE_MS - 6 * 60_000])
+  expect(stopQuestion(BELT[1], STOP).context).not.toContain('min')
+})
+
 test('a stop with no word of his known, as after a reload, is asked back at once', async () => {
   const { dollar, files } = world({ me: BELT })
   expect(await stopDeclared(dollar, STOP, null, NOW)).not.toBe(null)
