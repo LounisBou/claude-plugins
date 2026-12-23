@@ -16,7 +16,7 @@
 // the asker. The pane, the words typed in the asker's tab and its session's end close through the
 // same function (closeRound).
 import { updateOver } from '../core/store-io.ts'
-import { currentRole, currentSessionName } from '../core/names.ts'
+import { currentRole, currentSessionName, roleOf } from '../core/names.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { answerEvent, answerGiven, subjectOf } from '../core/learning.ts'
 import { write, type Memory } from './observe.ts'
@@ -28,7 +28,7 @@ import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
 import { callTodo, whoAmI } from './todo.ts'
-import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionRole, tellSettled } from './supervision.ts'
+import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionNameOf, sessionRole, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
@@ -686,12 +686,23 @@ export async function callAsk($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proce
 }
 
 // The one question of this turn, validated: stored in the round, or answered from its record or its open twin.
-async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, fields: AskFields, now: Date): Promise<Answer> {
+/** The role a question of a session of no role carries: it asks as it is, and takes none. */
+export const NO_ROLE = 'none'
+
+// The session as an asker: the keeper of a list by its role (todo.ts whoAmI), else a session of no role under the name
+// it has. Null for a worker, which asks the session that launched it.
+async function askerOf($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, sessionId: string): Promise<{ name: string; role: string } | null> {
   const me = await whoAmI($)
-  if (me === null) {
-    return refuse('Only an orchestrator, a coordinator or an auditor asks with `ask`, once the host names it; a worker asks the session that launched it, by message.')
-  }
+  if (me !== null) return me
+  const name = await sessionNameOf($, sessionId).catch(() => null)
+  if (roleOf(name) !== null) return null
+  return { name: name?.trim() || `session ${sessionId.slice(0, 8)}`, role: NO_ROLE }
+}
+
+async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>, fields: AskFields, now: Date): Promise<Answer> {
   const sessionId = await $.session.id()
+  const me = await askerOf($, sessionId)
+  if (me === null) return refuse('A worker asks the session that launched it, by message.')
   const sender = { session: sessionId, name: me.name, role: me.role, machine: await machineOf($) }
   const made = askedEntry(fields, sender, askId(sessionId, now), now)
   // A question its project already had him answer is answered from that record, and not put to him again.
@@ -750,9 +761,12 @@ async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 's
  * then the work the answer asks added to the asker's list. Answers the tool's reply.
  */
 export async function settle($: Held, request: SettleRequest, now: Date = new Date()): Promise<Answer> {
-  const who = await whoAmI($)
-  if (who === null) return refuse('Only an orchestrator, a coordinator or an auditor settles a question, once the host names it.')
-  const me: Me = { ...who, session: await $.session.id() }
+  const sessionId = await $.session.id()
+  const who = await askerOf($, sessionId)
+  if (who === null) return refuse('A worker settles no question.')
+  const me: Me = { ...who, session: sessionId }
+  // A session of no role closes the questions it asked, and no other.
+  const notOwn = (session: string) => (me.role === NO_ROLE && session !== me.session ? { error: `${request.id} is not a question this session asked: nothing changed.` } : null)
   const path = roundEntryPath(await dataDir($), request.id)
   const at = now.toISOString()
   // Read before the lock, the one fact the lock cannot read: whether the coordinator here was shown it.
@@ -766,8 +780,8 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
     closed = await closeRound($, path, current => {
       const asked = current === undefined ? null : parseAsked(current)
       const relayed = asked !== null || current === undefined ? null : parseRoundEntry(current)
-      if (asked !== null) return planAsked(asked, request, me, at, shown, coordinatorLive)
-      if (relayed !== null) return planRelayed(relayed, request, me, at, shown)
+      if (asked !== null) return notOwn(asked.sender.session) ?? planAsked(asked, request, me, at, shown, coordinatorLive)
+      if (relayed !== null) return notOwn(relayed.session) ?? planRelayed(relayed, request, me, at, shown)
       if (current !== undefined) return { error: `${request.id} is no round entry settle can read (half-written, or of another shape): nothing changed.` }
       return { error: `no entry ${request.id} in the round.` }
     }, me, at)
@@ -779,7 +793,8 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
   if ('error' in closed) return refuse(closed.error)
   const done = closed.plan
   const said = [`Settled ${request.id}: ${String(done.entry['status'])}.`, ...closed.said]
-  if (request.work !== null) {
+  // A session of no role keeps no list: the work its answer asks is its own turn's.
+  if (request.work !== null && me.role !== NO_ROLE) {
     const own = done.asker.session === me.session
     const made = await callTodo($, { ...request.owner, action: 'add', words: request.work, ...(own ? {} : { to: currentSessionName(done.asker.name) }) }, now)
     said.push(made.isError ? `The work it asks is not recorded: ${made.result}` : made.result)
@@ -971,8 +986,7 @@ export function register(on: On<Held>): void {
           + 'One question per turn: a second call in the same turn is refused, ask it after his answer. '
           + 'subject (a few words), context (two to six sentences: the stake, what is known), question (one sentence ending in « ? »), '
           + 'choice_a to choice_e (none, or two to five, each a different piece of work with its cost and gain), recommended (the letter) and why (its argument against the others), '
-          + 'blocks (what waits on the answer), urgent (true to have it presented at once), multi (true when several choices may be picked together). '
-          + 'For an orchestrator, a coordinator or an auditor.',
+          + 'blocks (what waits on the answer), urgent (true to have it presented at once), multi (true when several choices may be picked together).',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1057,8 +1071,7 @@ export function registerSettle(on: On<Held>): void {
         description: 'Closes a question of the round by its id; one asked with ask is sent its answer at once. '
           + 'outcome: `answered-here` (he answered in this tab; answer: his words or letter; for another session\'s question he answered in a tab, this one or that of a peer that quoted him and named it, add tab: that session, and given_at: when, ISO UTC), `answered-by-message` (his answer to your own question reached you by a message; answer, and author: that session), '
           + '`withdrawn` (reason: the evidence, or what made it moot). work: the work his answer asks, in his words, recorded as a to-do of the asker, '
-          + 'with who takes it or what it waits on as todo add takes them (row, agent, or waits_on, why, until and deadline). '
-          + 'For an orchestrator, a coordinator or an auditor.',
+          + 'with who takes it or what it waits on as todo add takes them (row, agent, or waits_on, why, until and deadline).',
         inputSchema: {
           type: 'object',
           properties: {

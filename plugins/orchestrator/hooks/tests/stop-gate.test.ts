@@ -2161,6 +2161,23 @@ test("a question put to the operator in prose holds an orchestrator's, a coordin
   expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
 })
 
+test('a session of no role is held once on a question in prose too, and on nothing else of the gate', async () => {
+  const prose = 'Le réveil est prêt.\n\nVoulez-vous autoriser ce réveil unique ?'
+  const question = 'Voulez-vous autoriser ce réveil unique ?'
+  const { dollar, ran } = fakeDollar({ launchName: 'Fix the login bug' })
+  const { handlers } = mounted()
+  // Nothing in the background, nothing declared: a session of a role would be held on that, this one is not.
+  const over = { background_tasks: [], session_crons: [], last_assistant_message: prose }
+  expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
+  expect((await endTurn(handlers, dollar, { ...over, stop_hook_active: true })).block).toBeUndefined()
+  expect((await endTurn(handlers, dollar, { ...over, last_assistant_message: 'Le réveil est prêt.' })).block).toBeUndefined()
+  // Asked with `ask`: nothing held.
+  const asked = fakeDollar({ launchName: 'Fix the login bug', round: { 'q-a1b2c3-1.json': askedHere({ ask: question }) } })
+  expect((await endTurn(mounted().handlers, asked.dollar, over)).block).toBeUndefined()
+  // The launcher's listing is never called for it.
+  expect(ran.filter(line => /\blist\b/.test(line))).toEqual([])
+})
+
 // Seen 2026-12-22: « Pour que le banc démarre, il me manque toujours : … » ended an orchestrator's turn over a to-do dated
 // ahead, with no question open; the operator read it as nothing asked of him.
 test('a need stated to the operator with no question of the session open holds its turn end once', async () => {

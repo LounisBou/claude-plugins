@@ -344,6 +344,20 @@ test("a newer installed commit is loaded by a reload asked at the turn's end, on
   }
 })
 
+// Seen 2026-12-23: a session of no role, open since the day before, still ran the module of that day: what was fixed
+// for the sessions of no role reached none already open.
+test('a session of no role loads a newer installed commit at its turn end too, told nothing, and reloads no home server', async () => {
+  const { dollar, commands, ran } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Fix the login bug' })
+  const handlers = mounted()
+  expect((await submit(handlers, dollar)).context).toBeUndefined()
+  await complete(handlers, dollar)
+  await complete(handlers, dollar)
+  expect(commands).toEqual(['reload-plugins'])
+  expect(ran.filter(argv => argv.includes('home-reload'))).toEqual([])
+  // A reload that left the module in place is not said to it.
+  expect((await submit(handlers, dollar)).context).toBeUndefined()
+})
+
 // The bugs-bot agent is a worker by its name and ends at no merge: spawned --resident, its chain entry says so.
 test('a worker spawned resident is reloaded at its turn end as a newer commit is installed, any other worker is not', async () => {
   const entry = (resident: boolean) => `{"tab_id": "9", "tty": "/dev/ttys001", "owner": "S-LAUNCHER"${resident ? ', "resident": true' : ''}}\n`

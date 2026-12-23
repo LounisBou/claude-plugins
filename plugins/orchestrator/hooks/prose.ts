@@ -162,7 +162,7 @@ const unrestated = (prose: readonly ProseQuestion[], own: readonly string[]): Pr
 async function note($: Held, answer: string, askedByIt: () => boolean): Promise<void> {
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
-  if (role === null || role === 'worker') return
+  if (role === 'worker') return
   const entries = await readAsked($)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
