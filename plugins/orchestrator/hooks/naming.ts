@@ -14,8 +14,6 @@ import { currentSessionName, parseSessionName } from '../core/names.ts'
 import { CHILD_CWD, logLine, writeAtomic } from './module-io.ts'
 import { pausedKey, sessionNameOf, sessionRole, storeOf } from './supervision.ts'
 import { typedByOperator } from './models-guard.ts'
-import { ownRun } from './commands.ts'
-import { commandForms } from './short-names.ts'
 import { keepingOn, standingDown } from './succession-standing.ts'
 import { ownOrchestrator } from './todo.ts'
 import { hostTasks } from './stop-gate.ts'
@@ -83,9 +81,9 @@ export const TAKEN_OVER_STAYED_TEXT = 'Your takeover is done but this session st
 const MOVES_HOME: ReadonlySet<string> = new Set(['orchestrator', 'coordinator'])
 
 /*
- * The roles the operator gave this session: one for each command of a role he typed in it (command.run, which the
- * model's own load of a skill never fires). Kept in the store, so a reload or a resume keeps them. A session takes a
- * role name by no other fact.
+ * The roles the operator gave this session: one for each command of a role he typed in it (a prompt of his own, at
+ * the terminal or through the bridge: the model's own load of a skill is none). Kept in the store, so a reload or a
+ * resume keeps them. A session takes a role name by no other fact.
  */
 const givenPath = async ($: Host<'env' | 'fs'>, sessionId: string): Promise<string> => `${await storeOf($)}/given-roles/${sessionId}`
 export async function givenRoles($: Host<'env' | 'fs'>, sessionId: string): Promise<string[]> {
@@ -96,8 +94,10 @@ async function keepGiven($: Held, sessionId: string, role: string): Promise<void
   if (!given.includes(role)) await writeAtomic($, await givenPath($, sessionId), `${[...given, role].join('\n')}\n`)
 }
 
-// The commands that give a role, by the role: the forms the host hands command.run for each (short-names.ts).
-const ROLE_COMMANDS: readonly (readonly [string, string])[] = [['orchestrator', 'orchestrator'], ['coordinator', 'coordinator']]
+/** The role a typed prompt gives: the orchestrator's skill or the coordinator's command, the plugin's own form or the bare one; null for any other text. */
+export function roleTyped(text: string): string | null {
+  return /^\/(?:orchestrator:)?(orchestrator|coordinator)(?:\s|$)/.exec(text.trimStart())?.[1] ?? null
+}
 
 /** The refusal of a role name the operator did not give. */
 export const NOT_GIVEN = 'This session keeps the name it has: it is given no role name.'
@@ -176,22 +176,6 @@ export function register(on: On<Held>): void {
     return next(e)
   })
 
-  // A command of a role he typed: the fact is kept, and the tool offered from then on.
-  for (const [role, file] of ROLE_COMMANDS) {
-    for (const command of commandForms(file, file)) {
-      on('command.run', { command }, async ($, e, next) => {
-        if (!(await $.env.get('ORCHESTRATOR_SPAWNED')) && await ownRun($, e)) {
-          await keepGiven($, await $.session.id(), role)
-          await offerRename($)
-        }
-        return next(e)
-      }).catch(async ($, e, next) => {
-        await logLine($, 'naming', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-        return next(e)
-      })
-    }
-  }
-
   on('tool.call', { tool: `mcp__orchestrator__${RENAME_TOOL}` }, async ($, e) => {
     if (e.agentId) return { result: MAIN_THREAD_ONLY, isError: true }
     if (await $.env.get('ORCHESTRATOR_SPAWNED')) {
@@ -267,6 +251,12 @@ export function register(on: On<Held>): void {
   // words stay in the composer as the host hands them back.
   on('prompt.submit', {}, async ($, e, next) => {
     if (typedByOperator(String(e.origin?.kind ?? ''))) {
+      // A command of a role he typed: the fact is kept, and the tool offered from then on.
+      const role = roleTyped(String(e.text ?? ''))
+      if (role !== null && !(await $.env.get('ORCHESTRATOR_SPAWNED'))) {
+        await keepGiven($, await $.session.id(), role)
+        await offerRename($)
+      }
       if (hold.moving !== null) await hold.moving
       if (hold.left !== null) {
         await logLine($, 'naming', 'a prompt typed after the move into the home session was refused: it is typed in the new tab')

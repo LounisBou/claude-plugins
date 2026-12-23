@@ -7,7 +7,7 @@ import type { Reply } from 'claude-code/testing'
 import { logLineOf } from './fakes.ts'
 import { capture, hookOf, hooksOn, hostOf, type CapturedOn } from '../../core/capture.ts'
 import type { Events, Host, Noun, ProcessRunInit, ToolSpec } from '../../core/host.ts'
-import { checkName, END_TOOL, register as registerNaming, NOT_GIVEN, RENAME_TOOL, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
+import { checkName, END_TOOL, register as registerNaming, NOT_GIVEN, RENAME_TOOL, roleTyped, MAIN_THREAD_ONLY, homeArgv, resumeText, HOME_MOVE_MS, HOME_GRACE_MS, movedPromptLine, runsTakeover, holdText, TAKEN_OVER_TEXT, TAKEN_OVER_STAYED_TEXT, TAKEN_OVER_HOME_TEXT } from '../naming.ts'
 
 type World = Host<Noun>
 
@@ -94,6 +94,8 @@ test('a session names itself Orch or Coord, the subject in the launcher\'s shape
     expect('refused' in checkName(bad)).toBe(true)
   }
   expect('refused' in checkName('Orch: ' + 'a'.repeat(25))).toBe(false)
+  expect(['/orchestrator:orchestrator belt', '/orchestrator', ' /orchestrator:coordinator', '/coordinator general', '/orchestrator:status', '/orchestrators', 'orchestrator'].map(roleTyped))
+    .toEqual(['orchestrator', 'orchestrator', 'coordinator', 'coordinator', null, null, null])
 })
 
 test('every start declares the tool with its schema in the prompt', async () => {
@@ -109,7 +111,6 @@ test('every start declares the tool with its schema in the prompt', async () => 
 
 // Seen 2026-12-23: a session of no role, refused `ask`, renamed itself « Orch: … » of its own decision.
 test('a session the operator gave no role sees no rename tool, and is refused a role name; his typed command gives it', async () => {
-  const hooks = capture<World>(registerNaming)
   const { handlers } = mounted()
   const fx = fakeDollar(false)
   await handlers['session.start'](fx.dollar, { cwd: '/w' }, pass)
@@ -119,8 +120,11 @@ test('a session the operator gave no role sees no rename tool, and is refused a 
   await handlers['turn.complete'](fx.dollar, {}, pass)
   expect(fx.runs).toEqual([])
   // He types the orchestrator's command: the fact is kept in the store, the tool offered, and that role's name taken.
-  const typed = hooksOn(hooks, 'command.run').find(h => h.matcher?.['command'] === 'orchestrator:orchestrator')!
-  await callOf(typed)(fx.dollar, { command: 'orchestrator:orchestrator', args: '' }, pass)
+  // Not the same words from a peer, nor his words that name no command.
+  await handlers['prompt.submit'](fx.dollar, { text: '/orchestrator:orchestrator belt', origin: { kind: 'peer' } }, pass)
+  await handlers['prompt.submit'](fx.dollar, { text: 'orchestre ce travail, /orchestrator:orchestrator', origin: { kind: 'composer' } }, pass)
+  expect(fx.registered.map(spec => spec.name)).toEqual(['end_session'])
+  await handlers['prompt.submit'](fx.dollar, { text: '/orchestrator:orchestrator belt', origin: { kind: 'composer' } }, pass)
   expect(Object.entries(fx.wrote).filter(([path]) => path.includes('/given-roles/a1b2c3')).map(([, text]) => text)).toEqual(['orchestrator\n'])
   expect(fx.registered.map(spec => spec.name)).toEqual(['end_session', 'rename_session'])
   // The role he gave, and no other.
