@@ -1,9 +1,11 @@
 // hooks/prose.ts
 // A question written to the operator in a turn's answer instead of asked with `ask`, or a need of the session's stated
 // there with no question open: it waits in a tab nobody reads (seen 2026-12-02: an auditor wrote three in four hours,
-// none in the pane). The stop gate refuses it once (guards.ts), and the turn's end raises it on the session's shown
-// file, which the « Questions » tab draws. It stays until the operator types in that tab, or a turn of the session asks
-// with `ask`. A question of the session's restated is none (seen 2026-12-10), nor a recall of one still open, whatever
+// none in the pane). The stop gate refuses it once (guards.ts), and the turn's end raises what its answer still holds
+// on the session's shown file, which the « Questions » tab draws. A sentence the session took out after the refusal is
+// none: it was no question for him, or `ask` now carries it (seen 2026-12-23: of ten refusals not followed by `ask`,
+// nine sentences were taken out, each raised all the same, one for eleven hours; the tenth stayed in the answer). It
+// stays until the operator types in that tab, or a turn of the session asks with `ask`. A question of the session's restated is none (seen 2026-12-10), nor a recall of one still open, whatever
 // session asked it (seen 2026-12-16).
 import { askedThisTurn, readAsked, type Asked } from './question.ts'
 import { typedByOperator } from './models-guard.ts'
@@ -154,17 +156,17 @@ export async function proseQuestionsOf($: Held, sessionId: string, message: stri
 // The notices kept but those that restate a question of the session's.
 const unrestated = (prose: readonly ProseQuestion[], own: readonly string[]): ProseQuestion[] => prose.filter(one => !own.some(ask => restates(one.text, ask)))
 
-// The turn's end: its questions, those of its refused stops too, added to those kept, a turn that asked with `ask`
-// replacing the earlier ones. A worker's answer, with or without a status line, goes to the session that launched it,
+// The turn's end: the questions of its answer, added to those kept, a turn that asked with `ask` replacing the
+// earlier ones. A worker's answer, with or without a status line, goes to the session that launched it,
 // never to the operator.
-async function note($: Held, answer: string, carried: readonly string[], askedByIt: () => boolean): Promise<void> {
+async function note($: Held, answer: string, askedByIt: () => boolean): Promise<void> {
   const sessionId = await $.session.id()
   const role = roleOf((await selfOf($, sessionId)).name)
   if (role === null || role === 'worker') return
   const entries = await readAsked($)
   const own = ownAsks(entries, sessionId)
   const at = new Date().toISOString()
-  const found: ProseQuestion[] = unasked([...carried, answer].join('\n'), entries, sessionId).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
+  const found: ProseQuestion[] = unasked(answer, entries, sessionId).map(text => ({ at, text: text.slice(0, TEXT_CAP) }))
   const replaces = askedByIt()
   await publishShown($, sessionId, shown => {
     const held = replaces ? [] : unrestated(shown.prose ?? [], own)
@@ -178,9 +180,6 @@ export function register(on: On<Held>): void {
   // end still runs. This hook is registered ahead of the question module's, which empties that at a start.
   let latest: unknown = null
   let askedBefore = false
-  // What the turn's stops carried: a stop the gate refuses goes on in the same turn, and `turn.complete` holds only
-  // the last text, so a question written before the refusal would never reach the pane.
-  let stopped: string[] = []
   on('turn.start', {}, async ($, e, next) => {
     if (!e.agentId) {
       askedBefore = askedThisTurn()
@@ -192,20 +191,10 @@ export function register(on: On<Held>): void {
     return next(e)
   })
 
-  on('classic.Stop', {}, async (_$, e, next) => {
-    if (e.last_assistant_message) stopped.push(e.last_assistant_message)
-    return next(e)
-  }).catch(async ($, e, next) => {
-    await logLine($, 'prose', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
-    return next(e)
-  })
-
   on('turn.complete', {}, async ($, e, next) => {
-    const carried = e.agentId ? [] : stopped
-    if (!e.agentId) stopped = []
     if (!e.agentId && (e.reason ?? 'answer') === 'answer') {
       try {
-        await note($, String(e.answer ?? ''), carried, () => (latest === null || latest === e.turnId ? askedThisTurn() : askedBefore))
+        await note($, String(e.answer ?? ''), () => (latest === null || latest === e.turnId ? askedThisTurn() : askedBefore))
       } catch (err) {
         await logLine($, 'prose', messageOf(err))
       }

@@ -4711,19 +4711,21 @@ test('a turn end that runs after the next turn started notes no wait, and still 
   expect(held.prose).toEqual([])
 })
 
-test('a question written before a stop the gate refused is kept, though the turn ends on another sentence', async () => {
+test('a question taken out of the answer after a stop the gate refused is no notice; one the answer still holds is', async () => {
   const chains = composedChains()
   const fx = fakeDollar({ launchName: 'Orch: phase-3' })
   const file = SESSIONS.replace('/sessions', '/shown/s-one')
+  const noted = (): string[] => (JSON.parse(String(fx.files.get(file) ?? '{}')).prose ?? []).map((one: { text: string }) => one.text)
   await drive(chains, 'turn.start', fx.dollar, { turnId: 'first', text: '' })
-  // The stop is refused: the turn goes on, and its answer is the last sentence only.
+  // The stop is refused: the turn goes on, and the session takes its sentences out of the answer.
   await drive(chains, 'classic.Stop', fx.dollar, { last_assistant_message: 'Le build est vert. Voulez-vous continuer ?\nOn merge ?' })
   await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'first', answer: 'Attente déclarée.' })
-  expect(JSON.parse(String(fx.files.get(file))).prose.map((one: { text: string }) => one.text)).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
-  // The next turn starts from nothing: the stops of the first are not noted again.
+  expect(noted()).toEqual([])
+  // A turn whose answer still asks after the refusal is noted.
   await drive(chains, 'turn.start', fx.dollar, { turnId: 'second', text: '' })
-  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'second', answer: 'Fait.' })
-  expect(JSON.parse(String(fx.files.get(file))).prose.map((one: { text: string }) => one.text)).toEqual(['Voulez-vous continuer ?', 'On merge ?'])
+  await drive(chains, 'classic.Stop', fx.dollar, { last_assistant_message: 'Le build est vert. Voulez-vous continuer ?' })
+  await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId: 'second', answer: 'Le build est vert. Voulez-vous continuer ?' })
+  expect(noted()).toEqual(['Voulez-vous continuer ?'])
 })
 
 test('a coordinator\'s pane draws an auditor\'s prose question, and what an orchestration waits on while nobody works', async () => {
