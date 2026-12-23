@@ -172,8 +172,6 @@ export function planRelayed(entry: Fields, request: SettleRequest, me: Me, at: s
   }
   if (me.role !== 'coordinator') return { error: `${request.id} is ${asker.name}'s question: only it, or the coordinator, settles it.` }
   if (entry['status'] === 'closed') return { error: `${request.id} is closed already: nothing to settle.` }
-  // An operator entry of an older release: the round's wake withdraws it with a notice to its sender.
-  if (entry['kind'] === 'operator' && open) return { error: `${request.id} is an operator question of an older release: the round withdraws it and tells its sender to ask it with ask; nothing to settle.` }
   if (request.outcome === 'answered-by-message') return { error: 'an answer that reached you by message settles your own question only; his answer in your tab is answered-here.' }
   // A withdrawal keeps its evidence beside the text: its sender is told it was withdrawn, never that he answered.
   const answer = request.outcome === 'withdrawn'
@@ -235,17 +233,6 @@ export function planWithdrawal(entry: Fields, why: string, at: string, shown: bo
   const asker: Asker = { session: String(entry['session'] ?? ''), name: String(entry['from'] ?? ''), remote: fields(entry['origin']) !== null }
   const answer = { text: shown ? `withdrawn: ${why}` : why, by: 'sender', at }
   return { entry: { ...entry, status: shown ? 'closed' : 'withdrawn', answer }, asker, deliver: null, answeredBy: null, answerWords: why, relayed: true, told: false }
-}
-
-// An operator entry of an older release, still open, withdrawn by the round's wake in the
-// coordinator's session (null leaves any other): its sender is told by the caller once written.
-export function planOlder(entry: Fields, text: string, at: string): Plan | null {
-  if (entry['kind'] !== 'operator' || entry['status'] !== 'open' || fields(entry['sender']) !== null) return null
-  const asker: Asker = { session: String(entry['session'] ?? ''), name: String(entry['from'] ?? ''), remote: fields(entry['origin']) !== null }
-  return {
-    entry: { ...entry, status: 'withdrawn', answer: { text: `withdrawn: ${text}`, by: 'coordinator', at } },
-    asker, deliver: null, answeredBy: null, answerWords: text, relayed: false, told: false,
-  }
 }
 
 /** The message an asker receives when another session settled its question asked with `ask`. */

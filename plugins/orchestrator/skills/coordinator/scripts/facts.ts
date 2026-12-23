@@ -9,7 +9,7 @@ import { setting } from '../../../core/paths.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR, quotaLine, type Quota } from '../../../core/quota.ts'
 import { writeAtomic } from '../../../core/store.ts'
 import { parsePrFile, prFilePath, prsOfRepo, repoOfOrigin } from '../../../hooks/pr-file-format.ts'
-import { OLD_REMOTE_ROWS_DIR, oldRemoteRow, REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
+import { REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
 import { CARRIED_DIR } from '../../../hooks/todo-format.ts'
 import { dataOf, die, moduleOf, Refusal, say, stateOf, utc, type Context } from './context.ts'
 import { lostModuleLines } from './module-lost.ts'
@@ -554,8 +554,7 @@ export function remoteRow(text: string): (Remote & { readonly at: number | undef
 
 /**
  * The rows the hooks module received from orchestrators on other machines, one JSON row per file
- * in store/remote-rows under the module's directory, and in the old store/remote for a name the
- * first has no file of (oldRemoteRow). A row is kept while its updated_at is at most a
+ * in store/remote-rows under the module's directory. A row is kept while its updated_at is at most a
  * day old and no local session names it as title or orchestrator (local wins); a stale row is
  * skipped silently, since the module deletes it and this script never does. Its pull requests are
  * matched to a repository read here by its address without the host, and kept only when that
@@ -577,11 +576,6 @@ function remoteRows(ctx: Context, facts: Facts): void {
     } catch {
       facts.unread.push(`remote ${file}: not a JSON row`)
     }
-  }
-  const held = new Set(current.map(file => basename(file)))
-  for (const file of filesOf(join(store, OLD_REMOTE_ROWS_DIR))) {
-    const text = readFile(file) ?? ''
-    if (oldRemoteRow(basename(file), text, held, ctx.now().getTime(), line => say(ctx, line))) keep(remoteRow(text))
   }
   const ownerName = (repo: string): string => repo.replace(/^[^/]+\//, '')
   const on = new Map<string, string>()

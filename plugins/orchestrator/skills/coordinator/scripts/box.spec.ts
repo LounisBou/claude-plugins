@@ -181,11 +181,10 @@ describe('round --box', () => {
     put(f, mineOf('mine', 1))
     put(f, asked('theirs', 2, ['yes', 'no']))
     put(f, asked('replica', 3, ['yes', 'no'], { origin: { machine: 'far', address: 'x' } }))
-    put(f, { id: 'old', from: 'Orch: old', session: 's-old', kind: 'operator', since: '2026-10-18T10:04:00.000Z', blocks: 'phase 3', question: 'Ship it?', status: 'open' })
     assert.deepEqual(idsOf(boxes(f, '--as', ORCH)), ['mine', 'theirs'])
     assert.deepEqual(boxes(f, '--as', ORCH).chat, [])
     const coordinator = boxes(f, '--as', COORD)
-    assert.deepEqual([idsOf(coordinator), coordinator.chat], [['mine', 'theirs', 'replica'], []], 'settle refuses the coordinator an operator entry of an older release')
+    assert.deepEqual([idsOf(coordinator), coordinator.chat], [['mine', 'theirs', 'replica'], []])
   })
 
   it('refuses to give boxes to a session it cannot name: neither --as nor --mine, or no session id', () => {

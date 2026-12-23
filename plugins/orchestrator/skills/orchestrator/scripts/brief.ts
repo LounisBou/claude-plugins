@@ -94,8 +94,6 @@ export function parseArgs(argv: readonly string[]): { readonly command: Command;
   for (let k = 0; k < rest.length; k += 2) {
     const flag = rest[k] ?? ''
     const name = flag.slice(2)
-    // `--mode` is what an older dispatch line still passes: accepted and ignored for one release.
-    if (command === 'phase' && flag === '--mode') continue
     if (!flag.startsWith('--') || ![...spec.required, ...spec.optional].includes(name)) return { error: `${command}: unknown argument: ${flag} (${USAGE})` }
     const value = rest[k + 1]
     if (value === undefined || value.startsWith('--')) return { error: `${command}: ${flag} needs a value` }

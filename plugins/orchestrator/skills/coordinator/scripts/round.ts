@@ -10,7 +10,7 @@ import { ROUND_DIR } from '../../../core/orchestration.ts'
 import { setting } from '../../../core/paths.ts'
 import { isTemporary } from '../../../core/store-io.ts'
 import { update } from '../../../core/store.ts'
-import { OLD_REMOTE_ROWS_DIR, oldRemoteRow, REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
+import { REMOTE_ROWS_DIR } from '../../../hooks/remote-row.ts'
 import { planAsked, planRelayed, type Me, type SettleRequest } from '../../../hooks/settle.ts'
 import { ArchiveError, archiveSettled, DAY_MS } from '../../orchestrator/scripts/lib/round-archive.ts'
 import { BOX_HOW, boxesOf } from './box.ts'
@@ -198,19 +198,6 @@ function remoteMachines(ctx: Context, module: string): Map<string, string> {
     if (name.includes('.tmp-') || !isFileAt(join(store, name))) continue
     const row = readJson(join(store, name))
     if (isObject(row) && typeof row['name'] === 'string' && typeof row['machine'] === 'string') machines.set(row['name'], row['machine'])
-  }
-  const old = join(module, 'store', OLD_REMOTE_ROWS_DIR)
-  const held = new Set(current)
-  for (const name of namesOf(old)) {
-    if (!isFileAt(join(old, name))) continue
-    let text: string
-    try {
-      text = readFileSync(join(old, name), 'utf8')
-    } catch {
-      continue
-    }
-    const row = oldRemoteRow(name, text, held, ctx.now().getTime(), line => say(ctx, line))
-    if (row) machines.set(row.name, row.machine)
   }
   return machines
 }

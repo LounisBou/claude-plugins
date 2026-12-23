@@ -23,5 +23,6 @@ request, and goals, phases and the ready gate apply to that work alone. An inves
 whose delivery is a report; a change it finds is a new row ending in a pull request.
 
 **Cost.** One more plugin, a dependency of most others; its ceiling is the strictest of the
-repository so that it cannot become the next place everything goes. For one release the
-orchestrator's scripts accept `--mode` and ignore it, for the lines written before.
+repository so that it cannot become the next place everything goes. The orchestrator's scripts
+accepted `--mode` and ignored it for the lines written before, until 2026-12-23: the last call that
+passed it, on the three machines, was of 2026-11-30.

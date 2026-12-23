@@ -42,18 +42,6 @@ describe('sleep', () => {
     assert.match(sleepingLine((records(f) as Array<Record<string, unknown>>)[0]!), / \| machine IznoServer$/)
   })
 
-  // `--mode` is what a pause line written before still passes: accepted and ignored for one release.
-  it('accepts and ignores a --mode, in the call and in a record written before', () => {
-    const f = fixture()
-    const { brief, dir } = project(f)
-    for (const [name, mode] of [['Orch: one', 'build'], ['Orch: two', 'investigate']] as const) {
-      assert.equal(main(f.ctx, ['sleep', '--name', name, '--brief', brief, '--dir', dir, '--model', 'm', '--effort', 'high', '--mode', mode]), 0)
-    }
-    assert.deepEqual((records(f) as Array<Record<string, unknown>>).map(r => 'mode' in r), [false, false])
-    assert.equal(sleepingLine({ name: 'Orch: beta', slept: 'T', dir: '/p', brief: '/r', model: 'm', effort: 'high', mode: 'investigate' }),
-      'sleeping Orch: beta | since T | /p | prs none | checkouts none | brief /r | model m | effort high')
-  })
-
   it('records the plan the orchestrator ran on, absent for plan 1, and refuses a relative directory', () => {
     const f = fixture()
     const { brief, dir } = project(f)

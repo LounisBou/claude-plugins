@@ -44,12 +44,12 @@ import {
 } from './relay.ts'
 import { armInboxDue, closedWithOwnAnswer, resendReplies } from './remote-asked.ts'
 import { ENTRIES_LEFT_DIR, PULL_BOUND_MS, pullRemoteAsked, sshAddress } from './remote-pull.ts'
-import { planOlder, planWithdrawal } from './settle.ts'
+import { planWithdrawal } from './settle.ts'
 import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, reopenAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, parseAsked, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
-  remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, oldRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, OLD_REMOTE_ROWS_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   seenKey, ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
@@ -536,12 +536,6 @@ export function refusedKey(id: string): string {
   return `refused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// What a former auditor's watch kept (`watched/<session>`): nothing writes it any more, and a file left
-// by an earlier version goes with the session's row.
-export function watchedKey(id: string): string {
-  return `watched/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
-}
-
 // The rest of a launched session already acted on (`rested/<its session>`, the instant it began and who it went to),
 // written by whichever supervising session claims it first (resting.ts); it goes with the session's row.
 export function restedKey(id: string): string {
@@ -887,7 +881,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
 export async function deleteSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string): Promise<void> {
   const path = `${await storeOf($)}/${sessionKey(id)}`
   const store = await storeOf($)
-  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${watchedKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`, `${store}/${dueKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
+  const done = await $.process.run(['rm', '-f', path, `${store}/${waitKey(id)}`, `${store}/${gateKey(id)}`, `${store}/${successorKey(id)}`, `${store}/${toldKey(id)}`, `${store}/${inheritKey(id)}`, `${store}/${wokenKey(id)}`, `${store}/${resumeKey(id)}`, `${store}/${refusedKey(id)}`, `${store}/${restedKey(id)}`, `${store}/${shownKey(id)}`, `${store}/${dueKey(id)}`], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
   if (!done || done.exitCode !== 0) await writeAtomic($, path, '')
 }
 
@@ -2310,8 +2304,6 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   const store = await readStore($)
   const local = store.rows
   const round = await readRound($)
-  await withdrawOlder($, round)
-  // An operator entry of an older release is withdrawn above, never due.
   const relayed = round.map(found => found.entry).filter(entry => entry.kind === 'done')
   // The questions asked with `ask`, due as the relay's entries are, read through them only; one
   // claimed by his prompt in its asker's tab has left the pane, and is not due until that turn's
@@ -2339,39 +2331,6 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
     return
   }
   await addIds($, await wokenPath($), due.map(entry => entry.id), id => present.has(id))
-}
-
-// The words an older release's operator question is refused or withdrawn with: this release
-// enters none, no pane draws one, and its sender is told to ask it with ask.
-export function olderQuestionText(id: string, done: 'not entered' | 'withdrawn'): string {
-  return `Your question ${id} was ${done}: the coordinator's machine runs a newer release, which takes questions through the ask tool only. Ask it again with the ask tool.`
-}
-
-// Each open operator entry of an older release still in the round, read in the coordinator's own
-// session: withdrawn through closeRound, by the coordinator, then its sender told when it runs on
-// this machine, by a message; one of another machine is sent nothing, no line going there but by
-// the inbox, which its release does not read. Written before it is told, so a notice is never sent
-// twice; a notice not delivered, or a failure, is one log line.
-async function withdrawOlder($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, round: readonly { path: string; entry: RoundEntry }[]): Promise<void> {
-  for (const { path, entry } of round) {
-    if (entry.kind !== 'operator' || entry.status !== 'open') continue
-    try {
-      const at = new Date().toISOString()
-      const text = olderQuestionText(entry.id, 'withdrawn')
-      const me = { session: await $.session.id(), name: '', role: 'coordinator' }
-      const closed = await closeRound($, path, current => {
-        const fresh = current === undefined ? null : parseRoundEntry(current)
-        return fresh === null ? null : planOlder(fresh, text, at)
-      }, me, at)
-      if (closed === null || 'error' in closed) continue
-      await logLine($, 'supervision', `round: an operator question of an older release withdrawn: ${entry.id}`)
-      if (entry.origin) continue
-      const sent = await $.session.send({ to: { sessionId: entry.session }, text: `[module] ${text}` })
-      if (!sent?.isDelivered) await logLine($, 'supervision', `round: the withdrawal of ${entry.id} was not delivered: ${sent?.reason ?? 'no answer'}`)
-    } catch (err) {
-      await logLine($, 'supervision', `round: ${entry.id}: ${messageOf(err)}`)
-    }
-  }
 }
 
 // The pane is never opened here: it opens on his word (the command, the tool) or as its role left
@@ -4594,7 +4553,7 @@ export const ALREADY_ANSWERED = 'already answered in its own tab'
 // (isDeadRow) is removed, and one this release cannot read stays, never returned. A row met not live
 // is read again under the lock its writer takes (keepRemoteRow), and removed only when it is dead then:
 // a sender's newer row landing between the first read and the removal, or a read that failed once,
-// never loses a live row. The old directory's rows come after (readOldRemoteRows).
+// never loses a live row.
 const REMOTE_READ_CAP = 64
 export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'>): Promise<RemoteRow[]> {
   const dir = `${await storeOf($)}/${REMOTE_ROWS_DIR}`
@@ -4622,7 +4581,7 @@ export async function readRemoteRows($: Host<'clock' | 'env' | 'fs' | 'plugin' |
     }, { tries: 5 }).catch(() => null)
     if (kept) rows.push(kept)
   }
-  return [...await withRemoteWorkersRead($, await withRemoteShown($, rows)), ...await readOldRemoteRows($, entries.map(entry => entry.name))]
+  return withRemoteWorkersRead($, await withRemoteShown($, rows))
 }
 
 // The rows with what each shows the pane, from its file beside them in the store (keepRemoteShown); a file that
@@ -4649,30 +4608,6 @@ async function withRemoteWorkersRead($: Host<'env' | 'fs'>, rows: readonly Remot
     const read = isRecord(object) ? parseLeftWorkers({ name: row.name, ...object }) : null
     return read ? { ...row, workers: read.workers } : row
   }))
-}
-
-// The module's one read of the old directory (oldRemoteRow), read only: no lock, no removal. A pane
-// reads it at every draw, so a line is logged once.
-const oldRowsSaid = new Set<string>()
-export async function readOldRemoteRows($: Host<'env' | 'fs' | 'plugin' | 'process'>, current: readonly string[]): Promise<RemoteRow[]> {
-  const dir = `${await storeOf($)}/${OLD_REMOTE_ROWS_DIR}`
-  const entries: { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
-  const names = new Set(current)
-  const rows: RemoteRow[] = []
-  const lines: string[] = []
-  const now = Date.now()
-  for (const entry of entries.slice(0, REMOTE_READ_CAP)) {
-    if (!entry || entry.kind !== 'file') continue
-    const text = String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))
-    const row = oldRemoteRow(entry.name, text, names, now, line => lines.push(line))
-    if (row) rows.push(row)
-  }
-  for (const line of lines) {
-    if (oldRowsSaid.has(line)) continue
-    oldRowsSaid.add(line)
-    await logLine($, 'supervision', line)
-  }
-  return rows
 }
 
 // The machine's deck (deck.ts): the store, the remote rows, the round (its entries and its questions

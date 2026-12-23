@@ -170,18 +170,6 @@ test('phase without --base: the base is the origin\'s head branch, and the draft
     assert.ok(brief.includes(part), `the brief holds ${part}`)
 })
 
-// `--mode` is what a dispatch line written before still passes: accepted and ignored for one release.
-test('phase: a line that still passes --mode, build or investigate, is not refused, and its brief is the one printed without it', () => {
-  const w = world()
-  assert.equal(w.phase(), 0)
-  const bare = w.text() + readFileSync(join(w.briefs, 'routes.md'), 'utf8')
-  for (const mode of ['build', 'investigate']) {
-    w.out.length = 0
-    assert.equal(w.phase('--mode', mode), 0)
-    assert.equal(w.text() + readFileSync(join(w.briefs, 'routes.md'), 'utf8'), bare)
-  }
-})
-
 test('phase: a row missing, closed, a plan or checkout absent, or no spec anywhere, is refused with its reason', () => {
   const w = world()
   const base = ['--plan', w.plan, '--worktree', w.worktree, '--branch', 'b', '--orchestrator', ORCH, '--out', join(w.briefs, 'x.md')]

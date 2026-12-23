@@ -114,8 +114,7 @@ export function parseArgs(argv: readonly string[], cwd: string): Request | { rea
   for (let k = 0; k < rest.length; k += 2) {
     const flag = rest[k] ?? ''
     const value = rest[k + 1]
-    // `--mode` is what an older successor or wake line still passes: accepted and ignored for one release.
-    if (!['--mode', '--tty', '--name', '--session', '--worktree'].includes(flag)) return { error: `unknown argument: ${flag} (${USAGE})` }
+    if (!['--tty', '--name', '--session', '--worktree'].includes(flag)) return { error: `unknown argument: ${flag} (${USAGE})` }
     if (value === undefined) return { error: `${flag} needs a value` }
     values[flag.slice(2)] = value
   }
