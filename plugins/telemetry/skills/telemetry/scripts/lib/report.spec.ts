@@ -283,8 +283,9 @@ test('questions come from the round files in both their forms and their archive 
   const round = [asked('2026-11-10T08:00:00Z', 'a'), askedByTool('2026-11-11T08:00:00Z', 'a'), askedByTool('2026-11-11T09:00:00Z', 'b'), asked('2026-11-11T09:00:00Z', 'c', 'done'), askedByTool('2026-11-01T09:00:00Z', 'b')]
   scratch({ events, round, archive: [asked('2026-11-10T08:30:00Z', 'd')] }, config => {
     const out = lines(config)
-    assert.equal(find(out, '2026-11-10'), '2026-11-10          3         2                    1')
-    assert.equal(find(out, '2026-11-11'), '2026-11-11          2         6                    3')
+    assert.equal(find(out, '2026-11-10'), '2026-11-10          3         2            1                   0')
+    // A hook of the settings is no plugin: its refusal has its own column.
+    assert.equal(find(out, '2026-11-11'), '2026-11-11          2         6            2                   1')
     assert.match(find(out, '5 '), /^5 a question reaches him once: 1 of 4 questions repeat an earlier one's blocks line/)
   })
 })
@@ -688,7 +689,7 @@ test('refusals by guard source: the week\'s refusals of the learning journals, p
   scratch({}, config => {
     const out = lines(config)
     assert.ok(out.includes('  none in the journals for the week'))
-    assert.deepEqual(out.slice(out.indexOf('role          refusals  of them by a plugin') + 1, out.indexOf('role          refusals  of them by a plugin') + 6).map(l => l.trim().split(/\s+/)), [['orchestrator', '0', '0'], ['coordinator', '0', '0'], ['auditor', '0', '0'], ['worker', '0', '0'], ['other', '0', '0']])
+    assert.deepEqual(out.slice(out.indexOf('role          refusals  by a plugin  by a settings hook') + 1, out.indexOf('role          refusals  by a plugin  by a settings hook') + 6).map(l => l.trim().split(/\s+/)), [['orchestrator', '0', '0', '0'], ['coordinator', '0', '0', '0'], ['auditor', '0', '0', '0'], ['worker', '0', '0', '0'], ['other', '0', '0', '0']])
   })
 })
 
@@ -713,14 +714,14 @@ test('refusals by role: the five roles, each with its refusals and those of a pl
   ]
   scratch({ events }, config => {
     const out = lines(config)
-    const at = out.indexOf('role          refusals  of them by a plugin')
+    const at = out.indexOf('role          refusals  by a plugin  by a settings hook')
     assert.notEqual(at, -1)
     assert.deepEqual(out.slice(at + 1, at + 6).map(l => l.trim().split(/\s+/)), [
-      ['orchestrator', '2', '1'],
-      ['coordinator', '1', '1'],
-      ['auditor', '5', '2'],
-      ['worker', '2', '2'],
-      ['other', '2', '1'],
+      ['orchestrator', '2', '1', '0'],
+      ['coordinator', '1', '1', '0'],
+      ['auditor', '5', '2', '0'],
+      ['worker', '2', '0', '2'],
+      ['other', '2', '1', '0'],
     ])
   })
 })

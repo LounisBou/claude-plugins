@@ -87,6 +87,7 @@ const sum = (o: unknown): number => Object.values(record(o)).reduce<number>((n, 
 interface Pending {
   day: string
   plugin: boolean
+  hook: boolean
   /** What decided it: `plugin:<name>`, `hook`, `user`, and so on. */
   by: string | undefined
 }
@@ -123,10 +124,12 @@ interface Session {
   live: boolean
   targets: Set<string>
   refused: Pending[]
-  summarized: { day: string; all: number; plugin: number; by: string[] } | undefined
+  summarized: { day: string; all: number; plugin: number; hook: number; by: string[] } | undefined
 }
 
-const isPlugin = (decider: string | undefined): boolean => decider === 'hook' || (decider ?? '').startsWith('plugin')
+const isPlugin = (decider: string | undefined): boolean => (decider ?? '').startsWith('plugin')
+/** A hook of the settings (the operator's or the project's), which is no plugin of the tool. */
+const isHook = (decider: string | undefined): boolean => decider === 'hook'
 
 /** The roles a refusal is counted under, in the order the report prints them: the session names' roles, then `other` for any session of another role or of none. */
 export const REFUSAL_ROLES: readonly string[] = [...Object.values(ROLES), 'other']
@@ -229,7 +232,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
         if (opener !== undefined) openers.set(opener, (openers.get(opener) ?? 0) + 1)
         s.firstContext ??= context
       } else if (kind === 'tool_call') {
-        if (e['outcome'] === 'refused') s.refused.push({ day, plugin: isPlugin(text(e['decided_by'])), by: text(e['decided_by']) })
+        if (e['outcome'] === 'refused') s.refused.push({ day, plugin: isPlugin(text(e['decided_by'])), hook: isHook(text(e['decided_by'])), by: text(e['decided_by']) })
         const target = record(e['target'])
         if (text(target['repo']) !== undefined && num(target['pr']) !== undefined) s.targets.add(`${text(target['repo'])}#${num(target['pr'])}`.toLowerCase())
       } else if (kind === 'question' && e['source'] === 'ask_user') {
@@ -241,7 +244,7 @@ function gather(input: ReportInput, start: string, end: string, skipped: { n: nu
         if (life !== undefined && Number.isFinite(life)) s.life = life
         if (kind === 'session_summary') {
           const refusals = Object.entries(record(e['refusals']))
-          s.summarized = { day, all: refusals.reduce((n, [, v]) => n + (num(v) ?? 0), 0), plugin: refusals.reduce((n, [k, v]) => n + (isPlugin(k) ? (num(v) ?? 0) : 0), 0), by: refusals.filter(([, v]) => (num(v) ?? 0) > 0).map(([k]) => k) }
+          s.summarized = { day, all: refusals.reduce((n, [, v]) => n + (num(v) ?? 0), 0), plugin: refusals.reduce((n, [k, v]) => n + (isPlugin(k) ? (num(v) ?? 0) : 0), 0), hook: refusals.reduce((n, [k, v]) => n + (isHook(k) ? (num(v) ?? 0) : 0), 0), by: refusals.filter(([, v]) => (num(v) ?? 0) > 0).map(([k]) => k) }
         }
       }
     }
@@ -792,26 +795,27 @@ export function report(input: ReportInput): string[] {
   // Both forms of a round file, by core's reader: the one `ask` writes and the one the relay writes.
   const round = [...filesOf(join(module, ROUND_DIR), json, skipped), ...filesOf(join(module, ROUND_DIR, ROUND_ARCHIVE_DIR), json, skipped)]
     .flatMap(f => { const question = parseRoundQuestion(f.value); return question?.kind === 'operator' && inWindow(dayOf(question.at)) ? [{ at: question.at, blocks: text(record(f.value)['blocks']) }] : [] })
-  const refusals = new Map<string, { all: number; plugin: number }>()
+  const refusals = new Map<string, { all: number; plugin: number; hook: number }>()
   /** The plugins the events name as having refused a call. */
   const deciders = new Set<string>()
-  const byRole = new Map<string, { all: number; plugin: number }>(REFUSAL_ROLES.map(role => [role, { all: 0, plugin: 0 }]))
+  const byRole = new Map<string, { all: number; plugin: number; hook: number }>(REFUSAL_ROLES.map(role => [role, { all: 0, plugin: 0, hook: 0 }]))
   for (const s of sessions.values()) {
     // A session with live calls counts them on their days; one with only a summary counts its lifetime refusals on the day it ended.
-    const counted = s.live || s.summarized === undefined ? s.refused.map(r => ({ day: r.day, all: 1, plugin: r.plugin ? 1 : 0, by: r.by === undefined ? [] : [r.by] })) : [s.summarized]
-    const role = byRole.get(roleOfRefusal(s.role)) ?? { all: 0, plugin: 0 }
+    const counted = s.live || s.summarized === undefined ? s.refused.map(r => ({ day: r.day, all: 1, plugin: r.plugin ? 1 : 0, hook: r.hook ? 1 : 0, by: r.by === undefined ? [] : [r.by] })) : [s.summarized]
+    const role = byRole.get(roleOfRefusal(s.role)) ?? { all: 0, plugin: 0, hook: 0 }
     for (const c of counted) {
-      const d = refusals.get(c.day) ?? { all: 0, plugin: 0 }
-      refusals.set(c.day, { all: d.all + c.all, plugin: d.plugin + c.plugin })
+      const d = refusals.get(c.day) ?? { all: 0, plugin: 0, hook: 0 }
+      refusals.set(c.day, { all: d.all + c.all, plugin: d.plugin + c.plugin, hook: d.hook + c.hook })
       role.all += c.all
       role.plugin += c.plugin
+      role.hook += c.hook
       for (const by of c.by) if (by.startsWith('plugin:')) deciders.add(by.slice('plugin:'.length))
     }
   }
-  out.push('', 'day         questions  refusals  of them by a plugin')
+  out.push('', 'day         questions  refusals  by a plugin  by a settings hook')
   for (const day of days) {
     const asked = round.filter(r => dayOf(r.at) === day).length + (questions.get(day) ?? 0)
-    out.push(`${day}  ${String(asked).padStart(9)}  ${String(refusals.get(day)?.all ?? 0).padStart(8)}  ${String(refusals.get(day)?.plugin ?? 0).padStart(19)}`)
+    out.push(`${day}  ${String(asked).padStart(9)}  ${String(refusals.get(day)?.all ?? 0).padStart(8)}  ${String(refusals.get(day)?.plugin ?? 0).padStart(11)}  ${String(refusals.get(day)?.hook ?? 0).padStart(18)}`)
   }
 
   // Refusals per guard source, from the learning journals (the only place a guard's code is kept), and per role, from the events.
@@ -833,8 +837,8 @@ export function report(input: ReportInput): string[] {
   for (const [plugin, at] of [...journaled.since].sort()) {
     if (parisDay(Date.parse(at)) >= start) out.push(`  period: ${plugin} is counted from ${parisDay(Date.parse(at))} ${PARIS_MINUTE.format(Date.parse(at))} (Paris) only: its journal keeps a bounded number of events and has dropped the earlier ones`)
   }
-  out.push('', 'role          refusals  of them by a plugin')
-  for (const [role, d] of byRole) out.push(`${role.padEnd(12)}  ${String(d.all).padStart(8)}  ${String(d.plugin).padStart(19)}`)
+  out.push('', 'role          refusals  by a plugin  by a settings hook')
+  for (const [role, d] of byRole) out.push(`${role.padEnd(12)}  ${String(d.all).padStart(8)}  ${String(d.plugin).padStart(11)}  ${String(d.hook).padStart(18)}`)
 
   out.push('', `cold rewrites: ${coldRewrites(calls, session => sessions.get(session)?.role ?? 'other', start => inWindow(parisDay(start)))}`)
 
