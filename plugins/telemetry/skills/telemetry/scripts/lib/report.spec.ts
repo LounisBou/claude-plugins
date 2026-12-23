@@ -1184,3 +1184,27 @@ test('the last scheduled CI run of main is said under « main green », and when
   assert.equal(under(red.slice(0, 3)), '  last scheduled CI on main: acme/tool cancelled on 2026-11-13, red since 2026-11-02 or earlier (no green one in the 2 listed)')
   assert.equal(under([]), '  last scheduled CI on main: acme/tool n/a — no completed scheduled run')
 })
+
+// The nights of December 2026: red six times in ten, each time for jobs the forge gave no macOS runner, once for a suite.
+test('a night that is not green says how many of its jobs failed and how many never got a runner', () => {
+  const nights = [{ createdAt: '2026-11-13T02:00:00Z', conclusion: 'failure', status: 'completed', databaseId: 77 }, { createdAt: '2026-11-12T02:00:00Z', conclusion: 'success', status: 'completed', databaseId: 76 }]
+  const jobs = [
+    { name: 'a on macos-latest', conclusion: 'cancelled', steps: [] },
+    { name: 'b on macos-latest', conclusion: 'cancelled', steps: [] },
+    { name: 'c on macos-latest', conclusion: 'failure', steps: [{ name: 'suite', conclusion: 'failure' }] },
+    { name: 'd on macos-latest', conclusion: 'cancelled', steps: [{ name: 'suite', conclusion: 'cancelled' }] },
+    { name: 'ci', conclusion: 'failure', steps: [{ name: 'gate', conclusion: 'failure' }] },
+    { name: 'e on macos-latest', conclusion: 'success', steps: [{ name: 'suite', conclusion: 'success' }] },
+  ]
+  const asked: string[][] = []
+  const gh: Gh = args => {
+    asked.push([...args])
+    if (args[1] === 'view') return args[2] === '77' ? { status: 0, stdout: JSON.stringify({ jobs }), stderr: '' } : { status: 1, stdout: '', stderr: 'no such run' }
+    return { status: 0, stdout: args.includes('schedule') ? JSON.stringify(nights) : '[]', stderr: '' }
+  }
+  scratch({}, config => {
+    const out = lines(config, { gh })
+    assert.equal(out[out.findIndex(l => l.startsWith('6 ')) + 1], '  last scheduled CI on main: acme/tool failure on 2026-11-13 (2 jobs failed, 2 got no runner), red since 2026-11-13')
+    assert.equal(asked.filter(a => a[1] === 'view').length, 1)
+  })
+})

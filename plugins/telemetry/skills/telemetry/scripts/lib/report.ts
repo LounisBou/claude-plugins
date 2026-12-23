@@ -548,9 +548,34 @@ function ghJson(gh: Gh, args: readonly string[], limit: number): unknown[] | str
 /** Scheduled runs are read this far back to date a red streak. */
 const NIGHTS_READ = 100
 
-/** The last completed scheduled run of a repository's main and, when not green (cancelled included), the first night after the last green one. */
+/**
+ * Why a run that is not green is not: its jobs that failed or were cut while running, apart from those that never ran
+ * (no step: the forge gave them no runner, seen on six of ten nights in December 2026, each time on macOS). Nothing
+ * when its jobs cannot be read.
+ */
+function notGreen(gh: Gh, repo: string, run: Record<string, unknown>): string {
+  const id = num(run['databaseId'])
+  if (id === undefined) return ''
+  const r = gh(['run', 'view', String(id), '-R', repo, '--json', 'jobs'])
+  if (r.status !== 0) return ''
+  let jobs: Record<string, unknown>[]
+  try {
+    const listed: unknown = record(JSON.parse(r.stdout))['jobs']
+    if (!Array.isArray(listed)) return ''
+    jobs = listed.map(record)
+  } catch {
+    return ''
+  }
+  // The gate job, named as the workflow, fails with the others: it is not one of them.
+  const ended = jobs.filter(j => j['name'] !== 'ci' && (j['conclusion'] === 'failure' || j['conclusion'] === 'cancelled' || j['conclusion'] === 'timed_out'))
+  const unrun = ended.filter(j => Array.isArray(j['steps']) && j['steps'].length === 0).length
+  const failed = ended.length - unrun
+  return failed + unrun === 0 ? '' : ` (${failed} jobs failed, ${unrun} got no runner)`
+}
+
+/** The last completed scheduled run of a repository's main and, when not green (cancelled included), why and the first night after the last green one. */
 function lastNight(gh: Gh, repo: string): string {
-  const r = gh(['run', 'list', '-R', repo, '--branch', 'main', '--workflow', 'ci.yml', '--event', 'schedule', '--json', 'conclusion,status,createdAt', '--limit', String(NIGHTS_READ)])
+  const r = gh(['run', 'list', '-R', repo, '--branch', 'main', '--workflow', 'ci.yml', '--event', 'schedule', '--json', 'conclusion,status,createdAt,databaseId', '--limit', String(NIGHTS_READ)])
   if (r.status !== 0) return NA(`gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`)
   let listed: unknown
   try {
@@ -567,7 +592,7 @@ function lastNight(gh: Gh, repo: string): string {
   const said = `${text(last['conclusion']) ?? 'no conclusion'} on ${day(last)}`
   if (last['conclusion'] === 'success') return said
   const green = runs.findIndex(x => x['conclusion'] === 'success')
-  return `${said}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
+  return `${said}${notGreen(gh, repo, last)}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
 }
 
 /** The JSON a script of the checkout printed, or why there is none. A script that fails with figures still prints them: only a missing or unparsable answer is n/a. */
