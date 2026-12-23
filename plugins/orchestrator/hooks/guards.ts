@@ -651,7 +651,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${red}` : red }
         }
       }
-      if (!role || role === 'worker') return next(e)
+      if (role === 'worker') return next(e)
       // A launch the launcher refused, not put to the operator since, holds an orchestrator's or a coordinator's turn end once.
       const refusal = role === 'orchestrator' || role === 'coordinator' ? await quietly($, () => recallRefusal($, sessionId), until, null) : null
       if (refusal !== null && !refired) {
@@ -676,6 +676,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
         }
       }
+      // A session of no role is held on that alone: nothing else of the gate is its.
+      if (!role) return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
       if (role === 'orchestrator' && await standingDown($, sessionId, async () => name)) return next(e)
       // An operator wait on its questions, unchanged, is this turn's own: published again, nothing to declare.
