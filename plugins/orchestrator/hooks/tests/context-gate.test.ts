@@ -14,7 +14,7 @@ test('each role gets its own line, verbatim from the shell gate', () => {
   expect(roleLine('worker')).toBe('Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.')
   expect(roleLine('coordinator')).toContain('skills/coordination/SKILL.md')
   expect(roleLine('coordinator', '/plugins/orch-root')).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
-  expect(roleLine('auditor')).toContain('auditor-succession-brief.md')
+  expect(roleLine('auditor')).toBe('')
   expect(roleLine('none')).toBe('')
 })
 
@@ -27,21 +27,10 @@ test('below the gate nothing is said', () => {
   expect(gateAnnouncement({ tripped: false, words: '' }, 'orchestrator')).toBe('')
 })
 
-test('an auditor past the gate succeeds without waiting for his word, as its brief says', () => {
-  // His ruling of 2026-12-07: left to his word, auditors went on to 400,000 and 500,000 tokens.
-  expect(roleLine('auditor')).toContain('Succeed at the next quiet boundary, without asking')
-  expect(roleLine('auditor')).toContain('follow « Standing context » of')
-  expect(roleLine('auditor')).not.toContain('his word')
-})
-
-test("the auditor's brief is named openably, from any cwd", () => {
-  // An auditor's cwd is the audited repo, not the checkout, so the line carries
-  // the plugin root the host sets; a trailing slash on the root changes nothing.
-  // Without a root the spelling stays relative — the shell gate still
-  // absolutizes it until Task 12 retires it.
-  expect(roleLine('auditor', '/plugins/orch-root')).toContain('/plugins/orch-root/templates/auditor-succession-brief.md')
-  expect(roleLine('auditor', '/plugins/orch-root/')).toContain('/plugins/orch-root/templates/auditor-succession-brief.md')
-  expect(roleLine('auditor')).toContain('templates/auditor-succession-brief.md')
+test('an auditor past the gate is told nothing: the module compacts it in place, as it does an orchestrator', () => {
+  // His ruling of 2026-12-07: left to his word, auditors went on to 400,000 and 500,000 tokens. Told to
+  // succeed since, the one audit in service changed session every 23 minutes (median, 2026-12-23).
+  expect(gateAnnouncement({ tripped: true, words: '315k/300k' }, 'auditor', '/plugins/orch-root')).toBe('')
 })
 
 // The wiring half. prompt.submit's input carries no transcript path (the
@@ -274,14 +263,14 @@ test('a rename that names nothing leaves the gate silent past the gate itself', 
   expect(await submit(mounted(), dollar, e)).toBe(e)
 })
 
-test("an auditor past the gate is shown the brief's absolute place", async () => {
+test('an auditor past the gate reads no gate line beside its prompt', async () => {
   const { dollar } = fakeDollar({
     transcript: ANSWERED_RENAMED,
     measure: MEASURED_84,
     launchName: 'Audit: 1712',
   })
   const seen = await submit(mounted(), dollar)
-  expect(seen.context?.[0]).toContain('/plugins/orch-root/templates/auditor-succession-brief.md')
+  expect((seen.context ?? []).some(line => line.includes('CONTEXT GATE'))).toBe(false)
 })
 
 test('a handler that fails lets the prompt through and logs one line', async () => {

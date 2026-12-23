@@ -2,7 +2,7 @@
 // The relief in place over a faked $: an orchestrator is compacted where it runs at the end of the
 // turn that passes the context gate, then given its state to read again.
 import { expect, test } from 'claude-code/testing'
-import { register as registerRelief, reliefPrompt } from '../relief.ts'
+import { AUDIT_RELIEF_PROMPT, register as registerRelief, reliefPrompt } from '../relief.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import { recordsRegistryPath } from '../../core/orchestration.ts'
@@ -94,6 +94,16 @@ test('under the gate or not measured since a compaction, in a subagent, on an in
   const worker = world({ role: 'worker' })
   await ended(worker.dollar)
   expect([under.ran, sub.ran, aborted.ran, worker.ran]).toEqual([[], [], [], []])
+})
+
+// The one audit in service, 2026-12-23: told to succeed at its gate, it changed session thirteen times in
+// seven hours, and a successor its predecessor launched left the orchestrator's home.
+test('an auditor past the gate is compacted in place too, then told to read its brief and its report again', async () => {
+  const w = world({ role: 'auditor', record: false })
+  await ended(w.dollar)
+  expect(w.ran).toEqual(['compact'])
+  expect(w.submitted).toEqual([AUDIT_RELIEF_PROMPT])
+  expect(w.logs.some(line => line.includes('compacted in place and given its state'))).toBe(true)
 })
 
 test('an orchestrator with no record of its own is compacted and left at rest', async () => {
