@@ -14,12 +14,14 @@ describe('records copied to the forge', () => {
       assert.equal(parseRecordStatus({ ...status, description }), undefined, description)
     }
     assert.equal(parseRecordStatus({ ...status, context: 'readiness/plan' }), undefined)
+    assert.equal(parseRecordStatus({ ...status, context: 'readiness/lane' }), undefined)
     assert.equal(parseRecordStatus({ ...status, context: 'ci/review' }), undefined)
   })
 
   it('names the contexts under its prefix only, and keeps a description to what GitHub keeps', () => {
     assert.equal(forgeContext('plan'), 'readiness/plan')
     assert.equal(forgeName('readiness/exemption'), 'exemption')
+    assert.equal(forgeName('readiness/lane'), 'lane')
     assert.equal(forgeName('readiness/lint'), undefined)
     assert.equal(forgeName('review'), undefined)
     assert.equal(forgeDescription('2026-11-19T10:00:00Z', 'x'.repeat(FORGE.description_max)), undefined)

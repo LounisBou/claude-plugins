@@ -3,9 +3,9 @@
 //   manifest whose version alone moves), and a not-applicable E2E record giving the reason is
 //   accepted for it;
 // - the operator exempted its repository, every pull request or those a rule names (labels,
-//   paths), in one file per repository under the plugin's data directory. The same file may
-//   excuse the review too (`review`), of the pull requests every rule it gives holds for: green CI
-//   is then all such a pull request owes.
+//   paths), in one file per repository under the plugin's data directory. A lane with no review
+//   is an object apart, of the same shape with `review`, in a file of its own beside it: it excuses
+//   the review and E2E of the pull requests every rule it gives holds for, which then owe green CI alone.
 // register.ts reads GitHub and the files, and answers the calls.
 
 import { RECORD_VERSION } from '../core/pr-record.ts'
@@ -77,6 +77,8 @@ export function runtimeFiles(files: readonly PrFile[]): string[] {
 // ---- the standing exemption of a repository ----
 
 export const EXEMPT_DIR = 'e2e-exempt'
+// The lanes with no review, one file per repository as well: an exemption's shape, with `review`.
+export const LANE_DIR = 'review-exempt'
 
 export type Exemption = {
   readonly v: number
@@ -90,7 +92,7 @@ export type Exemption = {
   readonly at: string
   // The instant (ISO, UTC, to the second) the operator limited it to: past it the exemption counts for nothing. Absent, it stands until revoked.
   readonly until?: string
-  // The operator's lane where green CI is enough: the exemption excuses the review too. Absent, E2E alone.
+  // The operator's lane where green CI is enough, kept in a file of its own (LANE_DIR): it excuses the review and E2E. Absent, the E2E exemption.
   readonly review?: true
   // With `review`: the question asked with `ask` whose answer, his own, the lane rests on. Absent on a copy from the forge.
   readonly question?: string
@@ -142,8 +144,8 @@ export function expired(exemption: Exemption, now: number): boolean {
 }
 
 // How every line about an exemption opens: what it excuses, then its repository.
-const named = (exemption: Exemption): string => (exemption.review ? 'Review and E2E' : 'E2E') + ' exemption of ' + exemption.repo
-const NAMED = /^(?:Review and )?E2E exemption of /
+const named = (exemption: Exemption): string => (exemption.review ? 'Review' : 'E2E') + ' exemption of ' + exemption.repo
+const NAMED = /^(?:Review|E2E) exemption of /
 
 /** What the ready gate says of an exemption that ran out: it no longer excuses what it did. */
 export function expiryLine(exemption: Exemption): string {
@@ -162,6 +164,12 @@ export function isExpiryLine(line: string): boolean {
 export function exemptionPath(dataDir: string, repo: string): string {
   if (!isRepoName(repo)) throw new Error('github: no repository named ' + JSON.stringify(repo))
   return dataDir + '/' + EXEMPT_DIR + '/' + repo.toLowerCase() + '.json'
+}
+
+/** The file of a repository's lane with no review, beside its exemption's, or a throw for a name that is no repository. */
+export function lanePath(dataDir: string, repo: string): string {
+  if (!isRepoName(repo)) throw new Error('github: no repository named ' + JSON.stringify(repo))
+  return dataDir + '/' + LANE_DIR + '/' + repo.toLowerCase() + '.json'
 }
 
 /**

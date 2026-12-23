@@ -4,6 +4,7 @@
   "prefix": "readiness/",
   "plan": "plan",
   "exemption": "exemption",
+  "lane": "lane",
   "states": {
     "pass": "success",
     "fail": "failure",

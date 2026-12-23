@@ -183,8 +183,8 @@ rule and the JSON has `images`, one `{url, path, reused, title}` per file.
 
 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/pr-records/<owner>/<name>/<head>/<kind>.<at>.<producer>.json`
 
-- `<owner>/<name>` lowercased. `<head>` is the full 40-hex sha, refused shorter.
-- `<at>` is UTC `YYYYMMDDTHHMMSSZ`, and `<producer>` is the producer's slug (`[a-z0-9-]`).
+- `<owner>/<name>` lowercased. `<head>`: the full 40-hex sha, refused shorter.
+- `<at>`: UTC `YYYYMMDDTHHMMSSZ`; `<producer>`: its slug (`[a-z0-9-]`).
 
 ### The one writer: `engine/record.py`
 
@@ -192,7 +192,7 @@ rule and the JSON has `images`, one `{url, path, reused, title}` per file.
 
 - Contract: core's `pr-record.ts` (`core/pr-record.json`), which it validates: each kind's results and producers, a waiver's reason, a detail of 500 characters at most.
 - It writes under a temporary name, then renames; prints the path; exits 2 on a usage error. `--status`: prints its status as JSON, writes nothing. `--copy`: a forge copy, keeping a same-result record.
-- Forge: each record (posted first, or not written), the plan and the exemption are also a status `readiness/<name>` at the head, no CI; the reconciler imports the operator's newer ones.
+- Forge: each record (posted first, or not written), the plan and both exemptions are also a status `readiness/<name>` at the head, no CI; the reconciler imports the operator's newer ones.
 
 ### Fields (one JSON object per file)
 
@@ -226,7 +226,7 @@ A review record is refused from a session that pushed the head it reviews
 `result: pass|fail` with neither, or a `ran` not seen, is written `stated, not
 computed: `, and observed. `waived`, `not-applicable`: no run.
 
-Not producers: `start-review`, `process-comments`, a human GitHub `APPROVED`.
+Not producers: `start-review`, `process-comments`, a human `APPROVED`.
 
 ### E2E a pull request does not need
 
@@ -235,12 +235,12 @@ Not producers: `start-review`, `process-comments`, a human GitHub `APPROVED`.
   `required[: max <n>]|one-pass` (core's `readiness.ts`), each `<need>[: <reason>]`, a reason unless the first; rules
   in `writing/pull-requests.md`. One file per PR in `<data dir>/check-plans/`, posted on it;
   `pr-plan {pr}` prints it.
-- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?, review?, question?, except_file?}` exempts a
-  repository's pull requests from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs).
-  `review: true`, on `question` (an `ask` id he answered himself): the review too where every rule holds,
-  no check plan, no `feat` title, no file matching `except_file` (globs, on the base branch; unread or empty excuses none).
-  `exempt: false` revokes it. File: `<data dir>/e2e-exempt/<owner>/<name>.json`; unparsed, it exempts nothing.
-  `until` (ISO UTC to the second) ends it.
+- **Standing exemption.** `{repo, exempt: true, detail, paths?, labels?, until?}` exempts a repository's pull requests
+  from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs). `exempt: false` revokes it,
+  `until` (ISO UTC to the second) ends it. File `<data dir>/e2e-exempt/<owner>/<name>.json`; unparsed: none.
+- **Review exemption.** With `review: true`, `question` (an `ask` id he answered), `except_file?`: a file apart
+  (`review-exempt/`), set and revoked alone. Review and E2E where every rule holds, with no plan, no `feat` title,
+  no file in `except_file` (globs on the base branch; unread or empty: none).
 
 ### Light CI
 

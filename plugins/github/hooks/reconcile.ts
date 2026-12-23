@@ -105,12 +105,14 @@ export function parseListing(text: string): Listing {
  * labels, the CI rollup and the mergeability against the base; on the machine, the mtimes of the head's records directory, the check plan and the
  * repository's exemption, and whether that exemption ran out. Two equal fingerprints need no new gate.
  */
-export type Local = { records: number; plan: number; exemption: number; expired: boolean }
+// `lane`: the repository's lane with no review, as `exemption` its E2E exemption; left out, none.
+export type Local = { records: number; plan: number; exemption: number; lane?: number; expired: boolean }
 
 export function fingerprintOf(row: ListedPr, local: Local, labels: readonly string[] = row.labels): string {
   const named = [...labels].map((label) => label.toLowerCase()).sort()
   return JSON.stringify([row.head, row.base, row.draft, row.rollup, named, row.mergeable ?? null, row.mergeState ?? null,
-    local.records, local.plan, local.exemption, local.expired])
+    // A repository with no lane keeps the fingerprint it had: its pull requests are not all read again for a field of none.
+    local.records, local.plan, local.exemption, local.expired, ...(local.lane ? [local.lane] : [])])
 }
 
 // A rollup still on its way: the repository is not idle while one runs.
