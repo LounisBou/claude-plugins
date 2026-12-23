@@ -132,6 +132,8 @@ export function mount(on: On, collector: Collector): void {
       // The configuration directory names the plan, so each event says which account spent it.
       const account = { config: await configDir($), home: (await $.env.get('HOME')) ?? '' }
       collector.setOrigin(originOf(await $.env.get('ORCHESTRATOR_REPORTS_TO'), await $.env.get('ORCHESTRATOR_TIER'), account))
+      // A module loaded again in a running session did not start it: no second `session_start`, no second `first_turn`.
+      if (collector.alreadyRan(usage.costUsd)) return
       await add($, collector, [sessionStart(at, await $.session.id(), e, { model: await $.session.model(), startedAt: usage.startedAt, spawned, repository: await readRepository($) })])
     })
     // A resumed session, or a reloaded module, holds calls an earlier run already wrote: they are not written again.

@@ -74,6 +74,10 @@ test('Collector.turnCost: the difference with the previous turn, the first turn 
   assert.equal(c.turnCost(0.4), 0)
   assert.equal(c.turnCost(0.1), 0)
   assert.equal(c.turnCost(0.55), 0.15)
+  // A collector that starts in a session which already spent: that figure is the baseline, the first turn behind it.
+  const again = new Collector()
+  assert.deepEqual([again.alreadyRan(undefined), again.alreadyRan(0), again.firstTurnSeen], [false, false, false])
+  assert.deepEqual([again.alreadyRan(7.5), again.firstTurnSeen, again.turnCost(7.75)], [true, true, 0.25])
   assert.equal(turnEnd(AT, S, F('turn.complete'), usageFacts(F('usage')), 0.25)['turn_cost_usd'], 0.25)
   assert.equal(turnEnd(AT, S, F('turn.complete'), {})['turn_cost_usd'], undefined)
 })
