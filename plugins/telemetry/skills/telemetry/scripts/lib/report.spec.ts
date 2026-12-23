@@ -128,6 +128,16 @@ test('the drift lines: who opened the week\'s turns, and the rows open now again
     '  turns by who opened them: n/a — no turn_end of the week says who opened it',
     '  dispatch rows: 0 open now; the week opened 0 and closed 0',
   ])
+  // Seen 2026-12-23: 157 of the 230 rows open on one machine slept in 17 records nothing had written for a month.
+  const now = at('2026-11-14')
+  const kept = [
+    { row: {}, record: '/live', written: at('2026-11-13'), opened: at('2026-11-09'), closed: undefined },
+    { row: {}, record: '/dead-a', written: at('2026-10-01'), opened: at('2026-09-01'), closed: undefined },
+    { row: {}, record: '/dead-a', written: at('2026-10-01'), opened: at('2026-09-02'), closed: undefined },
+    { row: {}, record: '/dead-b', written: at('2026-09-01'), opened: at('2026-08-01'), closed: undefined },
+    { row: {}, record: '/dead-b', written: at('2026-09-01'), opened: at('2026-08-01'), closed: at('2026-08-02') },
+  ]
+  assert.equal(driftLines(new Map(), kept, inWeek, now)[2], '  dispatch rows: 4 open now (3 of them in 2 records nothing wrote for 30 days); the week opened 1 (no class 1) and closed 0')
 })
 
 test('the compactions line: a context of 100k or more that fell to 60 % of itself or less between two turn ends of a session, by role', () => {
