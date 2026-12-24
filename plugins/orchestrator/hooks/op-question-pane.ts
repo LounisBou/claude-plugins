@@ -6,7 +6,7 @@
 // read from the store; the others' from the copies the coordinator's pull keeps (remote-pull.ts).
 // A file that is there and cannot be read has its line too: it is never drawn as an empty one.
 // Each question is a card: when and who, dim, his question in colour, the answer as its Markdown reads, the button in the accent colour.
-// An answer too long for its place is unfolded whole, and folded back, by the button under it.
+// An answer too long for its place shows the head of the step that answers (its `head`) and is unfolded whole, and folded back, by the button under it.
 // Nothing is answered or written from here. Redrawn when the store moves, as the supervision pane
 // watches its round.
 import { dataDir, logLine, stateDir } from './module-io.ts'
@@ -102,9 +102,11 @@ export async function readThread($: Host<'plugin' | 'env' | 'fs' | 'process'>, n
   return { entries, machines, unread, ended }
 }
 
-/** The answer's first non-empty lines, ANSWER_CHARS at most, then what is left. */
-export function shortAnswer(answer: string): string[] {
-  const lines = answer.split('\n').filter(line => line.trim() !== '')
+const linesOf = (text: string): string[] => text.split('\n').filter(line => line.trim() !== '')
+
+/** The answer's first non-empty lines, ANSWER_CHARS at most, then what is left of `whole`, the answer it is the step to read first of. */
+export function shortAnswer(answer: string, whole: string = answer): string[] {
+  const lines = linesOf(answer)
   const shown: string[] = []
   let room = ANSWER_CHARS
   for (const line of lines.slice(0, ANSWER_LINES)) {
@@ -112,7 +114,7 @@ export function shortAnswer(answer: string): string[] {
     shown.push(line.slice(0, room))
     room -= line.length
   }
-  const left = lines.length - shown.length
+  const left = linesOf(whole).length - shown.length
   if (left > 0) return [...shown, `… (+${left} ligne${left > 1 ? 's' : ''})`]
   return room < 0 ? [...shown, '…'] : shown
 }
@@ -151,12 +153,16 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const block = (entry: OpQuestion): Piece => {
     const isEnded = thread.ended.has(entry.id)
     const open = entry.status === 'open' && !isEnded
-    const state = ' · unanswered'
+    // An open question reads what its session has said so far, as an answer in the making.
+    const told = entry.answer ?? entry.said
+    const state = entry.said === undefined ? ' · unanswered' : ' · réponse en cours'
     const closed = ' · session fermée sans réponse'
-    const answer = listedTables(entry.answer?.text.trim() ?? '')
+    const answer = listedTables(told?.text.trim() ?? '')
     const unfenced = answer.replace(/^```.*$/gm, '')
-    const short = shortAnswer(unfenced)
-    const isCut = short.join('\n') !== unfenced.split('\n').filter(line => line.trim() !== '').join('\n')
+    // Folded, the step that answers, not the lines the turn said on its way to it.
+    const first = listedTables(told?.text.slice(told.head ?? 0).trim() ?? '').replace(/^```.*$/gm, '')
+    const short = shortAnswer(first, unfenced)
+    const isCut = short.join('\n') !== linesOf(unfenced).join('\n')
     const isUnfolded = isCut && memory.unfolded.has(entry.id)
     const isWhole = isUnfolded || !isCut
     const lines = isWhole ? answer.split('\n') : short.slice(0, -1).map(unmarked)

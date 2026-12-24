@@ -3,7 +3,7 @@
 // them to the session, and the visible text of the turn that takes them is recorded as the answer.
 import { expect, test } from 'claude-code/testing'
 import { FIRST_WORD, QUESTION_COMMAND, forgetOpQuestions, hisQuestion, keepStepText, questionPrompt, register as registerOpQuestion } from '../op-question.ts'
-import { OPQ_DIR, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
+import { OPQ_DIR, headOf, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
 import { register as registerModule } from '../register.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -183,7 +183,25 @@ test('the answer is every text the turn showed him, its steps joined, not only t
   await m.step(dollar, 'Le README fait 7 lignes.')
   await m.step(dollar, '   ')
   await m.ended(dollar, { reason: 'answer', answer: 'Attente déclarée.' })
-  expect(stored(files)[0]?.answer?.text).toBe('Je compte.\n\nLe README fait 7 lignes.')
+  expect(stored(files)[0]?.answer).toMatchObject({ text: 'Je compte.\n\nLe README fait 7 lignes.', head: 'Je compte.\n\n'.length })
+})
+
+test('the answer names where its longest step begins, the step to read first; an answer that begins with it names nothing', () => {
+  expect(headOf(['Je vérifie.', 'La réponse, longue de plusieurs lignes.', 'J\'attends la suite.'])).toBe('Je vérifie.\n\n'.length)
+  expect(headOf(['La réponse, longue de plusieurs lignes.', 'J\'attends.'])).toBe(0)
+  expect(headOf(['abc', 'def'])).toBe(5)
+  expect(headOf([])).toBe(0)
+  const line = (answer: object | null) => JSON.stringify({ v: 1, id: 'oq-1', at: '2026-12-03T08:51:04.000Z', words: 'w ?', excerpt: null, session: 's', name: null, role: null, orchestration: null, machine: 'm', opened_at: '2026-12-03T08:51:04.000Z', status: 'answered', answer, withdrawn: null })
+  const answer = { text: 'Je vérifie.\n\nLa réponse.', at: '2026-12-03T08:53:00.000Z', from: 'message' }
+  expect(parseOpQuestion(line({ ...answer, head: 13 }))?.answer?.head).toBe(13)
+  // What was said so far belongs to an open question alone, and one that is no text with its instant is dropped.
+  const open = (over: object) => JSON.stringify({ ...JSON.parse(line(null)) as object, status: 'open', ...over })
+  expect(parseOpQuestion(open({ said: { text: 'Je regarde.', at: '2026-12-03T08:52:00.000Z' } }))?.said).toEqual({ text: 'Je regarde.', at: '2026-12-03T08:52:00.000Z' })
+  expect(parseOpQuestion(open({ said: { text: 'Je regarde.' } }))).toMatchObject({ status: 'open' })
+  expect(parseOpQuestion(open({ said: { text: 'Je regarde.' } }))?.said).toBeUndefined()
+  expect(parseOpQuestion(line(answer).replace('"withdrawn":null', '"withdrawn":null,"said":{"text":"x","at":"2026-12-03T08:52:00.000Z"}'))?.said).toBeUndefined()
+  // A head that points nowhere in the text is none, and the line is still read.
+  for (const head of [0, -1, 1.5, 99, '13']) expect(parseOpQuestion(line({ ...answer, head }))?.answer, String(head)).toEqual(answer)
 })
 
 test('asked over a running turn, the prompt is that turn\'s, named by the host or not; a turn that ran before the prompt was taken answers nothing', async () => {
@@ -314,9 +332,18 @@ test('a message he types carries a question when his own words hold a question m
     '"Fusions et essais non portés jusqu’ici : IznoServer, mini-tech2." ça veut dire quoi ?',
     'tu fais quoi ?\n<pasted_content id="1">log</pasted_content id="1">',
     '« on fusionne ? »',
+    // Dictated, with no mark: a sentence that opens on a question's words.
+    'Pourquoi taper implement review ouvre des onglets en dehors, en plus de serveur tmux. Parce que les agents sont pas dedans',
+    'et qui passent jamais en ready. Est-ce que tu peux prévenir tous les agents',
+    'c\'est quoi la boite autre compte je vois pas de boite autre compte',
+    'Bon.\nqu’est-ce qui ouvre les onglets de review là',
   ]) expect(hisQuestion(text), text).toBe(true)
   for (const text of [
-    'continu', 'vas-y, fusionne', '?',
+    'continu', 'vas-y, fusionne', '?', 'pourquoi',
+    'Quand tu auras tout fini tes tâches, tu feras un tour des plugins',
+    'C\'est un défaut grave ! Qui fait perdre beaucoup de temps',
+    'je ne sais pas pourquoi il est à l\'arrêt, relance-le',
+    '<pasted_content id="1">Pourquoi ça échoue</pasted_content id="1"> corrige',
     '<pasted_content id="1">why did it fail?</pasted_content id="1">',
     'regarde https://example.com/search?q=1 et corrige',
     'corrige `a ? b : c` dans ce fichier',
@@ -350,9 +377,9 @@ test('a question he types is kept by the module, the session told nothing, and t
   expect(stored(files).length).toBe(1)
 })
 
-test('a question he types over a running turn is answered by what the turn says from there on; a turn he interrupts withdraws it', async () => {
+test('a question he types over a running turn is answered by what the turn says from there on', async () => {
   forgetOpQuestions()
-  const { dollar, files, logs } = world({ name: 'Orch: billing' })
+  const { dollar, files } = world({ name: 'Orch: billing' })
   const m = await started(dollar)
   await m.began(dollar)
   await m.step(dollar, 'Je lance les tests.')
@@ -360,11 +387,101 @@ test('a question he types over a running turn is answered by what the turn says 
   await m.step(dollar, 'Je ne le suis pas : la suite tourne.')
   await m.ended(dollar, { reason: 'answer', answer: 'fin' })
   expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Je ne le suis pas : la suite tourne.' } })
-  await m.typed(dollar, 'et maintenant ?')
+})
+
+test('what the turn says to a question is written on it at each step, while it is open; the answer replaces it at the turn\'s end', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs, at } = world({ name: null })
+  const m = await started(dollar)
   await m.began(dollar)
-  await m.ended(dollar, { reason: 'aborted', answer: 'coupé' })
-  expect(stored(files)[1]).toMatchObject({ status: 'withdrawn', withdrawn: { reason: 'the turn ended without an answer (aborted)' } })
-  expect(logs.some(line => line.includes(`${stored(files)[1]!.id} withdrawn`))).toBe(true)
+  await m.step(dollar, 'Je lance les tests.')
+  await m.typed(dollar, 'tu as besoin d\'un agent de plus ?')
+  // Nothing said since his question: the open question holds nothing yet.
+  expect(stored(files)[0]).toEqual({ ...stored(files)[0]!, status: 'open' })
+  expect(stored(files)[0]?.said).toBeUndefined()
+  at('2026-12-03T08:52:00Z')
+  await m.step(dollar, 'Le contrôle tourne.')
+  expect(stored(files)[0]).toMatchObject({ status: 'open', answer: null, said: { text: 'Le contrôle tourne.', at: '2026-12-03T08:52:00.000Z' } })
+  await m.step(dollar, 'Renfort : oui, un agent est lancé sur le sujet.')
+  expect(stored(files)[0]).toMatchObject({ status: 'open', said: { text: 'Le contrôle tourne.\n\nRenfort : oui, un agent est lancé sur le sujet.', head: 'Le contrôle tourne.\n\n'.length } })
+  // A turn cut there leaves what was said on the open question; the turn that answers replaces it.
+  await m.ended(dollar, { reason: 'aborted' })
+  expect(stored(files)[0]).toMatchObject({ status: 'open', said: { text: 'Le contrôle tourne.\n\nRenfort : oui, un agent est lancé sur le sujet.' } })
+  await m.began(dollar)
+  await m.step(dollar, 'Il rend sa PR.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Le contrôle tourne.\n\nRenfort : oui, un agent est lancé sur le sujet.\n\nIl rend sa PR.' } })
+  expect(stored(files)[0]?.said).toBeUndefined()
+  // A step whose text cannot be written is one log line, and the turn's answer is still recorded.
+  await m.typed(dollar, 'et ensuite ?')
+  await m.began(dollar)
+  const failing = { ...dollar, fs: { ...dollar.fs, write: async () => { throw new Error('ENOSPC') } } } as World
+  await m.step(failing, 'Ensuite, la relecture.')
+  expect(logs.some(line => line.includes(`said to ${stored(files)[1]!.id} not kept: `) && line.includes('ENOSPC'))).toBe(true)
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[1]).toMatchObject({ status: 'answered', answer: { text: 'Ensuite, la relecture.' } })
+})
+
+test('a question he types is never withdrawn by a turn\'s end: a turn cut after lines said on the way hands it on, and the turn that answers records the whole', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs } = world({ name: null })
+  const m = await started(dollar)
+  // His questions over a running turn, each met by a line said on the way; then a message the host cuts the turn for.
+  await m.began(dollar)
+  await m.step(dollar, 'Je regarde comment cette PR a été ouverte.')
+  await m.typed(dollar, 'comment on peut faire pour que ça ne soit plus possible ?')
+  await m.step(dollar, 'Je réponds à votre question en fin de tour.')
+  await m.typed(dollar, 'qu\'est-ce qui ouvre les onglets de review là ?')
+  await m.typed(dollar, 'tu peux ouvrir d\'autres agents pour t\'aider')
+  await m.ended(dollar, { reason: 'aborted' })
+  expect(stored(files)).toMatchObject([{ status: 'open', withdrawn: null }, { status: 'open', withdrawn: null }])
+  expect(logs.some(line => line.includes(`${stored(files)[0]!.id} handed to the next turn, ${stored(files)[1]!.id} handed to the next turn`))).toBe(true)
+  // The turn started again is cut too, then one answers: each question holds what was said since he typed it.
+  await m.began(dollar)
+  await m.step(dollar, 'Je lis le journal.')
+  await m.ended(dollar, { reason: 'aborted' })
+  await m.began(dollar)
+  await m.step(dollar, 'Les deux onglets ont été ouverts par la commande.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)).toMatchObject([
+    { status: 'answered', answer: { text: 'Je réponds à votre question en fin de tour.\n\nJe lis le journal.\n\nLes deux onglets ont été ouverts par la commande.' } },
+    { status: 'answered', answer: { text: 'Je lis le journal.\n\nLes deux onglets ont été ouverts par la commande.' } },
+  ])
+  // Typed after the turn's last word: that turn ends on an answer that is not its own, and the next one answers it.
+  await m.began(dollar)
+  await m.step(dollar, 'Terminé.')
+  await m.typed(dollar, 'et la suite ?')
+  await m.ended(dollar, { reason: 'answer', answer: 'Terminé.' })
+  expect(stored(files)[2]).toMatchObject({ status: 'open', withdrawn: null })
+  await m.began(dollar)
+  await m.step(dollar, 'La suite est la relecture.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[2]).toMatchObject({ status: 'answered', answer: { text: 'La suite est la relecture.' } })
+})
+
+test('a question whose turn the host cuts before a word, for the message he sends next, is answered by the turn started again', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs } = world({ name: null })
+  const m = await started(dollar)
+  // His question, then a link sent a second later: the host cuts the turn just begun and starts it again with both.
+  await m.typed(dollar, 'comment on fait respecter ces normes ?')
+  await m.began(dollar)
+  await m.typed(dollar, 'https://github.com/o/n/pull/2091')
+  await m.ended(dollar, { reason: 'aborted' })
+  expect(stored(files)).toMatchObject([{ status: 'open' }])
+  expect(logs.some(line => line.includes(`${stored(files)[0]!.id} handed to the next turn`))).toBe(true)
+  await m.began(dollar)
+  await m.step(dollar, 'Par le même contrôle, à la porte.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Par le même contrôle, à la porte.' } })
+  // The same cut, and a turn whose start the module did not hear: what waited is owed by the turn that ends.
+  await m.typed(dollar, 'et sans début de tour ?')
+  await m.began(dollar)
+  await m.ended(dollar, { reason: 'aborted' })
+  await m.typed(dollar, 'et une seconde ?')
+  await m.step(dollar, 'Les deux sont répondues ici.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files).slice(1)).toMatchObject([{ status: 'answered', answer: { text: 'Les deux sont répondues ici.' } }, { status: 'answered', answer: { text: 'Les deux sont répondues ici.' } }])
 })
 
 test('the prompt the launcher typed to start a session is a brief, not a question of his; what he types there afterwards is', async () => {

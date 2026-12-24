@@ -48,13 +48,18 @@ below.
 
 One more command, answered by the hooks module:
 
-- **`/implement:review`** — launch the review of the branch's pull request in another
-  session: on macOS with the orchestrator installed, an iTerm tab through its launcher;
+- **`/implement:review`** — typed, or asked by the session itself through the Skill tool:
+  launch the review of the branch's pull request in another
+  session: on macOS with the orchestrator installed, an iTerm tab through its launcher, on the
+  model and effort of the session that asks;
   anywhere else, a headless `claude -p` session whose report goes to
   `.git/implement-review.log`, both named `Review: <codename>`. The reviewer reads the diff
   with `orchestrator:lens` readers and records its pass or fail through `mcp__orchestrator__review`,
   which takes a verdict from a session of that name; github's ready gate refuses a record written
-  by the session that pushed the head. It needs the orchestrator plugin installed.
+  by the session that pushed the head. A reviewer launched through the launcher sends the session
+  that asked its verdict and its report when its turn ends, then closes by itself (one an
+  orchestrator launched is left to its orchestration): there is nothing to wait for or poll. The
+  headless one's verdict is read on its record alone. It needs the orchestrator plugin installed.
 
 ## The hooks module
 

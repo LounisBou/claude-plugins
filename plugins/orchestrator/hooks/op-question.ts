@@ -14,7 +14,7 @@ import { typedByOperator } from './models-guard.ts'
 import { machineOf, sessionNameOf } from './supervision.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
-import { keptWords, monthFile, opQuestionId, orchestrationFor, withChanged, withQuestion, OPQ_VERSION, type OpQuestion } from './op-question-format.ts'
+import { headOf, keptWords, monthFile, opQuestionId, orchestrationFor, withChanged, withQuestion, OPQ_VERSION, STEP_JOINT, type OpQuestion } from './op-question-format.ts'
 
 type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock' | 'command' | 'prompt'>
 
@@ -32,9 +32,10 @@ export const questionPrompt = (id: string, words: string): string =>
 
 /**
  * A question and the month file that holds it. `from`: the steps of the running turn already said when he typed it,
- * which are no part of its answer. `typed`: kept from a message he typed, not from his command.
+ * which are no part of its answer. `typed`: kept from a message he typed, not from his command. `heard`: what the turns
+ * that ended without answering it said since he typed it, the head of its answer.
  */
-type Asked = { readonly id: string; readonly path: string; readonly from?: number; readonly typed?: true }
+type Asked = { readonly id: string; readonly path: string; readonly from?: number; readonly typed?: true; readonly heard?: readonly string[] }
 
 /** The questions handed to the session that no turn took yet, by session. */
 const asked = new Map<string, Asked[]>()
@@ -107,10 +108,41 @@ const NOT_HIS_WORDS = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content[^>]*>|``
 // A question mark that ends a word of his, a closing quote or bracket after it or not.
 const ASKS = /[^\s?!]\s?\?+["'»)\]]*(?:\s|$)/
 
-/** Whether a message he typed carries a question of his: a question mark in his own words, what he pasted set aside. */
+/*
+ * A sentence of his that opens on a question's words: he dictates, and what he dictates carries no mark. Of his 621
+ * messages of 2026-12-15 to 2026-12-24 on this machine, 123 held a question mark and 12 more opened a sentence this
+ * way, each a question; « quand », « qui » and « où » opened 4 others, none a question, and are left out.
+ */
+const OPENS = /(?:^|[.!?…:;\n])\s*(?:est-ce qu|pourquoi\b|qu['’]est-ce|c['’]est quoi)/i
+
+/** Whether a message he typed carries a question of his: a question mark in his own words or a sentence that opens on a question's, what he pasted set aside. */
 export function hisQuestion(text: string): boolean {
   const own = text.replace(NOT_HIS_WORDS, ' ')
-  return ASKS.test(own) && own.trim().split(/\s+/).length >= 2
+  return (ASKS.test(own) || OPENS.test(own)) && own.trim().split(/\s+/).length >= 2
+}
+
+/** What a question has been told since he typed it: what the turns before said of it, then the running turn's steps from his question on. */
+const toldTo = (one: Asked, steps: readonly string[]): string[] => [...(one.heard ?? []), ...steps.slice(one.from ?? 0)]
+
+/** The told steps as his store holds them: joined, with where the longest begins. */
+function keptText(told: readonly string[]): { text: string; head?: number } {
+  const head = headOf(told)
+  return { text: told.join(STEP_JOINT), ...(head > 0 ? { head } : {}) }
+}
+
+/**
+ * What the running turn has said so far to each question it owes, written on the open question at each step: he reads
+ * it in « Réponses » while the turn runs. The answer was written at the turn's end alone, and his questions of
+ * 2026-12-24 (13:27:22Z, 13:32:04Z) stayed bare for the three and four minutes their turns still ran.
+ */
+async function keepSaid($: Held, sessionId: string, steps: readonly string[]): Promise<void> {
+  const owed = pending.get(sessionId) ?? []
+  if (owed.length === 0) return
+  const at = (await nowOf($)).toISOString()
+  for (const one of owed) {
+    const told = toldTo(one, steps)
+    if (told.length > 0) await close($, one, entry => ({ ...entry, said: { ...keptText(told), at } })).catch((err: unknown) => logLine($, 'op-question', `said to ${one.id} not kept: ${messageOf(err)}`))
+  }
 }
 
 /** The question as his store holds it, and where. */
@@ -201,29 +233,35 @@ export function turnStarted(sessionId: string): void {
 }
 
 /**
- * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at), else its
- * final text; none when it was interrupted. A question kept from a message he typed is then withdrawn, where his
- * command's stays open: he interrupted the turn himself, and types again.
+ * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at) with where
+ * the longest begins, else its final text; none when it was interrupted, and his command's question then stays open. A question kept from a message
+ * he typed is never withdrawn by a turn's end: a turn that ends with no answer to it hands it to the next one with what
+ * was said since, and the turn that answers records the whole. The host cuts the running turn and starts another when
+ * he sends a message it cannot hand to that turn: six of his twelve questions of 2026-12-24 were withdrawn that way,
+ * five of them at 13:22:22Z after lines said on the way, and the turn started next answered them a minute later, to no
+ * question. A turn whose start was not heard owes what waited for one.
  */
 export async function answerFromTurn($: Held, e: { readonly reason?: string; readonly answer?: string }): Promise<void> {
   const sessionId = await $.session.id()
+  const waiting = busy.has(sessionId) ? [] : upcoming.get(sessionId) ?? []
+  if (waiting.length > 0) upcoming.delete(sessionId)
   busy.delete(sessionId)
-  const owed = pending.get(sessionId)
+  const owed = [...(pending.get(sessionId) ?? []), ...waiting]
   const steps = said.get(sessionId) ?? []
   said.delete(sessionId)
-  if (owed === undefined) return
   pending.delete(sessionId)
-  const textFor = (one: Asked): string => (steps.length > 0 ? steps.slice(one.from ?? 0).join('\n\n') : e.answer ?? '')
+  if (owed.length === 0) return
   const at = (await nowOf($)).toISOString()
   const left: string[] = []
   for (const one of owed) {
-    const whole = textFor(one)
+    const since = toldTo(one, steps)
+    const whole = keptText(since.length > 0 || steps.length > 0 ? since : [e.answer ?? ''])
     try {
-      if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
-      else {
-        left.push(`${one.id} ${one.typed ? 'withdrawn' : 'left open'}`)
-        if (one.typed) await close($, one, entry => ({ ...entry, status: 'withdrawn', withdrawn: { reason: `the turn ended without an answer (${e.reason ?? 'no reason'})`, at } }))
-      }
+      if (e.reason === 'answer' && whole.text.trim() !== '') await close($, one, ({ said: _told, ...entry }) => ({ ...entry, status: 'answered', answer: { ...whole, at, from: 'message' } }))
+      else if (one.typed) {
+        left.push(`${one.id} handed to the next turn`)
+        upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true, heard: since }])
+      } else left.push(`${one.id} left open`)
     } catch (err) {
       await logLine($, 'op-question', `answer of ${one.id} not recorded: ${messageOf(err)}`)
     }
@@ -310,7 +348,7 @@ export function register(on: On<Held>): void {
   })
 }
 
-/** Each step's visible text, kept for the answer the turn owes; the response passes on as it came. */
+/** Each step's visible text, kept for the answer the turn owes and written on the questions it owes one to; the response passes on as it came. */
 export async function* keepStepText($: Held, e: StreamEvents['turn.step'], next: StreamNext<StreamEvents['turn.step']>): AsyncGenerator<unknown, unknown> {
   const response = yield* next(e)
   if (e.agentId !== undefined) return response
@@ -318,7 +356,9 @@ export async function* keepStepText($: Held, e: StreamEvents['turn.step'], next:
     const text = (response as { answer?: unknown } | null)?.answer
     if (typeof text === 'string' && text.trim() !== '') {
       const sessionId = await $.session.id()
-      said.set(sessionId, [...(said.get(sessionId) ?? []), text])
+      const steps = [...(said.get(sessionId) ?? []), text]
+      said.set(sessionId, steps)
+      await keepSaid($, sessionId, steps)
     }
   } catch (err) {
     await logLine($, 'op-question', `step: ${messageOf(err)}`)

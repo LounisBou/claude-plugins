@@ -165,7 +165,7 @@ async function launchReviewer($: ImplementHost): Promise<string> {
     const spawned = await $.process.run(spawnArgv(launcher, { dir: top.out, title, prompt, inherit: true, keepTools: ['mcp__orchestrator__review'] }),
       { cwd: top.out, timeoutMs: SPAWN_TIMEOUT_MS, env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
     const tty = lastLine(spawned.stdout)
-    if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. Its review record is the ready gate's; nothing more to do here.`
+    if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. It sends this session its verdict and its report when its turn ends, then closes: nothing to wait for or poll here.`
     return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
   }
   const log = `${top.out}/.git/implement-review.log`
@@ -173,6 +173,9 @@ async function launchReviewer($: ImplementHost): Promise<string> {
   if (started.exitCode !== 0) return `The headless reviewer did not start (exit ${started.exitCode}): ${lastLine(started.stderr) || 'no output'}.`
   return `Reviewer launched headless (no iTerm launcher here); its report goes to ${log}. Its review record is the ready gate's.`
 }
+
+// The review command, typed by him or asked by the session through the Skill tool.
+const REVIEW_COMMAND = 'implement:review'
 
 // Whether this session loaded the method's kernel: the skills point at it until it is.
 const METHOD_SKILL = 'method:lifecycle'
@@ -216,7 +219,7 @@ export function register(on: On<ImplementHost> & OnStream<ImplementHost>): void 
     }).catch(async ($, e, next) => next(e))
   }
 
-  on('command.run', { command: 'implement:review' }, async ($) => ({ text: await launchReviewer($) }))
+  on('command.run', { command: REVIEW_COMMAND }, async ($) => ({ text: await launchReviewer($) }))
     .catch(async ($, e, next) => next(e))
 
   // The preflight ahead of the skill's text, and what the skill arms.
@@ -225,6 +228,9 @@ export function register(on: On<ImplementHost> & OnStream<ImplementHost>): void 
       method.isLoaded = true
       return next(e)
     }
+    // The review asked by the session itself (the Skill tool) is launched as his typed command is: the command's file,
+    // which says the module is not loaded, sent a session back to him for each pull request of its batch (2026-12-24).
+    if (String(e.skill ?? '') === REVIEW_COMMAND) return { text: await launchReviewer($) }
     const skill = skillOf(String(e.skill ?? ''))
     if (skill === null) return next(e)
     await writeGuard($, armedBy(await readGuard($), skill))

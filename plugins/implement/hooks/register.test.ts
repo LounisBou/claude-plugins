@@ -317,6 +317,14 @@ test('on macOS with the orchestrator, the reviewer opens in iTerm through its la
   expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
 })
 
+test('the review the session asks for itself, through the Skill tool, is launched as his typed command is', async ($, on) => {
+  const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
+  const out = await $.skill.prompt({ skill: 'implement:review', text: 'Reading this text means the module is not loaded here' })
+  expect(runs.filter(argv => argv[0] === LAUNCHER).length).toBe(1)
+  expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
+  expect(String(out.text)).not.toContain('not loaded')
+})
+
 test('the launcher is given core\'s spawn deadline, above its worst case', async ($, on) => {
   const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
   await review($)

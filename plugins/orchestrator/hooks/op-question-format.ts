@@ -36,9 +36,14 @@ export interface OpQuestion {
   /** When it was written here, ISO. */
   readonly opened_at: string
   readonly status: OpQuestionStatus
-  /** `message`: the visible text of the turn the session answered in, its steps joined; `text`: a text given by a call of the first form. */
-  readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text' } | null
+  /**
+   * `message`: the visible text of the turn the session answered in, its steps joined; `text`: a text given by a call of
+   * the first form. `head`: where the step to read first begins in `text` (headOf), when it is not the first.
+   */
+  readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text'; readonly head?: number } | null
   readonly withdrawn: { readonly reason: string; readonly at: string } | null
+  /** On an open question: what its session has said since he typed it, written at each step of the turn, `head` as an answer's. */
+  readonly said?: { readonly text: string; readonly at: string; readonly head?: number }
 }
 
 /** The month file a question typed at `at` lives in. */
@@ -56,6 +61,23 @@ export function previousMonth(at: string): string {
 export function opQuestionId(sessionId: string, now: Date, random: number = Math.random()): string {
   const session = sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 12) || 'session'
   return `oq-${session}-${now.getTime().toString(36)}-${Math.floor(random * 36 ** 4).toString(36).padStart(4, '0')}`
+}
+
+/** What joins a turn's steps in the answer kept. */
+export const STEP_JOINT = '\n\n'
+
+/**
+ * Where the longest of `steps` begins in their joined text, the last of them when several are: the step that answers.
+ * A turn says lines on its way (« Je vérifie… ») and, after its answer, the line of its wait: of his 101 answers of
+ * several steps up to 2026-12-24, the first step was the longest in 11, and the longest read as the answer in all but one.
+ */
+export function headOf(steps: readonly string[]): number {
+  let [head, longest, at] = [0, -1, 0]
+  for (const step of steps) {
+    if (step.length >= longest) [head, longest] = [at, step.length]
+    at += step.length + STEP_JOINT.length
+  }
+  return head
 }
 
 /** His words as kept: whole, or their head with the cut said. */
@@ -81,6 +103,8 @@ export function orchestrationFor(role: string | null, name: string | null, repor
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isInstant = (value: unknown): value is string => isText(value) && Number.isFinite(Date.parse(value))
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+// A head that points nowhere in the text is none: the answer reads from its start.
+const isHead = (value: unknown, text: string): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < text.length
 const orNull = (value: unknown): string | null | undefined => (value === null ? null : isText(value) ? value : undefined)
 
 /** One line as a question, or undefined when it is none. */
@@ -101,13 +125,16 @@ export function parseOpQuestion(line: string): OpQuestion | undefined {
   const from = isRecord(given) ? (['message', 'text'] as const).find(known => known === given['from']) : undefined
   const answer = given === null || given === undefined ? null
     : isRecord(given) && isText(given['text']) && isInstant(given['at']) && from !== undefined
-      ? { text: given['text'], at: given['at'], from } : undefined
+      ? { text: given['text'], at: given['at'], from, ...(isHead(given['head'], given['text']) ? { head: given['head'] } : {}) } : undefined
   const taken = read['withdrawn']
   const withdrawn = taken === null || taken === undefined ? null
     : isRecord(taken) && isText(taken['reason']) && isInstant(taken['at']) ? { reason: taken['reason'], at: taken['at'] } : undefined
   if (answer === undefined || withdrawn === undefined) return undefined
   if ((status === 'answered') !== (answer !== null) || (status === 'withdrawn') !== (withdrawn !== null)) return undefined
-  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn }
+  const told = read['said']
+  const said = status === 'open' && isRecord(told) && isText(told['text']) && isInstant(told['at'])
+    ? { text: told['text'], at: told['at'], ...(isHead(told['head'], told['text']) ? { head: told['head'] } : {}) } : undefined
+  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn, ...(said === undefined ? {} : { said }) }
 }
 
 /**

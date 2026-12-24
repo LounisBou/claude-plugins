@@ -8,7 +8,7 @@ import { register } from '../register.ts'
 import { NOT_ORCHESTRATOR, answerLines, countedRow, findingsOf, register as registerReview, rowWords, verdictCall, withIndexIds, wordsOf } from '../review.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS } from '../../core/readiness.ts'
 import { logLineOf } from './fakes.ts'
-import { owedOf, settleOwed } from '../review-close.ts'
+import { askerOf, handedText, keptVerdict, owedOf, REPORT_CAP, settleOwed } from '../review-close.ts'
 import { answerText } from '../audit-events.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import { fieldsOf, type Events, type Host, type Noun, type ProcessRunInit, type ToolSpec } from '../../core/host.ts'
@@ -25,7 +25,7 @@ const WRITTEN = '/cfg/records/x/review.json\ngithub: Ready'
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 
 // `more` adds environment variables and files: a launch's record of the orchestrator its session reports to.
-function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean; read?: string } = {}) {
+function fake(name: string, answer: unknown = { result: 'written' }, more: { env?: Record<string, string>; files?: Record<string, string>; origin?: string; head?: string; refusedPs?: boolean; read?: string; ps?: string } = {}) {
   const calls: Record<string, unknown>[] = []
   const logged: string[] = []
   const files: Record<string, string> = {
@@ -46,6 +46,7 @@ function fake(name: string, answer: unknown = { result: 'written' }, more: { env
         const line = logLineOf([...argv])
         if (line !== null) logged.push(line)
         if (argv.join(' ').includes('ppid=') && more.refusedPs) throw new Error('ps: timed out')
+        if (argv.join(' ') === 'ps -A -o pid=,stat=,tty=' && more.ps !== undefined) return { exitCode: 0, stdout: more.ps, stderr: '' }
         if (argv[1] === 'rev-list' && more.read !== undefined) return { exitCode: 0, stdout: `${more.read}\n`, stderr: '' }
         if (argv.join(' ') === 'git rev-parse HEAD' && more.head !== undefined) return { exitCode: 0, stdout: `${more.head}\n`, stderr: '' }
         if (argv.join(' ') === 'git remote get-url origin' && more.origin !== undefined) return { exitCode: 0, stdout: `${more.origin}\n`, stderr: '' }
@@ -847,4 +848,140 @@ test('the verdict hands the row what the round kept and set aside by severity, a
   host['clock'] = { sleep: async () => undefined }
   await handler()(planned.dollar, { pr: 164, repo: 'acme/thing', plan: { review: 'one-pass' } })
   expect(written.map((text) => JSON.parse(text)).map(({ repo, pr, rounds }) => ({ repo, pr, rounds }))).toEqual([{ repo: 'acme/thing', pr: 164, rounds: 1 }])
+})
+
+// ---- a review session another session than an orchestrator launched (implement's /implement:review) ----
+
+// Seen 2026-12-24: « Migration PTI GeoSecure vers GeonativeAPI », a session of no role in an iTerm tab, asked for the review
+// of geonative-api#2106. Its review session recorded a fail and stayed open at rest; the session that asked, at rest too,
+// was told neither the verdict nor a finding, and the one of geonative-api#2105 was told to the operator 21 minutes after its pass.
+const ASKER_TAB = 'D252CAD7-744D-4979-9F24-0B8B10AF64B7'
+const REVIEWER = 'Review: awaiting-communication-st'
+const row = (fields: Record<string, unknown>): string => JSON.stringify({ updated_at: '2026-12-24T13:20:00.000Z', ...fields }) + '\n'
+const chainLine = (tty: string, owner: string): string => `{"tab_id": "32", "tty": "${tty}", "owner": "${owner}"}\n`
+function asked(more: { asker?: Record<string, unknown>; chain?: string; ps?: string } = {}): Record<string, string> {
+  return {
+    [ROW]: row({ role: 'worker', name: REVIEWER, pid: '96045', tty: '/dev/ttys024', chain_owner: '1B3AD481-12D5-4DD8-9379-594FCD11535A' }),
+    [`${STORE}/store/sessions/s-asker`]: row({ role: null, name: 'Migration PTI GeoSecure vers GeonativeAPI', pid: '99792', tty: '/dev/ttys012', chain_owner: ASKER_TAB, ...more.asker }),
+    [`${STORE}/chains/ttys012.jsonl`]: more.chain ?? chainLine('/dev/ttys022', ASKER_TAB) + chainLine('/dev/ttys024', ASKER_TAB),
+  }
+}
+const FAIL_2106 = {
+  pr: 2106, repo: 'geonativefr/geonative-api', verdict: 'fail', detail: 'BeltAllowanceGranter credits 50 SMS on every exit from awaiting_communication',
+  kept: [
+    { point: 'onChange has no once-only guard', severity: 'important', file: 'src/Admin/Services/SmsAllowance/BeltAllowanceGranter.php', line: 45 },
+    { point: 'down() leaves rows the previous enum cannot hydrate', severity: 'minor', file: 'migrations/Version20261224100000.php' },
+    { point: 'the description says outside billing' },
+  ],
+}
+const GATE_2106 = '/cfg/records/x/review.json\ngithub: geonativefr/geonative-api#2106 not Ready yet at 83cac41. Missing: review: fail at 83cac41'
+const SAID_2106 = '/cfg/records/x/review.json\nNot Ready at 83cac41. Missing: review: fail at 83cac41'
+const HEAD_2106 = `[module] ${REVIEWER} recorded fail on geonativefr/geonative-api#2106: ${FAIL_2106.detail}`
+
+// The review session's world, with what its module sends and runs at the end of its turn.
+function reviewing(files: Record<string, string>, more: { ps?: string; sent?: unknown } = {}) {
+  const fx = fake(REVIEWER, { result: GATE_2106 }, { files, ...(more.ps === undefined ? {} : { ps: more.ps }) })
+  const sends: { to: unknown; text: string }[] = []
+  const ran: string[] = []
+  const dollar: World = {
+    ...fx.dollar,
+    session: { ...fx.dollar.session, send: async (args) => { sends.push(args); return (more.sent ?? { isDelivered: true }) as { isDelivered: true } } },
+    command: { ...fx.dollar.command, run: async (args) => { ran.push(args.command) } },
+  }
+  const ended = hooksOn(capture<World>(registerReview), 'turn.complete').at(-1)!
+  const turnEnd = (e: Events['turn.complete']) => ended.handler(dollar, e, async () => undefined)
+  return { ...fx, dollar, sends, ran, turnEnd }
+}
+
+test('a review session a session of no role launched hands its fail and its report to that session when its turn ends, then ends itself', async () => {
+  const fx = reviewing(asked())
+  const out = await handler()(fx.dollar, FAIL_2106)
+  expect(out).toEqual({ result: `${SAID_2106}\nhanded to Migration PTI GeoSecure vers GeonativeAPI with your report when this turn ends; this session then ends.` })
+  // Nothing leaves before the turn ends: the report is the turn's answer.
+  expect(fx.sends).toEqual([])
+  await fx.turnEnd({ answer: 'Verdict fail.\n\n## Constats\n- Double crédit SMS' })
+  expect(fx.sends).toEqual([{ to: { sessionId: 's-asker' }, text: `${HEAD_2106}\n${SAID_2106}\n\nVerdict fail.\n\n## Constats\n- Double crédit SMS` }])
+  expect(fx.ran).toEqual(['exit'])
+  // Handed once: a later turn of the same session sends nothing and ends nothing.
+  await fx.turnEnd({ answer: 'again' })
+  expect(fx.sends.length).toBe(1)
+  expect(fx.ran).toEqual(['exit'])
+})
+
+test('a turn that ends with no answer hands the findings the verdict kept, each with its severity, file and line when given', async () => {
+  const fx = reviewing(asked())
+  await handler()(fx.dollar, FAIL_2106)
+  await fx.turnEnd({})
+  expect(fx.sends.map(sent => sent.text)).toEqual([[
+    HEAD_2106, SAID_2106,
+    '- [important] src/Admin/Services/SmsAllowance/BeltAllowanceGranter.php:45 — onChange has no once-only guard',
+    '- [minor] migrations/Version20261224100000.php — down() leaves rows the previous enum cannot hydrate',
+    '- the description says outside billing',
+  ].join('\n')])
+})
+
+test('a turn the operator interrupted hands the verdict and leaves the review session open; a subagent\'s turn end hands nothing', async () => {
+  const fx = reviewing(asked())
+  await handler()(fx.dollar, FAIL_2106)
+  await fx.turnEnd({ agentId: 'a1', answer: 'a lens reader\'s report' })
+  expect(fx.sends).toEqual([])
+  await fx.turnEnd({ answer: '', isAborted: true })
+  expect(fx.sends.length).toBe(1)
+  expect(fx.ran).toEqual([])
+})
+
+test('a verdict the session that asked did not receive leaves the review session open, and the log says why', async () => {
+  for (const sent of [{ isDelivered: false, reason: 'no such session' }, undefined]) {
+    const fx = reviewing(asked(), sent === undefined ? {} : { sent })
+    if (sent === undefined) fx.dollar.session.send = async () => { throw new Error('the socket is gone') }
+    await handler()(fx.dollar, FAIL_2106)
+    await fx.turnEnd({ answer: 'report' })
+    expect(fx.ran).toEqual([])
+    expect(fx.logged.filter(line => line.includes('verdict not handed')).length).toBe(1)
+  }
+})
+
+test('a pass is handed the same, and a report past the cap is cut, the cut said', async () => {
+  const fx = reviewing(asked())
+  await handler()(fx.dollar, { pr: 2105, repo: 'geonativefr/geonative-api', verdict: 'pass' })
+  const kept = keptVerdict('s-one')!
+  expect(kept.head).toBe(`[module] ${REVIEWER} recorded pass on geonativefr/geonative-api#2105`)
+  const long = 'x'.repeat(REPORT_CAP + 5)
+  expect(handedText(kept, long).split('\n').slice(-2)).toEqual(['x'.repeat(REPORT_CAP), `[cut at ${REPORT_CAP} of ${REPORT_CAP + 5} characters]`])
+  await fx.turnEnd({ answer: 'clean' })
+  expect(fx.ran).toEqual(['exit'])
+})
+
+test('a review session keeps its verdict to itself when an orchestrator launched it, on a recycled tty, when the session that launched it is gone, and when no chain names its launch', async () => {
+  for (const [label, files, ps] of [
+    ['an orchestrator launched it', asked({ asker: { role: 'orchestrator', name: 'Orch: belt' } }), undefined],
+    ['the chain names its tty under another tab\'s owner', asked({ chain: chainLine('/dev/ttys024', 'ANOTHER-TAB') }), undefined],
+    ['the chain names another tty', asked({ chain: chainLine('/dev/ttys022', ASKER_TAB) }), undefined],
+    ['the session that launched it is gone', asked(), '96045 S+ ttys024\n'],
+    ['no chain', (({ [`${STORE}/chains/ttys012.jsonl`]: _, ...rest }) => rest)(asked()), undefined],
+  ] as const) {
+    const fx = reviewing(files, ps === undefined ? {} : { ps })
+    expect([label, await askerOf(fx.dollar, 's-one')]).toEqual([label, null])
+    expect([label, await handler()(fx.dollar, FAIL_2106)]).toEqual([label, { result: SAID_2106 }])
+    await fx.turnEnd({ answer: 'report' })
+    expect([label, fx.sends, fx.ran]).toEqual([label, [], []])
+  }
+  // The same world with the session that asked alive in the process table: found. An implementer that asked is found the same.
+  expect(await askerOf(reviewing(asked(), { ps: '96045 S+ ttys024\n99792 S+ ttys012\n' }).dollar, 's-one')).toEqual({ session: 's-asker', name: 'Migration PTI GeoSecure vers GeonativeAPI' })
+  expect(await askerOf(reviewing(asked({ asker: { role: 'worker', name: 'Agent: belt [a1b2c3]' } })).dollar, 's-one')).toEqual({ session: 's-asker', name: 'Agent: belt' })
+})
+
+test('of two chains that name the review session\'s tty, the one written last says who asked', async () => {
+  const files = {
+    ...asked(),
+    [`${STORE}/store/sessions/s-older`]: row({ role: null, name: 'An older session', pid: '7', tty: '/dev/ttys003', chain_owner: 'OLDER-TAB' }),
+    [`${STORE}/chains/ttys003.jsonl`]: chainLine('/dev/ttys024', 'OLDER-TAB'),
+  }
+  const fx = reviewing(files)
+  const list = fx.dollar.fs.list
+  const dated = (older: number) => async (dir: string) => (await list(dir)).map(entry => ({ ...entry, mtimeMs: entry.name === 'ttys003.jsonl' ? older : 100 }))
+  fx.dollar.fs.list = dated(50)
+  expect((await askerOf(fx.dollar, 's-one'))?.session).toBe('s-asker')
+  fx.dollar.fs.list = dated(150)
+  expect((await askerOf(fx.dollar, 's-one'))?.session).toBe('s-older')
 })
