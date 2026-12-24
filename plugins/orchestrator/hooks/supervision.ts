@@ -21,7 +21,7 @@
 // cross as a plain import (currentReading, no $ argument) and the name runs
 // over the walk's pure core with readers built here.
 import { currentReading } from './gauge.ts'
-import { readingOfAgent } from './review-close.ts'
+import { askerOf, readingOfAgent } from './review-close.ts'
 import { parseChain } from '../core/chain-entries.ts'
 import { verdictOf } from '../core/verdict.ts'
 import { tripGate } from './gauge-core.ts'
@@ -536,8 +536,8 @@ export function refusedKey(id: string): string {
   return `refused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// The rest of a launched session already acted on (`rested/<its session>`, the instant it began and who it went to),
-// written by whichever supervising session claims it first (resting.ts); it goes with the session's row.
+// The mark of a rest told, as installs before the session ended itself wrote it (`rested/<its session>`): written no
+// more, and what is left of them goes with the session's row.
 export function restedKey(id: string): string {
   return `rested/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
@@ -3567,6 +3567,20 @@ const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and 
 // first read found, kept so a later try never reads a transcript a newer turn has moved on.
 type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean; restates?: boolean }
 
+/*
+ * No orchestrator to send a turn end to: the reason, which is tried again (a successor's row may not be written yet).
+ * A session a live session that is no orchestrator launched (review-close.ts askerOf) has none to find: it sends
+ * nothing and no try follows, its verdict being handed by the review tool. Seen 2026-12-24: the review sessions of
+ * geonative-api#2106, launched by a session of no role, 13 turn ends that waited on their own readers, each tried up
+ * to five times, 53 lines « no orchestrator found » and four « the turn end is not sent ».
+ */
+async function noOrchestrator($: Host<'env' | 'fs' | 'plugin' | 'process'>, sessionId: string, name: string, tty: string | null): Promise<string | null> {
+  const asker = await askerOf($, sessionId).catch(() => null)
+  if (asker === null) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
+  await logLine($, 'supervision', `relay: ${name} sends nothing: ${asker.name} launched it, which is no orchestrator`)
+  return null
+}
+
 type RelayArgs = { answer: string; turnId: unknown; inFlight: readonly string[] | null; reason: string; declared: { wait: DeclaredWait | null; handedOver: boolean }; held: HeldTurnEnd }
 
 // A turn end's relay, tried again while a try says why it sent nothing (relayTurnEnd): each failed
@@ -3787,7 +3801,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   // its delivery closes nothing (resting.ts).
   if (!wait && before && !movedOn(held)) await writeWait($, sessionId, { ...clearedWait(before), relayed_at: null, name, pid })
   const to = await orchestratorOn($, tty, name, 'relay')
-  if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
+  if (!to) return noOrchestrator($, sessionId, name, tty)
   /*
    * The figure is the host's own at this turn's end: the row is written by the measure, which
    * runs after the turn ends, so it still holds the turn before's figure (a gate crossed in this
@@ -3876,7 +3890,7 @@ async function relayStop($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   // A stop not yet sent dates nothing, as a turn end with no status line (relayTurnEnd).
   if (before && !movedOn(held)) await writeWait($, sessionId, { ...before, relayed_at: null, name, pid })
   const to = await orchestratorOn($, tty, name, 'relay')
-  if (!to) return `no orchestrator found for ${name} on ${tty ?? 'an unknown tty'}`
+  if (!to) return noOrchestrator($, sessionId, name, tty)
   const sent = await $.session.send({ to, text: stopText(name, stop) })
   if (!sent?.isDelivered) return `not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'} (${name}'s stop)`
   await markRelayed($, sessionId, before?.waiting ? clearedWait(before) : before ?? {}, key, name, pid, held)

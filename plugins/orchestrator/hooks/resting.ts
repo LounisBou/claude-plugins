@@ -1,31 +1,34 @@
 // hooks/resting.ts
 // The launched sessions of this machine that are not working (restingSessions), and what the module does with each: by
-// code, with no brief, row or pull request needed. Read every RESTING_TICK_MS by each orchestrator and the coordinator.
-// One of an orchestrator's own chain is told to it, which sends its next step or closes it; one done on a merged pull
-// request, with none of its own still open, is closed instead, its other rows released and said. One no live orchestrator
-// holds is closed when its last turn ended on done and the close's facts allow it (close-agent.ts), else the operator is
-// told, with the command that closes it. Each rest is acted on once for the one it was told to, by whichever session
-// claims it first. A reading that cannot be made whole judges nothing. The same beat tells an orchestrator the rows
-// whose date has come (row-due.ts). A session of no role that launched sessions is read the same for those alone, of
-// any role or none; and one told to the session that holds it, left at rest CLOSE_MS, is closed by the module.
+// code, with no brief, row or pull request needed. A launched session ends itself: REST_MS after a turn that left nothing
+// of its own running, its own module runs the host's exit, whatever the session that holds it is doing; its cost is on
+// its row, and a line left for that session, given with its next prompt, says since when, what its checkout holds and how
+// it is resumed. Every RESTING_TICK_MS each orchestrator, the coordinator and a session of no role that launched sessions
+// read the machine: a worker of its own done on a merged pull request, with none of its own still open, is closed, its
+// other rows released and said; one its own module did not end, still at rest CLOSE_MS, is closed by the launcher's
+// close. A reading that cannot be made whole judges nothing. The same beat tells an orchestrator the rows whose date has
+// come (row-due.ts).
 import { chainPath, chainTtyOf, parseChain } from '../core/chain-entries.ts'
-import { launcherOf } from '../core/orchestration.ts'
+import { ROUND_DIR } from '../core/orchestration.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
-import { isTemporary, withLockOver, writeAtomicOver } from '../core/store-io.ts'
-import { closeAgent, closeFacts, type ToClose } from './close-agent.ts'
-import { beatReload, type Ticking } from './guards.ts'
+import { isTemporary } from '../core/store-io.ts'
+import { checkoutWork, closeAgent, closeFacts, cwdOf, workText, writeCost, type ToClose } from './close-agent.ts'
+import { keepClosed, RESUMABLE_MS } from './closed-delivery.ts'
+import { beatReload, newsPath, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
-import { CHILD_CWD, configDir, dataDir, logLine, stateDir, storeIo } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
+import { monthFile, opQuestionsOf, previousMonth } from './op-question-format.ts'
 import { readPrFile } from './pr-file.ts'
+import { parseAsked } from './question.ts'
 import { releasedText } from './ready-agent.ts'
 import { dueRowsTick, hostBusy } from './row-due.ts'
 import { chainOwnerTty } from './relay.ts'
 import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
-import { orchestrationOf, waitDeadline } from './stop-gate.ts'
+import { hostTasks, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
-import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, restedKey, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
+import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
 import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
@@ -33,17 +36,21 @@ type Reads = Host<'env' | 'fs' | 'process'>
 // The beat's own nouns: the reading's, and those of the reload it asks.
 type Beating = Held & Ticking
 
-/** How long a session rests before it is told. */
-export const IDLE_MS = 20 * 60_000
+/** How long a launched session rests, nothing of its own running, before it ends itself. */
+export const REST_MS = 10 * 60_000
 export const RESTING_TICK_MS = 5 * 60_000
-/** How long a session told to the one that holds it rests before the module closes it. */
-export const CLOSE_MS = 90 * 60_000
+/** How long one rests before a supervising session closes it: its own module did not end it. */
+export const CLOSE_MS = 3 * REST_MS
 /** A session in a turn of its own, or a reading that failed, is read again this soon. */
 export const RESTING_RETRY_MS = 60_000
 
 /** A launched session that is not working: since when, what its wait file says, and the live orchestrator whose chain names it. */
 export type Resting = {
   session: string; name: string; tty: string; since: number; waiting: NonNullable<WaitRecord['waiting']> | null
+  /** What its wait says it waits for. */
+  blocks: string | null
+  /** A chain names its tty, and its window when it runs in one: the launcher made it. */
+  chained: boolean
   orchestrator: { session: string; name: string } | null
   /** The session that holds it has no role: one that launched it. */
   launched?: true
@@ -106,6 +113,27 @@ function launchedBy(rows: readonly [string, SessionRow][], chains: readonly { na
 }
 
 /*
+ * The sessions with a question between them and the operator: one they asked him with `ask`, still open (the round), or
+ * one he typed in their tab, still unanswered (op-question-format.ts). His to settle, whatever their wait file says: a
+ * session of no role declares no wait. Throws when either cannot be read.
+ */
+async function withOperator($: Reads, now: number): Promise<Set<string>> {
+  const data = await dataDir($)
+  const held = new Set<string>()
+  for (const entry of await entriesOf($, `${data}/${ROUND_DIR}`)) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json') || isTemporary(entry.name)) continue
+    // One answered and archived since the listing is there no more.
+    const asked = parseAsked(await presentText($, `${data}/${ROUND_DIR}/${entry.name}`))
+    if (asked?.status === 'open' && asked.sender.session !== '') held.add(sessionKey(asked.sender.session))
+  }
+  const at = new Date(now).toISOString()
+  for (const path of [monthFile(data, at), monthFile(data, previousMonth(at))]) {
+    for (const question of opQuestionsOf(await presentText($, path))) if (question.status === 'open') held.add(sessionKey(question.session))
+  }
+  return held
+}
+
+/*
  * Since when a session rests: the end of its last turn as its own row holds it, when the host dates its idle state
  * later. The host dates it anew with no turn run (it compacts an idle session), which would start the rest again:
  * told twice, and closed that much later. A row in a turn, or with no instant, leaves the host's.
@@ -118,11 +146,11 @@ export function restSince(row: Pick<SessionRow, 'busy' | 'updated_at'>, hostSinc
 /*
  * The launched sessions (role worker, or of no role and launched by a live session of none) of this machine that have not been working for `idleMs`: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
- * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
- * line's deadline), one spawned resident, and one a succession is handing over. Throws when the rows or the chains
- * cannot be read whole.
+ * out: one that waits on the operator (its wait file, or a question between them still open: `withOperator`), one whose wait carries a date still to come (`until <instant>`, or a status
+ * line's deadline) unless `dated` asks for it, one spawned resident, and one a succession is handing over. Throws when
+ * the rows or the chains cannot be read whole.
  */
-export async function restingSessions($: Reads, now: number, idleMs: number = IDLE_MS): Promise<Resting[]> {
+export async function restingSessions($: Reads, now: number, idleMs: number = REST_MS, dated = false): Promise<Resting[]> {
   const rows = await liveRows($, now)
   const chains = await chainsOf($)
   const resident = new Set(chains.flatMap(chain => parseChain(chain.text).filter(entry => entry.resident).map(entry => entry.tty)))
@@ -133,11 +161,12 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
   }
   const launched = launchedBy(rows, chains)
   const store = await storeOf($)
+  const asking = await withOperator($, now)
   // `spawn --successor` moves a chain before its successor's row is written (ledger.ts handedChain, the same bound).
   const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
   const found: Resting[] = []
   for (const [session, row] of rows) {
-    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty)) continue
+    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty) || asking.has(`sessions/${session}`)) continue
     const launcher = launched.get(`${tabOf(row)} ${row.tty}`)
     // A session of no role that none launched is the operator's own: never read.
     if (row.role === null && launcher === undefined) continue
@@ -148,36 +177,17 @@ export async function restingSessions($: Reads, now: number, idleMs: number = ID
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
     if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
-    if (waiting === 'operator' || (waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) continue
+    if (waiting === 'operator' || (!dated && waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) continue
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = row.role === null ? launcher : (owner === null ? undefined : orchestrators.get(owner)) ?? launcher
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
-    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
+    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, chained: chains.some(chain => parseChain(chain.text).some(entry => entry.tty === row.tty && (tabOf(row) === null || entry.tab_id === tabOf(row)))), orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
       delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
   return found
-}
-
-// Whether this rest of the session is still to be acted on for `mark`, the instant it began and who it goes to (its
-// orchestrator's session, else the operator): claimed by writing the mark under the file's lock. Another instant, or
-// another to go to (a successor, or nobody left), is not claimed yet.
-async function claim($: Held, path: string, mark: string): Promise<boolean> {
-  const io = storeIo($)
-  return withLockOver(io, path, async () => {
-    if ((await io.read(path))?.trim() === mark) return false
-    await writeAtomicOver(io, path, `${mark}\n`)
-    return true
-  })
-}
-
-// The claims of a reading that did not tell, given back: acted on again at the next one.
-async function giveBack($: Held, claims: readonly string[]): Promise<void> {
-  if (claims.length === 0) return
-  const done = await $.process.run(['rm', '-f', ...claims], { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)
-  if (done?.exitCode !== 0) await logLine($, 'resting', `claims not given back: ${claims.join(', ')}`)
 }
 
 /*
@@ -213,55 +223,44 @@ async function closeMerged($: Held, one: Resting, self: string): Promise<string 
   return `[module] ${one.name} (${one.tty}, session ${one.session}) was done on a merged pull request and is closed (resumable within the hour)${said.map(part => `; ${part}`).join('')}.`
 }
 
-// A rest the module closes past CLOSE_MS: nothing is waited for but its work, done or not said.
+// A rest a supervising session closes past CLOSE_MS: nothing is waited for but its work, done or not said.
 const closable = (one: Resting): boolean => one.waiting === null || one.waiting === 'delivered'
 
+// A line left for a session's next prompt (guards.ts gives it), each once: it wakes nobody.
+async function leaveNews($: Held, session: string, line: string): Promise<void> {
+  const path = await newsPath($, session)
+  const held = (await readOr($, path)).split('\n').filter(kept => kept !== '')
+  if (!held.includes(line)) await writeAtomic($, path, [...held, line].join('\n'))
+}
+
+// How a session closed at rest is taken back, as its line says it: the launcher resumes a conversation that spoke within the hour.
+const resumeText = (one: Resting, cwd: string | undefined): string =>
+  `until ${new Date(one.since + RESUMABLE_MS).toISOString()} the launcher's \`spawn --resume ${one.session} --dir "${cwd ?? '<its checkout>'}" --title "${one.name}"\` takes it back, past that a fresh agent`
+
+// The rests a close was refused for, each logged once.
+const refused = new Set<string>()
+
 /*
- * Closes a session this one holds, told and left at rest past CLOSE_MS, by the module's close: its facts (host idle, tree
- * clean and pushed) and the launcher's own refusals keep it open. `line`: what is said, null for a close to try again.
+ * Closes a session still at rest past CLOSE_MS, which its own module did not end, by the launcher's close: its facts
+ * (host idle, tree clean and pushed) and the launcher's own refusals keep it open, logged once a rest. The line that
+ * says it closed, or null.
  */
-async function closeRested($: Held, one: Resting, now: number): Promise<{ closed: boolean; line: string | null }> {
+async function closeRested($: Held, one: Resting, now: number): Promise<string | null> {
   const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, ended: true }
-  const head = `[module] ${one.name} (${one.tty}, session ${one.session}) rested ${Math.floor((now - one.since) / 60_000)} min`
+  const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
-  const done = facts.kind === 'close' ? await closeAgent($, target) : { closed: false, why: facts.why, ...(facts.kind === 'later' ? { later: true as const } : {}) }
-  if (done.closed) return { closed: true, line: `${head} and is closed; the launcher's \`spawn --resume ${one.session}\` takes it back.${done.why === null ? '' : ` (${done.why})`}` }
-  if (done.later) {
-    await logLine($, 'resting', `${one.name} at rest past the bound not closed yet: ${done.why ?? 'no reason given'}`)
-    return { closed: false, line: null }
-  }
-  return { closed: false, line: `${head} and is not closed: ${done.why ?? 'no reason given'}.` }
-}
-
-// What is told of one resting session, held by this orchestrator or by none, or null when the module closed it.
-async function actOn($: Held, one: Resting, now: number): Promise<string | null> {
-  const command = `bash ${launcherOf($.plugin.root)} close --tty ${one.tty} --expect-title "${one.name}"`
-  const head = `[module] ${one.name} (${one.tty}, session ${one.session}) has not been working for ${Math.floor((now - one.since) / 60_000)} min`
-  if (one.orchestrator !== null) return `${head} (${one.waiting ?? 'no status line'}): send it its next step, or close it with \`${command}\`.${closable(one) ? ` Left at rest, the module closes it ${CLOSE_MS / 60_000} min into its rest.` : ''}`
-  let why = ''
-  if (one.waiting === 'delivered') {
-    const target = { agent: one.name, tty: one.tty, session: one.session }
-    const facts = await closeFacts($, target)
-    const done = facts.kind === 'close' ? await closeAgent($, target) : { closed: false, why: facts.why }
-    if (done.closed) return null
-    why = ` (not closed: ${done.why ?? 'no reason given'})`
-  }
-  return `${head} and no live orchestrator holds it${why}: tell the operator in one line that \`${command}\` closes it, its session kept.`
-}
-
-// The operator told on their phone too: the host's own notification, best effort.
-async function push($: Held, line: string): Promise<void> {
-  try {
-    await $.tool.call({ tool: 'PushNotification', message: line.replace('[module] ', '').slice(0, 200), status: 'proactive' })
-  } catch (err) {
-    await logLine($, 'resting', `no push: ${messageOf(err)}`)
-  }
+  const done = facts.kind === 'close' ? await closeAgent($, target) : { closed: false, why: facts.why }
+  if (done.closed) return `[module] ${one.name} (session ${one.session}) rested ${Math.floor((now - one.since) / 60_000)} min and is closed; ${resumeText(one, cwd)}.${done.why === null ? '' : ` (${done.why})`}`
+  const mark = `${one.session} ${one.since}`
+  if (!refused.has(mark)) await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) at rest past the bound not closed: ${done.why ?? 'no reason given'}`)
+  refused.add(mark)
+  return null
 }
 
 // The lines of closes whose prompt was not taken, by session: the worker they name is gone, so no later reading says them.
 const unsaid = new Map<string, string[]>()
 
-/** One reading, and how long until the next. One that fails or whose line is dropped gives its claims back. */
+/** One reading, and how long until the next. One that fails or whose line is dropped keeps its lines for the next. */
 export async function restingTick($: Held, now: number = Date.now()): Promise<number> {
   const self = await $.session.id()
   if (await standingDown($, self, () => sessionNameOf($, self))) return RESTING_TICK_MS
@@ -270,59 +269,126 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
   if (me?.pid && await hostBusy($, me.pid)) return RESTING_RETRY_MS
   // A session of no role is read what it launched, and nothing else of the machine.
   const mineOnly = me !== null && me.role === null
-  const claims: string[] = []
-  const told: { one: Resting; line: string }[] = []
   const closedLines: string[] = [...unsaid.get(self) ?? []]
   const said = (one: Resting, what: string) => logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) ${what}`)
   try {
     for (const one of await restingSessions($, now)) {
       if (one.orchestrator?.session !== self && (mineOnly || one.orchestrator !== null)) continue
-      // Judged at every reading, claimed or not: its pull request may be merged long after the rest was told.
       const closed = one.launched ? null : await closeMerged($, one, self).catch(async err => { await said(one, `not judged for a merged close: ${messageOf(err)}`); return null })
       if (closed !== null) {
         closedLines.push(closed)
         await said(one, 'closed')
         continue
       }
-      const path = `${store}/${restedKey(one.session)}`
-      const mark = `${one.since} ${one.orchestrator?.session ?? 'operator'}`
-      const kept = `${mark} open`
-      // Its own, told at an earlier reading and still at rest past the bound: closed, or said once what keeps it open.
-      const marked = one.orchestrator !== null && closable(one) && now - one.since >= CLOSE_MS ? (await readOr($, path)).trim() : ''
-      if (marked === mark || marked === kept) {
-        const rested = await closeRested($, one, now)
-        if (rested.closed) {
-          closedLines.push(rested.line!)
-          await said(one, 'closed past the bound')
-        } else if (rested.line !== null && marked !== kept && await claim($, path, kept)) {
-          claims.push(path)
-          told.push({ one, line: rested.line })
-        }
-        continue
-      }
-      if (!await claim($, path, mark)) continue
-      claims.push(path)
-      const line = await actOn($, one, now)
-      if (line !== null) told.push({ one, line })
-      else {
-        claims.pop()
-        await said(one, 'closed')
-      }
+      // One nobody holds that no chain names was launched by nobody: the operator's own, whatever its name.
+      if (!closable(one) || now - one.since < CLOSE_MS || (one.orchestrator === null && !one.chained)) continue
+      const line = await closeRested($, one, now)
+      if (line === null) continue
+      await said(one, 'closed past the bound')
+      // Its own is said with its next prompt; one nobody holds is said to nobody.
+      if (one.orchestrator !== null) await leaveNews($, self, line)
     }
-    if (told.length === 0 && closedLines.length === 0) return RESTING_TICK_MS
-    const taken: unknown = await $.prompt.submit({ text: [...closedLines, ...told.map(({ line }) => line)].join('\n') })
+    if (closedLines.length === 0) return RESTING_TICK_MS
+    const taken: unknown = await $.prompt.submit({ text: closedLines.join('\n') })
     if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the line: ${String(taken.drop)}`)
   } catch (err) {
     if (closedLines.length > 0) unsaid.set(self, closedLines)
-    await giveBack($, claims)
     throw err
   }
   unsaid.delete(self)
-  for (const { one, line } of told) {
-    await said(one, one.orchestrator === null ? 'told to the operator' : one.launched ? 'told to the session that launched it' : 'told to its orchestrator')
-    if (one.orchestrator === null) await push($, line)
-  }
   return RESTING_TICK_MS
+}
+
+// ---- a launched session's own rest ----
+
+type Ending = Held & Host<'command'>
+
+/**
+ * What this session's own rest asks at `now`: `ends`, launched and at rest REST_MS with nothing of its own running (`inFlight`,
+ * what its last stop listed still running) and no question between it and the operator; `busy`, in a turn, whose end
+ * reads again; else `kept`, read again later. A stop that listed nothing known (null: the module reloaded since, or the
+ * turn was interrupted) keeps it until the next turn's end says. A wait's date holds nothing by itself: with nothing
+ * running, what it waits for is another session's to bring.
+ */
+export async function ownRest($: Reads & Host<'session'>, inFlight: readonly string[] | null, now: number): Promise<{ kind: 'ends'; one: Resting } | { kind: 'busy' | 'kept' }> {
+  const self = await $.session.id()
+  const one = (await restingSessions($, now, REST_MS, true)).find(found => found.session === self)
+  if (one === undefined) {
+    const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(self)}`))
+    return { kind: me?.pid && await hostBusy($, me.pid) ? 'busy' : 'kept' }
+  }
+  return inFlight === null || inFlight.length > 0 ? { kind: 'kept' } : { kind: 'ends', one }
+}
+
+/*
+ * Ends this session at rest: its cost on its row, its recorded delivery kept as closed, a line for the session that holds
+ * it (its last status, what its checkout holds that no remote has, how it is resumed), then the host's own exit. A dirty
+ * tree refuses nothing: its checkout stays, and the sweep deletes none that holds work. A cost that fails is said in the
+ * line. False, and no exit, when a turn started meanwhile or its line could not be left: it is read again.
+ */
+export async function endOwn($: Ending, one: Resting, now: number): Promise<boolean> {
+  const holder = one.orchestrator
+  const rested = Math.floor((now - one.since) / 60_000)
+  try {
+    // A session of no role has no row; a worker with none found has none to write.
+    const unwritten = holder === null || one.launched ? null : await (async () => {
+      const cost = await costRowOf($, one.name, await wholeRecords($, one.session, orchestrationOf(holder.name)), one.session)
+      return cost === undefined ? null : writeCost($, cost, one.session)
+    })().catch((err: unknown) => `its cost not recorded: ${messageOf(err)}`)
+    const cwd = await cwdOf($, one.session)
+    const work = holder === null || cwd === undefined ? null : await checkoutWork($, cwd)
+    // What came in while the cost and the checkout were read is a turn: its end reads the rest anew.
+    const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
+    if (!me?.pid || await hostBusy($, me.pid)) return false
+    if (holder !== null) {
+      const status = one.waiting === null ? 'no status line' : `${one.waiting}${one.blocks === null || one.blocks === one.waiting ? '' : `: ${one.blocks.slice(0, 200)}`}`
+      const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
+      // A delivery recorded stands as one closed on it does (closed-delivery.ts): its pull request is attended while it is resumed.
+      const delivery = one.delivered ?? one.lapsed
+      const orchestration = orchestrationOf(holder.name)
+      if (delivery !== null && orchestration !== null) await keepClosed($, { session: one.session, agent: one.name, orchestration, ...delivery, at: new Date(now).toISOString() })
+      await leaveNews($, holder.session, `[module] ${one.name} (session ${one.session}) rested ${rested} min with nothing of its own running (${status}) and ended itself, ${holds}; ${resumeText(one, cwd)}.${unwritten === null ? '' : ` (${unwritten})`}`)
+    }
+  } catch (err) {
+    await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) at rest does not end itself, its line not left: ${messageOf(err)}`)
+    return false
+  }
+  await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) ends itself after ${rested} min at rest, ${holder === null ? 'no live session holds it' : `said to ${holder.name}`}`)
+  // Queued by the host until the session is idle: it is.
+  $.command.run({ command: 'exit' }).catch((err: unknown) => logLine($, 'resting', `exit at rest failed: ${messageOf(err)}`))
+  return true
+}
+
+/** A launched session's own reading: what its last stop listed still running, and the one timer armed. */
+type Own = { inFlight: readonly string[] | null; armed: object | null }
+
+// One timer: a reading that keeps the session arms the next, a turn's end arms it anew.
+function armOwn($: Ending, own: Own): void {
+  const mine = {}
+  own.armed = mine
+  $.clock.after(REST_MS, async () => {
+    if (own.armed !== mine) return
+    own.armed = null
+    try {
+      const now = Date.now()
+      const due = await ownRest($, own.inFlight, now)
+      if (due.kind === 'kept' || (due.kind === 'ends' && !await endOwn($, due.one, now))) armOwn($, own)
+    } catch (err) {
+      await logLine($, 'resting', `own rest not read: ${messageOf(err)}`)
+      armOwn($, own)
+    }
+  })
+}
+
+// Armed in a session the launcher spawned that is a worker's or of no role: no other ends itself.
+async function armLaunched($: Ending, own: Own): Promise<void> {
+  try {
+    if (!await $.env.get('ORCHESTRATOR_SPAWNED')) return
+    const role = await sessionRole($, await $.session.id())
+    if (role === null || role === 'worker') armOwn($, own)
+  } catch (err) {
+    await logLine($, 'resting', `own rest not armed: ${messageOf(err)}`)
+  }
 }
 
 /** The one timer armed, and the session it was armed for. */
@@ -389,15 +455,35 @@ async function armSupervisor($: Beating, memory: Arming): Promise<void> {
 
 export function register(on: On<Beating>): void {
   const memory: Arming = { armed: null }
+  const own: Own = { inFlight: null, armed: null }
+  // What the stop lists still running is the turn's: a turn that starts forgets the last one's.
+  on('turn.start', {}, async (_$, e, next) => {
+    if (!e.agentId) own.inFlight = null
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
+  on('classic.Stop', {}, async (_$, e, next) => {
+    own.inFlight = hostTasks(e.background_tasks, e.session_crons)
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
   on('session.start', {}, async ($, e, next) => {
     await armSupervisor($, memory)
+    await armLaunched($, own)
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
   on('turn.complete', {}, async ($, e, next) => {
-    if (!e.agentId) await armSupervisor($, memory)
+    if (!e.agentId) {
+      await armSupervisor($, memory)
+      await armLaunched($, own)
+    }
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

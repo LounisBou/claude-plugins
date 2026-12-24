@@ -65,6 +65,18 @@ const lastLine = (run: { stdout?: unknown; stderr?: unknown }): string => {
   return last(run.stderr) ?? last(run.stdout) ?? ''
 }
 
+/** What a checkout holds that no remote has: the paths changed and the commits unpushed; null when it cannot be read. */
+export async function checkoutWork($: Held, cwd: string): Promise<{ dirty: number; ahead: number } | null> {
+  const run = (argv: readonly string[]) => $.process.run(argv, { timeoutMs: READ_BOUND_MS, cwd }).catch(() => null)
+  const [status, counted] = await Promise.all([run(['git', 'status', '--porcelain']), run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes'])])
+  if (status?.exitCode !== 0 || counted?.exitCode !== 0) return null
+  const ahead = await unpushedOf(run, Number(String(counted.stdout ?? '').trim()))
+  return ahead === null ? null : { dirty: String(status.stdout ?? '').split('\n').filter(line => line.trim() !== '').length, ahead }
+}
+
+/** The work a checkout holds, as a line says it. */
+export const workText = (work: { dirty: number; ahead: number }): string => `${work.dirty} paths changed, ${Number.isFinite(work.ahead) ? work.ahead : '?'} commits unpushed`
+
 /** What the facts say of closing the agent now: its last turn ended on done (not asked of one whose pull request ended), its host idle, its checkout clean and pushed. */
 export async function closeFacts($: Held, a: ToClose): Promise<CloseFacts> {
   const wait = parseWaitRecord(await readOr($, `${await storeOf($)}/${waitKey(a.session)}`))
@@ -72,15 +84,10 @@ export async function closeFacts($: Held, a: ToClose): Promise<CloseFacts> {
   const host = await hostOf($, a.session)
   if (host === null || typeof host.cwd !== 'string' || host.cwd === '') return { kind: 'later', why: 'no host record of its session read', stuck: true }
   if (host.status === 'busy') return { kind: 'later', why: 'its host is busy', stuck: true }
-  const run = (argv: readonly string[]) => $.process.run(argv, { timeoutMs: READ_BOUND_MS, cwd: host.cwd as string }).catch(() => null)
-  const [status, counted] = await Promise.all([run(['git', 'status', '--porcelain']), run(['git', 'rev-list', '--count', 'HEAD', '--not', '--remotes'])])
-  const unread: CloseFacts = { kind: 'later', why: `its checkout ${host.cwd} unread`, stuck: true }
-  if (status?.exitCode !== 0 || counted?.exitCode !== 0) return unread
-  const ahead = await unpushedOf(run, Number(String(counted.stdout ?? '').trim()))
-  if (ahead === null) return unread
-  const dirty = String(status.stdout ?? '').split('\n').filter(line => line.trim() !== '').length
-  if (dirty === 0 && ahead === 0) return { kind: 'close' }
-  return { kind: 'refused', why: `tree not clean in ${host.cwd} (${dirty} paths changed, ${Number.isFinite(ahead) ? ahead : '?'} commits unpushed)` }
+  const work = await checkoutWork($, host.cwd)
+  if (work === null) return { kind: 'later', why: `its checkout ${host.cwd} unread`, stuck: true }
+  if (work.dirty === 0 && work.ahead === 0) return { kind: 'close' }
+  return { kind: 'refused', why: `tree not clean in ${host.cwd} (${workText(work)})` }
 }
 
 // The launcher's exit for a close refused on the session's prompt (text the operator typed and has not sent, or a
@@ -106,7 +113,12 @@ export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean
     await logLine($, 'ledger', warned ?? `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)
     return { closed: true, why: null }
   }
-  const cost = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', a.cost.record, String(a.cost.row), '--session', a.session], { timeoutMs: READ_BOUND_MS * 6, cwd: CHILD_CWD })
+  return { closed: true, why: await writeCost($, a.cost, a.session) }
+}
+
+/** Writes a session's cost on its row (`dispatch-record.sh cost`, which counts a session once); what failed, null when written. */
+export async function writeCost($: Held, cost: { record: string; row: number }, session: string): Promise<string | null> {
+  const done = await $.process.run(['bash', `${$.plugin.root}/skills/orchestrator/scripts/dispatch-record.sh`, 'cost', cost.record, String(cost.row), '--session', session], { timeoutMs: READ_BOUND_MS * 6, cwd: CHILD_CWD })
     .catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: messageOf(err) }))
-  return { closed: true, why: cost.exitCode === 0 ? null : `its cost not recorded: ${lastLine(cost) || `dispatch-record.sh exited ${cost.exitCode}`}` }
+  return done.exitCode === 0 ? null : `its cost not recorded: ${lastLine(done) || `dispatch-record.sh exited ${done.exitCode}`}`
 }
