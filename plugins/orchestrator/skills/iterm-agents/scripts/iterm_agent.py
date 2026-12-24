@@ -306,9 +306,11 @@ def current_name(name):
 # directory » line every agent brief relies on.
 LEAN_REMOVED = ("Artifact", "SendFeedback", "Workflow", "ScheduleWakeup", "ReportFindings")
 # The tools only an orchestrator calls, registered in every session too: an implementer agent
-# is never given them, a title of no role being read as an agent's.
+# is never given them, a title of no role being read as an agent's. `settle` is not one of them:
+# a session of no role asks the operator with `ask` and closes what it asked with `settle`, and
+# the module registers neither for an agent.
 ORCH_TOOLS = ("mcp__orchestrator__review", "mcp__orchestrator__supervision",
-              "mcp__orchestrator__settle", "mcp__orchestrator__declare_wait")
+              "mcp__orchestrator__declare_wait")
 ORCH_TOOLS_KEPT = (ORCH, COORD, AUDIT)
 # The servers an orchestrator never calls, about 8.5 thousand tokens of schemas on every call:
 # its agents run them. A server's name removes each of its tools; `--keep-tool` brings one back.
@@ -6202,7 +6204,7 @@ def title_role(title):
 
 def default_removed(role):
     """The tools a session of this role is not given unless its spawn keeps them. An agent
-    (or a title of no role) loses the four an orchestrator alone calls and what an
+    (or a title of no role) loses the three an orchestrator alone calls and what an
     implementer never calls, an orchestrator the servers it never calls, and a coordinator or
     an auditor those and the review tools."""
     if role not in ORCH_TOOLS_KEPT:
@@ -10800,7 +10802,7 @@ def read_offered(path):
 def tool_rows(offered, catalogue):
     """The listing, one `kind | name | characters | tokens | roles` row per item. A `?` is a
     figure this transcript cannot give: a name the default removes from at least one role
-    (the five unused tools from every role, the four only an orchestrator calls from `Agent`) is listed even when the reader's own session lacks it (a
+    (the five unused tools from every role, the three only an orchestrator calls from `Agent`) is listed even when the reader's own session lacks it (a
     lean caller never received it), and a catalogue server has no size unless this session
     loaded it. The last field names the roles whose default removes the item, `-` when none
     does."""
