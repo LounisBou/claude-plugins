@@ -3,13 +3,13 @@
 // questions with the other machines' copies and says a machine it does not read; the coordinator's
 // pull keeps those copies.
 import { expect, test } from 'claude-code/testing'
-import { drawThread, listedTables, shortAnswer, stopThread, threadWindow } from '../op-question-pane.ts'
+import { drawThread, listedTables, readThread, shortAnswer, stopThread, threadWindow } from '../op-question-pane.ts'
 import { PANE_ID } from '../tabs.ts'
 import { parseRemoteCopy, OPQ_DIR, type OpQuestion } from '../op-question-format.ts'
 import { forgetPulls, pullRemoteAsked, PULL_COMMAND, PULL_EVERY_MS, WATCH_CHANGED, watchScript } from '../remote-pull.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { drawScreen } from './screen.ts'
-import { scrollTrack } from '../supervision.ts'
+import { machineOf, scrollTrack } from '../supervision.ts'
 import { hostOf } from '../../core/capture.ts'
 
 
@@ -264,4 +264,26 @@ test('a month of the store that cannot be read is said on a line, never drawn as
   expect(drawn).not.toContain('Nothing unanswered')
   // An absent file stays an empty one: nothing is said of the month before, which has none.
   expect(drawn).not.toContain('2026-11')
+})
+
+test('an open question of this machine whose session holds no row is said closed, and is no longer counted unanswered', async () => {
+  const files = new Map<string, string>()
+  const { dollar } = world(files)
+  // The name this machine reads for itself, whatever an earlier test left of it.
+  const here = await machineOf(dollar)
+  files.set(MONTH, lines(
+    question('oq-gone', { session: 's-gone', name: 'Work: gone', machine: here }),
+    question('oq-live', { session: 's-live', name: 'Orch: live', machine: here, at: '2026-12-03T12:10:00.000Z' }),
+    question('oq-far', { session: 's-far', name: 'Orch: far', machine: 'box-2', at: '2026-12-03T12:20:00.000Z' }),
+  ))
+  files.set(`${ROOT}/store/sessions/s-live`, '{}')
+  const thread = await readThread(dollar, NOW)
+  expect([...thread.ended]).toEqual(['oq-gone'])
+  const drawn = JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
+  expect(drawn).toContain('session fermée sans réponse')
+  expect(drawn).toContain('Unanswered (2)')
+  expect(drawn).not.toContain(`Work: gone · ${here}: words of oq-gone`)
+  expect(drawn).toContain(`Orch: live · ${here}: words of oq-live`)
+  // Another machine's sessions hold no row here: nothing is said of them.
+  expect(drawn).toContain('Orch: far · box-2: words of oq-far')
 })

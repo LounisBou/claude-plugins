@@ -14,7 +14,7 @@ import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 import { localMinute } from './relay.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { monthFile, opQuestionsOf, parseRemoteCopy, previousMonth, remoteCopyFile, OPQ_DIR, OPQ_REMOTE_DIR, type OpQuestion } from './op-question-format.ts'
-import { TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { machineOf, sessionKey, storeOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { messageOf, type Events, type Host, type Timer } from './host.ts'
 
@@ -37,7 +37,8 @@ type Memory = { ticker: Timer | null; seen: string; sinceDraw: number; thread: s
 const memory: Memory = { ticker: null, seen: '', sinceDraw: 0, thread: '', unfolded: new Set() }
 export const threadWindow = ownWindow('thread', 'end')
 
-export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[] }
+// `ended`: the open questions of this machine whose session holds no row any more: closed or gone, nothing will answer them.
+export type Thread = { entries: readonly OpQuestion[]; machines: readonly string[]; unread: readonly string[]; ended: ReadonlySet<string> }
 
 // The day is said only for another day than today, in the machine's local time.
 export function when(iso: string, now: number): string {
@@ -88,7 +89,17 @@ export async function readThread($: Host<'plugin' | 'env' | 'fs' | 'process'>, n
     else if (now - Date.parse(copy.at) > REMOTE_OLD_MS) machines.push(`${machine}: not read since ${when(copy.at, now)} — no coordinator running here`)
   }
   const entries = [...found.values()].filter(entry => entry.status !== 'withdrawn').sort((a, b) => a.at.localeCompare(b.at))
-  return { entries, machines, unread }
+  // A session that ended holds no row (three of his questions stayed « unanswered » for good, the oldest fourteen days,
+  // their sessions closed): its open question is said closed, not owed. A row that cannot be looked for says nothing.
+  const ended = new Set<string>()
+  const here = await machineOf($).catch(() => null)
+  const store = await storeOf($)
+  for (const entry of entries) {
+    if (entry.status !== 'open' || here === null || entry.machine !== here) continue
+    const lives = await $.fs.exists(`${store}/${sessionKey(entry.session)}`).catch(() => true)
+    if (!lives) ended.add(entry.id)
+  }
+  return { entries, machines, unread, ended }
 }
 
 /** The answer's first non-empty lines, ANSWER_CHARS at most, then what is left. */
@@ -138,8 +149,10 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     foot.push(text(line, style))
   }
   const block = (entry: OpQuestion): Piece => {
-    const open = entry.status === 'open'
+    const isEnded = thread.ended.has(entry.id)
+    const open = entry.status === 'open' && !isEnded
     const state = ' · unanswered'
+    const closed = ' · session fermée sans réponse'
     const answer = listedTables(entry.answer?.text.trim() ?? '')
     const unfenced = answer.replace(/^```.*$/gm, '')
     const short = shortAnswer(unfenced)
@@ -151,7 +164,7 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
     const name = entry.name ?? `session ${entry.session.slice(0, 8)}`
     const fold = isUnfolded ? '▾ Replier' : `▸ Déplier ${short.at(-1)}`
     let rows = 2
-    for (const line of [`${when(entry.at, now)} · ${name} · ${entry.machine}${open ? state : ''}`, `❯ ${asked(entry)}`, ...(isCut ? [fold] : [])]) rows += count(line, width - CARD_COLUMNS)
+    for (const line of [`${when(entry.at, now)} · ${name} · ${entry.machine}${open ? state : isEnded ? closed : ''}`, `❯ ${asked(entry)}`, ...(isCut ? [fold] : [])]) rows += count(line, width - CARD_COLUMNS)
     if (answer !== '') for (const line of lines) rows += count(line, width - CARD_COLUMNS - 2)
     const turn = () => {
       if (!memory.unfolded.delete(entry.id)) memory.unfolded.add(entry.id)
@@ -164,16 +177,16 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
       ...(open ? { borderColor: 'warning' } : { borderDimColor: true }),
       paddingX: 1,
       children: [
-        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(name, { color: 'success' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : [])] }),
+        el.Text({ children: [text(`${when(entry.at, now)} · `, { dimColor: true }), text(name, { color: 'success' }), text(` · ${entry.machine}`, { dimColor: true }), ...(open ? [text(state, { color: 'warning' })] : isEnded ? [text(closed, { dimColor: true })] : [])] }),
         text(`❯ ${asked(entry)}`, { bold: true, color: 'autoAccept' }),
         ...(answer === '' ? [] : [el.Box({ flexDirection: 'column', paddingLeft: 2, children: shown })]),
         ...(button === null ? [] : [button]),
       ],
     })
     // The button is the card's last row but one, above its border.
-    return { id: entry.id, form: `${entry.status}${isUnfolded ? ' open' : ''}`, rows, isOpen: isUnfolded, node, ...(button === null ? {} : { stop: { keys: [`fold-${entry.id}`], fromEnd: 2, node: button } }) }
+    return { id: entry.id, form: `${isEnded ? 'ended' : entry.status}${isUnfolded ? ' open' : ''}`, rows, isOpen: isUnfolded, node, ...(button === null ? {} : { stop: { keys: [`fold-${entry.id}`], fromEnd: 2, node: button } }) }
   }
-  const open = thread.entries.filter(entry => entry.status === 'open')
+  const open = thread.entries.filter(entry => entry.status === 'open' && !thread.ended.has(entry.id))
   // With a file not read, an empty thread or foot says nothing about what he asked.
   const whole = thread.unread.length === 0
   if (thread.entries.length === 0 && whole) said('No question of yours in the store.')
