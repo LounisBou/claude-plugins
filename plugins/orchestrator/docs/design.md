@@ -200,6 +200,7 @@ hooks/pr-file-format.ts              the pull request file's format, pure, read 
 hooks/close-agent.ts                 the module's close of an agent done with its Ready or merged pull request, an act of the tick
 hooks/delivered.ts                   a worker's delivery on its orchestrator's side: held to be told with the others in one prompt, its session closed on it; a review session closed on its own recorded verdict
 hooks/closed-delivery.ts             the store's files of the sessions closed on their delivery
+hooks/ended-rest.ts                  the store's files of the sessions that ended at rest, and what a send to one's name is completed with
 hooks/relief.ts                      the relief in place: at the turn end past the context gate the module compacts an orchestrator or an auditor where it runs, then has it read its state again (`succession.sh state`; an auditor, its brief and its report); it is told nothing of the gate
 hooks/resting.ts                     the launched sessions that are not working (`restingSessions`): one ends itself ten minutes into a rest that left nothing of its own running, a line left for the session that holds it; one its own module did not end is closed by a supervising session's beat; a rest is dated from the end of the session's last turn, whatever the host dates since
 hooks/row-due.ts                     the open rows whose `until` date has come, told to their orchestrator on the beat of `resting.ts`, once a date
