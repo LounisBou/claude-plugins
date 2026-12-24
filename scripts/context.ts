@@ -5,7 +5,7 @@
 //
 //   npm run context                     the table, at the working tree
 //   npm run context -- --base <ref>     the table and the difference against <ref>
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { processIo, type Io } from './lib/io.ts'
@@ -78,6 +78,10 @@ export function run(root: string, args: readonly string[], io: Io): number {
   if (now.missing.length > 0) return 1
   const at = args.indexOf('--base')
   const ref = at >= 0 ? args[at + 1] : undefined
+  if (ref !== undefined && spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root, stdio: 'ignore' }).status !== 0) {
+    io.err(`--base: no such commit, ${ref}`)
+    return 1
+  }
   const base = ref === undefined ? undefined : simulate(scenarios, readAt(root, ref)).tokens
   for (const line of table(now.tokens, base)) io.out(line)
   return 0

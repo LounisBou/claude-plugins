@@ -1,5 +1,6 @@
 import '../packages/core/src/test-tmp.ts'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -37,5 +38,25 @@ describe('context simulator', () => {
     const err: string[] = []
     assert.equal(run(root, [], { out: () => {}, err: l => { err.push(l) }, env: {} }), 1)
     assert.match(err[0] ?? '', /no such prompt file, s: p\/none\.md/)
+  })
+
+  it('compares against the base commit named, and refuses a base that is no commit', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ctx-'))
+    const put = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text) }
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'ignore' })
+    put('plugins/p/SKILL.md', 'z'.repeat(400))
+    put('ci/scenarios.json', JSON.stringify({ scenarios: { s: ['p/SKILL.md'] } }))
+    git('init', '-q')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'one')
+    put('plugins/p/SKILL.md', 'z'.repeat(440))
+    const out: string[] = []
+    const err: string[] = []
+    const io = { out: (l: string) => { out.push(l) }, err: (l: string) => { err.push(l) }, env: {} }
+    assert.equal(run(root, ['--base', 'HEAD'], io), 0)
+    assert.equal(out.at(-1), '| s | 110 | 100 | +10 |')
+    out.length = 0
+    assert.equal(run(root, ['--base', 'origin/none'], io), 1)
+    assert.deepEqual([out, err], [[], ['--base: no such commit, origin/none']])
   })
 })
