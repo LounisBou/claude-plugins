@@ -118,13 +118,16 @@ def _after_success(placed, states):
     return hidden
 
 
-def _stronger(runs, workflows, placed, states, hidden):
+def _stronger(runs, workflows, placed, states, hidden, proved):
     """The suites of `hidden` that run a check the success speaking for their workflow skipped: that
     success proved less than they will, so it does not speak for them. A pull request's draft-time run
     passes with its jobs skipped (an aggregator that always runs: torrent-mate#1467, Ready put while the
     run started at its undraft was still going, its shards running), and the run that follows runs them.
     A newer run that skips the same checks, or has cancelled them, runs nothing more and stays hidden.
-    A skipped matrix job keeps its name unexpanded (`shard ${{ matrix.shard }}/4`): it is every job of that shape."""
+    A skipped matrix job keeps its name unexpanded (`shard ${{ matrix.shard }}/4`): it is every job of that shape.
+    A check the speaking success skipped that an earlier success of its workflow passed (`proved`) is proved
+    at the head all the same: a run that skips its jobs because the head already passed them
+    (torrent-mate#1488) leaves nothing for a newer run to prove."""
     speaking = {}
     for workflow, entries in placed.items():
         for _, suite in entries:
@@ -139,11 +142,18 @@ def _stronger(runs, workflows, placed, states, hidden):
     for run in runs:
         workflow = speaking.get(str((run.get("check_suite") or {}).get("id")))
         if workflow is not None and run.get("status") == "completed" and run.get("conclusion") in ("skipped", "neutral"):
-            skipped.setdefault(workflow, set()).add(_check(run))
             name = run.get("name") or ""
+            shape = None
             if "${{" in name:
-                shape = ".+".join(re.escape(part) for part in re.split(r"\$\{\{.*?\}\}", name))
-                shapes.setdefault(workflow, []).append(re.compile(shape + r"\Z"))
+                shape = re.compile(".+".join(re.escape(part) for part in re.split(r"\$\{\{.*?\}\}", name)) + r"\Z")
+            passed = (workflow,) + _check(run) in proved or (
+                shape is not None and any(key[0] == workflow and shape.match(key[1] or "") for key in proved)
+            )
+            if passed:
+                continue
+            skipped.setdefault(workflow, set()).add(_check(run))
+            if shape is not None:
+                shapes.setdefault(workflow, []).append(shape)
     stronger = set()
     for run in runs:
         suite = str((run.get("check_suite") or {}).get("id"))
@@ -225,7 +235,9 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     newer than the latest settled run of a workflow, when it succeeded, are left
     out altogether (_after_success), those holding a failed job and those running a check that success skipped
     (_stronger) excepted. A check not finished in a run older
-    than a successful run of its workflow in which it succeeded is left out too (_proved). A run of a suite the mapping
+    than a successful run of its workflow in which it succeeded is left out too (_proved). A check skipped in
+    a later run keeps the conclusion of the latest run that did not skip it: a run that skips its jobs
+    because the head already passed them (torrent-mate#1488, on a label) takes no proof away, and no failure either. A run of a suite the mapping
     does not hold (the Actions listing lags the check runs) that was cancelled, skipped or has not
     finished is left out when its check, name and app, passed at the head. Every other conclusion of
     an older run counts."""
@@ -233,6 +245,7 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
         return list(runs), 0, []
     states = states or {}
     placed = _placed(workflows, suite_runs)
+    proved = _proved(runs, workflows, suite_runs, states)
     hidden = _after_success(placed, states)
     # A job that failed in a run newer than the success is a failure, whatever its run goes on to do.
     hidden -= {
@@ -242,7 +255,7 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     }
     if hidden:
         # Nor does a success hide a run that runs what it skipped.
-        hidden -= _stronger(runs, workflows, placed, states, hidden)
+        hidden -= _stronger(runs, workflows, placed, states, hidden, proved)
     if hidden:
         runs = [run for run in runs if str((run.get("check_suite") or {}).get("id")) not in hidden]
         suite_runs = {suite: run_id for suite, run_id in suite_runs.items() if suite not in hidden}
@@ -256,7 +269,6 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     incomplete = {str((run.get("check_suite") or {}).get("id")) for run in runs if run.get("status") != "completed"}
     waiting = sum(1 for entries in placed.values() if states.get(entries[0][1]) in _GOING and entries[0][1] not in incomplete)
     passed = {_check(run) for run in runs if run.get("status") == "completed" and run.get("conclusion") == "success"}
-    proved = _proved(runs, workflows, suite_runs, states)
     kept = []
     groups = {}
     for run in runs:
@@ -281,8 +293,10 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
         else:
             kept.append(run)
     for group in groups.values():
-        newest = max(run["id"] for run in group)
-        kept.extend(run for run in group if run["id"] == newest)
+        # A skip concludes nothing: the latest run of the check that did not skip it counts, when there is one.
+        ran = [run for run in group if run.get("status") != "completed" or run.get("conclusion") != "skipped"] or group
+        newest = max(run["id"] for run in ran)
+        kept.extend(run for run in ran if run["id"] == newest)
     return kept, waiting, _unreported(placed, states, runs)
 
 
