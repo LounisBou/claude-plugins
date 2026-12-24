@@ -3517,6 +3517,56 @@ print(out.getvalue().strip())" 2>&1; }
   check "its title is read on window 0 and refuses another, the server kept" "1|1|0" \
     "$(aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-noaud.txt" SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: other' --end-agents --keep-checkout > "$WORK/aih-notab.out" 2>&1; echo $?)|$(grep -c "titled 'Orch: x', which does not contain 'Orch: other'" "$WORK/aih-notab.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
   aihsrv kill-server 2>/dev/null
+  # The agents of a session in no home session (one with no role, in a plain tab) are the windows
+  # of one server of their own, named after that session: the first agent starts it in window 0,
+  # shown by one tab, the next is a window after it, and any session closes one by its tty, window
+  # 0 like the others (the operator's order of 2026-12-24: each reviewer of /implement:review
+  # opened as an iTerm2 tab of its own). The one tab asked of the app is the server's.
+  AGSRV=agents-a1b2c3d4
+  agsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AGSRV" "$@"; }
+  ag_bar() { agsrv list-windows -t home -F '#{window_name}' | nl_join; }
+  ag_spawn() { # <spawn's words...>: the exit code, the tab asked of the app
+    aih_env CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000 ORCHESTRATOR_SELF_TTY=/dev/ttys900 "$py" -c "
+import contextlib, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+asked = []
+m.run = lambda fn: None
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+m.open_home_tab = lambda socket, title, anchor, what, place=None: (asked.append('%s|%s' % (socket, title)), ('/dev/ttys962', {'terminal': m.NO_TAB}))[1]
+code = 0
+with open('$WORK/ag.out', 'w') as out, open('$WORK/ag.err', 'w') as err, \
+     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify', '--model', 'a-model', '--effort', 'high'] + sys.argv[1:]))
+    except SystemExit as exc:
+        code = exc.code or 0
+print('%s|%s' % (code, ','.join(asked) or 'no-tab'))
+" "$@"; }
+  agsrv kill-server 2>/dev/null
+  check "the first agent of a session in no home starts that session's agents' server in window 0, shown by one tab named after the session" \
+    "0|$AGSRV|Agents: Coord: c|Review: a|1" \
+    "$(ag_spawn --title 'Review: a')|$(ag_bar)|$(grep -cx "$(agsrv display-message -p -t home:0 '#{pane_tty}')" "$WORK/ag.out")"
+  check "its next agent is a window after it in the same server, and no tab is asked of the app" \
+    "0|no-tab|Review: a⏎Review: b|1" \
+    "$(ag_spawn --title 'Review: b')|$(ag_bar)|$(grep -cx "$(agsrv display-message -p -t home:1 '#{pane_tty}')" "$WORK/ag.out")"
+  AG0=$(agsrv display-message -p -t home:0 '#{pane_tty}')
+  check "any session closes one by its tty, window 0 like the others, the rest kept" \
+    "1|Review: b" \
+    "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$AG0" --expect-title 'Review: a' 2>/dev/null | grep -cx "closed 1 session on $AG0")|$(ag_bar)"
+  agsrv kill-server 2>/dev/null
+  ag_dry() { ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" CLAUDE_CONFIG_DIR="$AUDCFG" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME \
+    ORCHESTRATOR_PS_TABLE="$WORK/ps-aih.txt" ORCHESTRATOR_TRUST_FILE="$AUDTRUST" "$@" bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --title 'Work: a' --model a-model --effort high 2>&1 | grep '^agents_server=' | nl_join; }
+  check "a caller that is no host session keeps its tabs, and one in a home session its windows" \
+    "agents_server=$AGSRV||" \
+    "$(ag_dry env CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000)|$(ag_dry env)|$(ag_dry env CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000 TMUX=/x/orch-1,1,0 TMUX_PANE=%1)"
+  check "and on a machine with no tmux a session's agents stay tabs" "agents-a1b2c3d4|" \
+    "$(CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000 "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+with_tmux = m.agents_socket()
+m.TMUX_BIN = '$WORK/no-such-tmux'
+print('%s|%s' % (with_tmux, m.agents_socket()))")"
   # The wake resumes each auditor right of window 0 of its woken orchestrator's home, on its
   # session's own pair, past the hour of its cache.
   aih_reset
@@ -10189,6 +10239,9 @@ app = App([W([T("1", S("S-OWN", "/dev/ttys801")), T("2", S("S-AG", "/dev/ttys802
 class Api:
     async def async_get_app(self, connection): return app
 ia.run = lambda fn: asyncio.run(fn(Api(), None))
+# This probe reads the tab an agent gets from a caller with no tmux on its machine, or that is no
+# host session: the agents' server of a session in no home has its own cases, on a real server.
+ia.agents_socket = lambda: ""
 ia.SPAWN_TIMEOUT = 1
 ia.time.sleep = lambda s: None
 ia.find_transcript = lambda d, since: "/x/t.jsonl" if scenario.startswith("transcript") else None

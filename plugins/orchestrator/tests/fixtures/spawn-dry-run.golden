@@ -25,6 +25,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, right of self, no chain
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -53,6 +54,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, right of self, chain of two
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -81,6 +83,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, left of self, chain ignored
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -109,6 +112,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, explicit right anchor
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -137,6 +141,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, explicit left anchor
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -165,6 +170,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, two anchors refused
 ERROR: spawn: --left-of and --right-of are mutually exclusive
@@ -196,6 +202,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, resident
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -224,6 +231,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, no verify, trust
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -252,6 +260,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, free title
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -280,6 +289,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, bad title refused
 The launch is refused below. Tell the operator now, quoting the refusal; never stand in for the session it was to open (auditor, worker, review) with a subagent or your own reading without his word. That session's work stays its own, a correction of a few lines included unless the fast lane is on: relaunch it, or ask him.
@@ -312,6 +322,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, model
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -340,6 +351,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, inherit model
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -368,6 +380,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, gate tokens
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -396,6 +409,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, tools kept and dropped
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -424,6 +438,7 @@ tools_removed=Artifact,SendFeedback,ScheduleWakeup,ReportFindings,mcp__orchestra
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, account connectors
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -452,6 +467,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, no remote control
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -480,6 +496,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, brief
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -510,6 +527,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, prompt file
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
@@ -538,6 +556,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, no prompt refused
 ERROR: spawn: refused: no startup prompt: the host writes no transcript before a first prompt, so the session's mode cannot be read; give the brief with --prompt or --prompt-file
@@ -892,6 +911,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, mcp named
 launch=cd @WORK@ && export ORCHESTRATOR_SPAWNED=1 && export ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000 && export ORCHESTRATOR_TIER=light && export CLAUDE_CONFIG_DIR=@WORK@/config && export ORCHESTRATOR_PROMPT_FILE=@WORK@/state/prompts/prompt-Agent--a-@TIME@.txt && printf '\033]0;%s\007' 'Agent: a' && exec @WORK@/bin/host-cli --model a-model --effort medium --disallowedTools Artifact SendFeedback Workflow ScheduleWakeup ReportFindings mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait AskUserQuestion mcp__cloudflare mcp__bugs-bot mcp__pr-review --strict-mcp-config --mcp-config @WORK@/state/prompts/mcp-Agent--a-@TIME@.json --permission-mode auto --settings '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,"enabledPlugins":{"pr-review@m":false,"pr-review-toolkit@o":false},"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' "$(cat @WORK@/state/prompts/prompt-Agent--a-@TIME@.txt)" --name 'Agent: a'
@@ -919,6 +939,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### agent, mcp none
 launch=cd @WORK@ && export ORCHESTRATOR_SPAWNED=1 && export ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000 && export ORCHESTRATOR_TIER=light && export CLAUDE_CONFIG_DIR=@WORK@/config && export ORCHESTRATOR_PROMPT_FILE=@WORK@/state/prompts/prompt-Agent--a-@TIME@.txt && printf '\033]0;%s\007' 'Agent: a' && exec @WORK@/bin/host-cli --model a-model --effort medium --disallowedTools Artifact SendFeedback Workflow ScheduleWakeup ReportFindings mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait AskUserQuestion mcp__cloudflare mcp__bugs-bot mcp__pr-review --strict-mcp-config --permission-mode auto --settings '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,"enabledPlugins":{"pr-review@m":false,"pr-review-toolkit@o":false},"awaySummaryEnabled":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off","CLAUDE_CODE_SILENT_TURN_REMINDER":"0","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' "$(cat @WORK@/state/prompts/prompt-Agent--a-@TIME@.txt)" --name 'Agent: a'
@@ -946,6 +967,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 exit=0
 ### close
 close=/dev/ttys901 expect_title=Agent: x
@@ -979,6 +1001,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 close=/dev/ttys901 expect_title=Agent: x
 exit=0
 ### rotate, auditor refused
@@ -1012,6 +1035,7 @@ tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>
+agents_server=agents-sdry
 close=/dev/ttys950 expect_title=
 exit=0
 ### rotate, coordinator refused
