@@ -108,10 +108,17 @@ const NOT_HIS_WORDS = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content[^>]*>|``
 // A question mark that ends a word of his, a closing quote or bracket after it or not.
 const ASKS = /[^\s?!]\s?\?+["'»)\]]*(?:\s|$)/
 
-/** Whether a message he typed carries a question of his: a question mark in his own words, what he pasted set aside. */
+/*
+ * A sentence of his that opens on a question's words: he dictates, and what he dictates carries no mark. Of his 621
+ * messages of 2026-12-15 to 2026-12-24 on this machine, 123 held a question mark and 12 more opened a sentence this
+ * way, each a question; « quand », « qui » and « où » opened 4 others, none a question, and are left out.
+ */
+const OPENS = /(?:^|[.!?…:;\n])\s*(?:est-ce qu|pourquoi\b|qu['’]est-ce|c['’]est quoi)/i
+
+/** Whether a message he typed carries a question of his: a question mark in his own words or a sentence that opens on a question's, what he pasted set aside. */
 export function hisQuestion(text: string): boolean {
   const own = text.replace(NOT_HIS_WORDS, ' ')
-  return ASKS.test(own) && own.trim().split(/\s+/).length >= 2
+  return (ASKS.test(own) || OPENS.test(own)) && own.trim().split(/\s+/).length >= 2
 }
 
 /** The question as his store holds it, and where. */

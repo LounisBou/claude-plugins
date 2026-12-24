@@ -326,9 +326,18 @@ test('a message he types carries a question when his own words hold a question m
     '"Fusions et essais non portés jusqu’ici : IznoServer, mini-tech2." ça veut dire quoi ?',
     'tu fais quoi ?\n<pasted_content id="1">log</pasted_content id="1">',
     '« on fusionne ? »',
+    // Dictated, with no mark: a sentence that opens on a question's words.
+    'Pourquoi taper implement review ouvre des onglets en dehors, en plus de serveur tmux. Parce que les agents sont pas dedans',
+    'et qui passent jamais en ready. Est-ce que tu peux prévenir tous les agents',
+    'c\'est quoi la boite autre compte je vois pas de boite autre compte',
+    'Bon.\nqu’est-ce qui ouvre les onglets de review là',
   ]) expect(hisQuestion(text), text).toBe(true)
   for (const text of [
-    'continu', 'vas-y, fusionne', '?',
+    'continu', 'vas-y, fusionne', '?', 'pourquoi',
+    'Quand tu auras tout fini tes tâches, tu feras un tour des plugins',
+    'C\'est un défaut grave ! Qui fait perdre beaucoup de temps',
+    'je ne sais pas pourquoi il est à l\'arrêt, relance-le',
+    '<pasted_content id="1">Pourquoi ça échoue</pasted_content id="1"> corrige',
     '<pasted_content id="1">why did it fail?</pasted_content id="1">',
     'regarde https://example.com/search?q=1 et corrige',
     'corrige `a ? b : c` dans ce fichier',
