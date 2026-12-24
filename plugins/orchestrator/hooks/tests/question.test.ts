@@ -929,6 +929,21 @@ test('his words in the session\'s own tab withdraw the question of its stop, and
   expect(stored(none)).toEqual([])
 })
 
+test('a stop asked whose question he closed is kept no longer once the stop stands no more: the next stop is asked on its own', async () => {
+  const { dollar, files } = world({ me: BELT })
+  const id = (await stopDeclared(dollar, STOP, null, NOW))!
+  // While its question is open, a turn that ends on no stop keeps it.
+  await stopLifted(dollar)
+  expect(kept(files)).toEqual({ asked: id })
+  // He answers to go on; a reload had emptied the module of the stop, so nothing marked it ended. The session works again.
+  answer(files, id, 'A')
+  await stopLifted(dollar)
+  expect(kept(files)).toBe(null)
+  const next = await stopDeclared(dollar, STOP, null, new Date(T0 + 60_000))
+  expect(next).not.toBe(null)
+  expect(next).not.toBe(id)
+})
+
 test('his answer to the question of a stop ends the stop once, and no stop is asked back again until he speaks in the tab', async () => {
   const { dollar, files } = world({ me: BELT })
   expect(await stopAnswered(dollar)).toBe(false)
