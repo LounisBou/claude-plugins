@@ -3042,7 +3042,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // The open questions asked with `ask` (question.ts), drawn from their fields.
       let asked: Asked[] = []
       let owners = new Map<string, string>()
-      let none = 'type /supervision to open the pane again'
+      let none = 'this pane is fed no more: type /supervision to close it, then again to open it'
       let ownUnattended: UnattendedPaneLine[] | null = null
       let ownFast = false
       let prose: { head: string; text: string }[] = []
