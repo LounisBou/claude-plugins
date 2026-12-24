@@ -16,9 +16,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ghlib import assets, cache, comments, errors, fmt, http as transport, issues, meta, pending, pr, protect, repo, reviews, stdinjson  # noqa: E402
+from ghlib import assets, cache, cicost, comments, errors, fmt, http as transport, issues, meta, pending, pr, protect, repo, reviews, stdinjson  # noqa: E402
 
-_MODULES = (pr, comments, reviews, meta, pending, issues, assets, protect)
+_MODULES = (pr, comments, reviews, meta, pending, issues, assets, protect, cicost)
 
 
 # A path of the API: anything else, appended to its address, could name another host.

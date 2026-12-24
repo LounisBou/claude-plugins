@@ -4576,6 +4576,38 @@ check "pr-merge without --stack merges the pull request itself" "True" \
   "$(ghs pr-merge 10 --format raw | python3 -c 'import json,sys; print(json.load(sys.stdin)["merged"])')"
 check "and reads no stack" "0" "$(grep -c 'state=open' "$SF/sent.jsonl" || true)"
 
+echo "== ci-cost: what a repository's CI costs =="
+
+check "ci-cost's figures, sample, split of a span over the cap and label triggers, case by case" "" \
+  "$(python3 "$ROOT/tests/cicost_cases.py" "$GHDIR" | grep -v '^ok ')"
+
+# The command whole, GitHub answered by fixtures at a fixed clock, the quota note read in a HOME of its own.
+CC="$WORK/cicost"; mkdir -p "$CC/fix" "$CC/home"
+CCNOW=$(python3 "$ROOT/tests/cicost_cases.py" "$GHDIR" fixtures "$CC/fix")
+ghcc() { env HOME="$CC/home" GH_FIXTURES="$CC/fix" GH_NOW="$CCNOW" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" "$@"; }
+ccread() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+check "ci-cost names the window, the runs read and GitHub's count" "acme/thing 2026-12-17T08:00:00Z 2026-12-24T08:00:00Z 7 7 False" \
+  "$(ghcc ci-cost | ccread '" ".join(str(d[k]) for k in ("repo", "since", "until", "runs", "total", "truncated"))')"
+check "ci-cost lists the workflows by their file, the heaviest first" "CI 6 49.0|Docs 1 1.0" \
+  "$(ghcc ci-cost | ccread '"|".join("%s %d %s" % (w["name"], w["runs"], w["wall_min"]) for w in d["workflows"])')"
+check "ci-cost bills the heaviest workflow's green runs, whole and by event" "CI 3 3.0 pull_request=2.0 push=12.0" \
+  "$(ghcc ci-cost | ccread '"%s %d %s %s" % (d["sample"]["workflow"], d["sample"]["runs"], d["sample"]["billable_median_min"], " ".join("%s=%s" % (e, f["billable_median_min"]) for e, f in sorted(d["sample"]["by_event"].items())))')"
+check "ci-cost --sample reads the jobs of that many runs" "1 2" \
+  "$(ghcc ci-cost --sample 1 | ccread 'd["sample"]["runs"]') $(ghcc ci-cost --sample 2 | ccread 'd["sample"]["runs"]')"
+check "ci-cost names the workflow a label starts, and each file it could not read" \
+  ".github/workflows/ci.yml:labeled,unlabeled read=2 unread=.github/workflows/broken.yml,.github/workflows/gone.yml" \
+  "$(ghcc ci-cost | ccread '"%s read=%d unread=%s" % (" ".join(f["path"] + ":" + ",".join(f["events"]["pull_request"]) for f in d["listens_to_labels"]["files"]), d["listens_to_labels"]["read"], ",".join(u["path"] for u in d["listens_to_labels"]["unread"]))')"
+check "ci-cost writes nothing" "0" "$(grep -vc '"method": "GET"' "$CC/fix/sent.jsonl")"
+check "ci-cost --workflow reads that workflow's runs alone, from the tool's JSON too" "CI 6|CI 6" \
+  "$(ghcc ci-cost --workflow ci.yml | ccread '" ".join("%s %d" % (w["name"], w["runs"]) for w in d["workflows"])')|$(printf '%s' '{"command":"ci-cost","args":{"workflow":"CI","days":7},"repo":"acme/thing"}' | ghcc --stdin-json | ccread '" ".join("%s %d" % (w["name"], w["runs"]) for w in d["workflows"])')"
+check "ci-cost --workflow refuses a name the repository has not, and names those it has" "error: no workflow named nope; known: CI, Docs" \
+  "$(ghcc ci-cost --workflow nope 2>&1)"
+check_status "ci-cost refuses more than 30 days" 1 ghcc ci-cost --days 31
+check_status "ci-cost refuses a sample of none" 1 ghcc ci-cost --sample 0
+mkdir -p "$CC/home/.claude/plugins/data/github-lounisbou/rest-cache"
+printf '%s' '{"remaining": 10, "reset": 4102444800}' > "$CC/home/.claude/plugins/data/github-lounisbou/rest-cache/rate.json"
+check "ci-cost does not start under the quota's reserve" "error: quota: reset 2100-01-01T00:00:00Z" "$(ghcc ci-cost 2>&1)"
+
 echo "== the hooks module's tests =="
 
 # The guards' own tests (hooks/*.test.ts) run only in the host's kit. Without `claude` the check
