@@ -61,8 +61,8 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'prompt' | 'session' | 't
 export type Ticking = Held & Host<'command'>
 
 // What a call beneath answered, read for the marks of one that did not go through.
-function answered(out: unknown): { isError?: unknown; deny?: unknown; isDelivered?: unknown } {
-  return (typeof out === 'object' && out !== null ? out : {}) as { isError?: unknown; deny?: unknown; isDelivered?: unknown }
+function answered(out: unknown): { isError?: unknown; deny?: unknown } {
+  return (typeof out === 'object' && out !== null ? out : {}) as { isError?: unknown; deny?: unknown }
 }
 
 export function roleLine(role: string, root = ''): string {
