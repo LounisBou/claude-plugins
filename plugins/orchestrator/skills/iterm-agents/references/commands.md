@@ -163,7 +163,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   without its effort is refused. Lands immediately right of you, joins no chain (chain=none) and
     #   comes up under remote control under its name. Refuses --successor, --auditor, an
     #   anchor, --title-free, --tier, --inherit-model, --resident and --no-remote-control.
-    # --resume <session>: a closed worker resumed in its checkout (`--dir`, `--title "Work: <subject>"`, a startup
+    # --resume <session>: a closed session resumed in its checkout (`--dir`, `--title "<its name>"`, a startup
     #   prompt, its next work): the same conversation, on the model, effort and plan its transcript
     #   names (--tier, --model, --effort, --inherit-model not read; --plan wins, its cache
     #   lost). Refused past the hour its cache lives (`ORCHESTRATOR_RESUME_WITHIN`, in seconds), with no transcript or pair, an account of neither plan or no

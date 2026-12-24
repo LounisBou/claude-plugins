@@ -62,8 +62,8 @@
 #     is made by AppleScript where the app answers, else opens from the graphic session (none: it fails)
 #     ORCHESTRATOR_NO_VIEW=1 on the line marks its home server as launched for a proof: the
 #     coordinator's machine opens no view of it
-#   iterm-agent.sh spawn --dir <path> --title "Work: <subject>" --tier <tier> --resume <session id> (--prompt <text> | --prompt-file <path>)
-#     a closed agent resumed in its checkout, refused when its last turn is over an hour old
+#   iterm-agent.sh spawn --dir <path> --title "<its name>" --resume <session id> (--prompt <text> | --prompt-file <path>)
+#     a closed session resumed in its checkout under the name it had, refused when its last turn is over an hour old
 #   iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <path> [--model <id> --effort <level>] [--plan 1|2|auto] (--prompt <text> | --prompt-file <path>)
 #     a new orchestrator opened on the operator's order, by a coordinator or an orchestrator
 #     only: immediately right of the caller, the pair the order names or the host's default

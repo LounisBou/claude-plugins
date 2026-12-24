@@ -5155,7 +5155,17 @@ touch -t 202001010000 "$ORCHESTRATOR_PROJECTS_DIR/p/s-e7-cold.jsonl"
 check "a closed agent whose last turn is past the hour is refused, a fresh agent named" "1|1|0" \
   "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c 'a fresh worker from `brief.sh rotation`')|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-cold | grep -c '^launch=')"
 check "a resume with no transcript is refused, and a resume of no agent or wake is refused" "1|1|1|1" \
-  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none | grep -c 'no transcript for session s-e7-none')|$(e7 "$E7ORCH" --successor --resume s-e7-closed | grep -c "is a wake's or a worker's")|$(e7 "$E7ORCH" --title 'Audit: x' --auditor --resume s-e7-closed >/dev/null 2>&1; echo $?)"
+  "$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none >/dev/null 2>&1; echo $?)|$(e7 "$E7ORCH" --title 'Agent: x' --tier light --resume s-e7-none | grep -c 'no transcript for session s-e7-none')|$(e7 "$E7ORCH" --successor --resume s-e7-closed | grep -c "is a wake's or a closed session's")|$(e7 "$E7ORCH" --title 'Audit: x' --auditor --resume s-e7-closed >/dev/null 2>&1; echo $?)"
+# A session ended at rest is taken back by the command its line gave its holder, as it stands: no tier, the name it had
+# whatever its shape, its own pair. The line of 2026-12-24, run by its holder, a session of no role, was refused
+# (« --resume is a wake's or a worker's »), then would have been on its title.
+E7FREE="$WORK/ps-e7-free.txt"; printf '/dev/ttys900 claude --name Fable: correction plugins\n' > "$E7FREE"
+pair_transcript s-e7-rested r-model high
+E7REST=$(e7 "$E7FREE" --resume s-e7-rested --title "Fable: agents à l'arrêt")
+check "a session of no role ended at rest is taken back by its line's command: its conversation, its name, its own pair" "1|1|1|append|0" \
+  "$(e7f "$E7REST" launch | grep -cE "'--resume' s-e7-rested ")|$(e7f "$E7REST" name | grep -cx "Fable: agents à l'arrêt")|$(e7f "$E7REST" launch | grep -c -- '--model r-model --effort high')|$(e7f "$E7REST" chain)|$(e7 "$E7FREE" --resume s-e7-rested --title "Fable: agents à l'arrêt" >/dev/null 2>&1; echo $?)"
+check "so is a reviewer, and a fresh session of that name is still held to the shape" "1|1|1" \
+  "$(e7l "$E7ORCH" --resume s-e7-rested --title 'Review: app#12' | grep -cE "'--resume' s-e7-rested .*--name 'Review: app#12'")|$(e7 "$E7FREE" --tier light --title "Fable: agents à l'arrêt" >/dev/null 2>&1; echo $?)|$(e7 "$E7FREE" --tier light --title "Fable: agents à l'arrêt" | grep -c 'pass --title-free for a tab named otherwise')"
 # A closed agent resumed reads its cache only on the account and the model it lived on (measured on
 # 11 resumes: 5 rewrote their context because the caller's plan was not the session's, 2 because
 # --tier changed the model). So a resume runs on the pair of its own transcript and on the plan its
