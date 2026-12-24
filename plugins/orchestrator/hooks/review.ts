@@ -15,7 +15,7 @@ import { ACCEPTANCE, acceptanceDetail, DETAIL_MAX } from '../core/pr-record.ts'
 import { AUDIT_CONTRACT, type Decision, type FindingSeverity } from '../core/learning.ts'
 import { parseFindingId, parseLensFindings } from '../core/lens.ts'
 import { PLAN_NEEDS, REVIEW_ROUNDS, reviewNeed } from '../core/readiness.ts'
-import { isOrchestratorSession, sessionNameOf } from './supervision.ts'
+import { isOrchestratorSession, REFERENCED, sessionNameOf } from './supervision.ts'
 import { roleOf } from '../core/names.ts'
 import { messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, prRecordsRoot, storeIo } from './module-io.ts'
@@ -24,9 +24,9 @@ import { updateOver } from '../core/store-io.ts'
 import { planNotePath } from '../skills/orchestrator/scripts/lib/record-paths.ts'
 import { wakeReconciler } from '../core/reconcile-wake.ts'
 import { countRound, headOf, repositoryOf } from './review-rounds.ts'
-import { oweRound } from './review-close.ts'
+import { askerOf, handOver, keepVerdict, oweRound } from './review-close.ts'
 
-type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock'>
+type Held = Host<'plugin' | 'env' | 'process' | 'tool' | 'session' | 'fs' | 'clock' | 'command'>
 
 // The tool's short name: the model calls it as mcp__orchestrator__review.
 export const REVIEW_TOOL = 'review'
@@ -378,6 +378,20 @@ async function closeLine($: Held, e: Record<string, unknown>, call: Record<strin
   return oweRound($, { session: await $.session.id(), pr: Number(call['pr']), round, cost })
 }
 
+// A review session's verdict, kept for the session of no role that launched it (review-close.ts): the line the answer
+// carries, or null when no such session did. The findings kept are said by their severity, file and line.
+async function keepForAsker($: Held, e: Record<string, unknown>, call: Record<string, unknown>, session: string, said: string): Promise<string | null> {
+  const asker = await askerOf($, session)
+  if (asker === null) return null
+  const repo = text(call['repo']) || await repositoryOf($, '', text(call['dir']) || text(e['cwd']) || undefined)
+  const name = (await sessionNameOf($, session) ?? 'A review session').replace(REFERENCED, '').trim()
+  const items = itemsOf(e['kept'], 'kept')
+  const kept = typeof items === 'string' ? [] : items.map(item => `- ${item.severity === null ? '' : `[${item.severity}] `}${item.file === null ? '' : `${item.file}${item.line === null ? '' : `:${item.line}`} — `}${item.point}`)
+  const detail = text(e['detail'])
+  keepVerdict(session, { asker, head: `[module] ${name} recorded ${String(call['result'])} on ${repo ?? 'pull request '}#${String(call['pr'])}${detail ? `: ${detail}` : ''}`, said, kept })
+  return `handed to ${asker.name} with your report when this turn ends; this session then ends.`
+}
+
 export function register(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
@@ -469,8 +483,15 @@ export function register(on: On<Held>): void {
     const sent = text(call['detail'])
     const answer = sent ? { result: written.result.split(`orchestrator (${sent})`).join(`orchestrator (${ECHOED_DETAIL})`)
       .split(`orchestrator, ${sent}`).join(`orchestrator, ${ECHOED_DETAIL}`) } : written
-    // A review session's verdict counts no round: no dispatch record is its own.
-    if (!orchestrator) return { result: answerLines(answer.result, '', null) }
+    // A review session's verdict counts no round: no dispatch record is its own. One a session of no role launched is kept for it.
+    if (!orchestrator) {
+      const said = answerLines(answer.result, '', null)
+      const handed = await keepForAsker($, e, call, session, said).catch(async (err: unknown) => {
+        await logLine($, 'review', `the session that asked for the review of ${String(call['pr'])} not found: ${messageOf(err)}`)
+        return null
+      })
+      return { result: handed === null ? said : `${said}\n${handed}` }
+    }
     // A correction head is no review round: its row takes `fixed`, which counts it, so nothing is counted here.
     const counted = correction ? '' : await countRound($, { pr: Number(call['pr']), repo: text(call['repo']), ...(typeof call['dir'] === 'string' ? { dir: call['dir'] } : {}), ...(typeof e['cwd'] === 'string' ? { cwd: e['cwd'] } : {}), ...(target === null ? {} : { at: { record: target.record, row: target.row } }) })
     // The round's review session is closed by the module once its turn ends (review-close.ts): the line says it, last.
@@ -492,5 +513,13 @@ export function register(on: On<Held>): void {
   }).catch(async ($, e, next) => {
     await logLine($, 'review', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return { result: 'the review verdict could not be recorded; the log says why', isError: true }
+  })
+  // The verdict a review session recorded in the turn that ends is handed to the session that asked, and the review session ends.
+  on('turn.complete', {}, async ($, e, next) => {
+    if (!e.agentId) await handOver($, await $.session.id(), e.answer ?? '', e.isAborted === true || e.reason === 'aborted')
+    return next(e)
+  }).catch(async ($, e, next) => {
+    await logLine($, 'review', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
   })
 }
