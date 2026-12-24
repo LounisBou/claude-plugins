@@ -48,8 +48,10 @@ below.
 
 One more command, answered by the hooks module:
 
-- **`/implement:review`** — launch the review of the branch's pull request in another
-  session: on macOS with the orchestrator installed, an iTerm tab through its launcher;
+- **`/implement:review`** — typed, or asked by the session itself through the Skill tool:
+  launch the review of the branch's pull request in another
+  session: on macOS with the orchestrator installed, an iTerm tab through its launcher, on the
+  model and effort of the session that asks;
   anywhere else, a headless `claude -p` session whose report goes to
   `.git/implement-review.log`, both named `Review: <codename>`. The reviewer reads the diff
   with `orchestrator:lens` readers and records its pass or fail through `mcp__orchestrator__review`,
