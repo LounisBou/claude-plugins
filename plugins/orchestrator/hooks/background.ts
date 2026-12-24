@@ -237,10 +237,10 @@ export function seenOf(text: string): Seen | null {
 
 // The records, other than the session's own, that run its conversation twice: one session id beside it, or one name
 // in its directory (a conversation lives in one directory; two sessions named alike in two are two conversations, as
-// the reviewers of one branch name in two repositories; a directory not read is taken as the same). A terminal parked on a background job (`parkedJobId` is that job's id) and the job are one
-// conversation, never a twin (measured 2026-12-15: after the move the terminal is a viewer of the job).
-// A process that carries the session's id with another process carrying it too cannot tell which is its own:
-// all of them are named.
+// the reviewers of one branch name in two repositories; a directory not read is taken as the same). A terminal parked
+// on a background job (`parkedJobId` is that job's id) and the job are one conversation, never a twin (measured
+// 2026-12-15: after the move the terminal is a viewer of the job). A process that carries the session's id with
+// another process carrying it too cannot tell which is its own: all of them are named.
 export function twinsOf(records: readonly Seen[], ownId: string): { own: Seen | null; twins: Seen[] } {
   const same = records.filter(r => r.id === ownId)
   if (same.length !== 1) return { own: null, twins: same.length > 1 ? same : [] }
