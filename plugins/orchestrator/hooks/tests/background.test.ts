@@ -327,6 +327,25 @@ test('a second live process under one name or one session id is told to the oper
   expect(gone.toasts).toEqual([])
 })
 
+// Seen 2026-12-24: two reviewers of one branch name in two repositories, both named after it, each a conversation of
+// its own in its own checkout; the second was told it was the stale twin of the first.
+test('two sessions of one name in two directories are two conversations, no twin; in one directory, or one of them in none read, they are', async () => {
+  const record = (pid: number, id: string, status: string, cwd?: string) =>
+    JSON.stringify({ pid, sessionId: id, name: 'Review: legacy-geosecure-migratio', kind: 'interactive', status, statusUpdatedAt: 1798127429997, ...(cwd === undefined ? {} : { cwd }) })
+  const reviewers = (first?: string, second?: string) =>
+    world({ live: '15905\n', sessions: { '15905.json': record(15905, 'f5ceaef4-0000', 'busy', first), '67624.json': record(67624, 'S1', 'idle', second) } })
+  const apart = reviewers('/w/api', '/w/back-office-legacy')
+  await start(apart.dollar)
+  expect(apart.toasts).toEqual([])
+  expect(apart.logs.filter(line => line.includes('twin'))).toEqual([])
+  const together = reviewers('/w/api', '/w/api')
+  await start(together.dollar)
+  expect(together.toasts.at(-1)).toContain('twin: another live process answers as "Review: legacy-geosecure-migratio": pid 15905')
+  const unread = reviewers('/w/api')
+  await start(unread.dollar)
+  expect(unread.toasts.at(-1)).toContain('pid 15905')
+})
+
 test('a successor starting while its predecessor hands over under the same name is told no twin; a third process of that name still is', async () => {
   const record = (pid: number, id: string, status: string) => JSON.stringify({ pid, sessionId: id, name: 'Orch: x', kind: 'interactive', status, statusUpdatedAt: 1797327000000 })
   const handover = { '194.json': record(194, 'S1', 'idle'), '7152.json': record(7152, '6340c15f-0000', 'busy') }
