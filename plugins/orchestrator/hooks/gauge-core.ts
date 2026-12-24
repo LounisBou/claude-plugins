@@ -33,17 +33,11 @@ export interface Newer {
   readonly installedDir: string
 }
 
-/*
- * No two automatic reloads of a session are asked within this: while main keeps merging, the deploy
- * installs a commit every few minutes.
- */
-export const RELOAD_SPACING_MS = 2 * 3_600_000
-
-// The session's last asked reload, as its record's line says it: `<commit asked> <time> <commit left>`,
-// then `failed` once found not loaded. A line with the commit alone has no time, and holds nothing back.
-export function parseReload(text: string): { asked: string; at: number; left: string } | null {
-  const [asked, at, left] = text.trim().split(/\s+/)
-  return asked ? { asked, at: Date.parse(at ?? ''), left: left ?? '' } : null
+// The commit of the session's last asked reload, the first word of its record's line: `<commit asked> <time> <commit left>`,
+// then `failed` once found not loaded.
+export function parseReload(text: string): { asked: string } | null {
+  const [asked] = text.trim().split(/\s+/)
+  return asked ? { asked } : null
 }
 
 // The commit the continuous deploy installed since this session loaded its plugin, once per

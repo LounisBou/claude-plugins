@@ -507,9 +507,13 @@ test('a /clear starts the memo over: the new coordinator session sees the newer 
   expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(2)
 })
 
-// The operator, 2026-12-07: « Au plus un rechargement automatique toutes les 2 heures par session, et le signe affiché
-// seulement si le rechargement automatique n'a pas marché. » The record of the last reload outlives the module.
-test('no two reloads within two hours, read by the module that follows; a reload that did not load is marked failed and told, never in the window', async () => {
+/*
+ * The operator, 2026-12-24, on his rule of 2026-12-07 (one automatic reload every two hours at most a session): « La retirer :
+ * une session recharge à sa fin de tour dès qu'une installation change le code qu'elle exécute. Un correctif vaut partout en
+ * quelques minutes ; environ 45 rechargements par jour sur ce Mac au lieu de 12, le signe d'échec gardé seulement quand un
+ * rechargement rate. » The record of the last reload outlives the module.
+ */
+test('a reload follows each install, however soon after the last; one that did not load is marked failed and told once, read by the module that follows', async () => {
   const [later, last] = ['c'.repeat(40), 'd'.repeat(40)]
   const record = `${HOME}/.claude/claude-orchestrator/store/reloads/sessions/s-gate`
   const files = new Map<string, string>()
@@ -523,7 +527,6 @@ test('no two reloads within two hours, read by the module that follows; a reload
       return process.run(argv)
     } },
   })
-  const age = () => files.set(record, files.get(record)!.replace(/ \S+/, ` ${new Date(Date.now() - 2 * 3_600_000).toISOString()}`))
   const turn = async (hooks: ReadonlyArray<Captured<World>>) => {
     const seen = (await submit(hooks, dollar)).context
     await complete(hooks, dollar)
@@ -532,27 +535,27 @@ test('no two reloads within two hours, read by the module that follows; a reload
   await turn(mounted())
   expect(commands).toEqual(['reload-plugins'])
   expect(files.get(record)).toMatch(new RegExp(`^${INSTALLED} \\S+ ${RUNNING}\n$`))
-  // The reload loaded it; another install follows within the two hours: nothing asked, nothing told, no home reload.
+  // The reload loaded it; another install follows at once: asked at that turn's end, the homes reloaded, nothing told.
   Object.assign(dollar, { plugin: { root: `/cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator` } })
   setup.installed = installedState(later, INSTALLED, RUNNING)
   const second = mounted()
   expect(await turn(second)).toBeUndefined()
-  expect(commands).toHaveLength(1)
-  expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(1)
-  // Two hours on, the same module asks it.
-  age()
-  await turn(second)
   expect(commands).toHaveLength(2)
-  // The module is still there: the reload loaded nothing. Told once, and a later install in the window is not.
+  expect(ran.filter(argv => argv.at(-1) === 'home-reload')).toHaveLength(2)
+  // The module is still there: the reload loaded nothing. Told once, and the same commit is not asked again.
   expect(await turn(second)).toEqual([versionAnnouncement({ own: INSTALLED, installed: later })])
   expect(files.get(record)).toMatch(/ failed\n$/)
-  setup.installed = installedState(last, later, INSTALLED, RUNNING)
   expect(await turn(second)).toBeUndefined()
   expect(commands).toHaveLength(2)
-  // A record with no time, as written before: read, and holding nothing back.
-  files.set(record, `${INSTALLED}\n`)
-  expect(await turn(mounted())).toBeUndefined()
+  // A later install is asked in its turn: the failure before it holds nothing back.
+  setup.installed = installedState(last, later, INSTALLED, RUNNING)
+  expect(await turn(second)).toBeUndefined()
   expect(commands).toHaveLength(3)
+  expect(files.get(record)).toMatch(new RegExp(`^${last} \\S+ ${INSTALLED}\n$`))
+  // A module that follows, still short of the commit the record says was asked: the failure is read there, and nothing asked.
+  expect(await turn(mounted())).toEqual([versionAnnouncement({ own: INSTALLED, installed: last })])
+  expect(commands).toHaveLength(3)
+  expect(files.get(record)).toMatch(/ failed\n$/)
   // An idle session: a beat after the one that asked, the module still there marks the failure.
   files.delete(record)
   mounted()
