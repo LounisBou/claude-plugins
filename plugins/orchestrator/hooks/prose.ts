@@ -20,11 +20,15 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'pr
 const KEPT = 3
 const TEXT_CAP = 300
 
+// A fenced block, from its opening line to its closing one, or to the text's end when none closes it: its blank lines
+// are its own, and neither line outside it is taken.
+const FENCED = /^[ \t]*(```|~~~)[\s\S]*?(^[ \t]*\1[ \t]*$|(?![\s\S]))/gm
+
 // The text with what is not the session's own words dropped: fenced code, headings, table and quoted lines, and
 // anything between quotes or backticks — a question of the operator's that the session quotes back is not its own.
 function ownWords(text: string): string {
   return text
-    .replace(/^\s*(```|~~~)[\s\S]*?(^\s*\1\s*$|(?![\s\S]))/gm, '')
+    .replace(FENCED, '')
     .replace(/^\s*[>|#].*$/gm, '')
     .replace(/«[^»]*»|“[^”]*”|"[^"\n]*"|`[^`\n]*`/g, '…')
     .replace(/https?:\/\/\S+/g, '…')
@@ -112,7 +116,8 @@ const bareIds = (text: string, open: readonly Asked[]): string => open.reduce((b
  */
 export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  const paragraphs = bareIds(answer, open).split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '')
+  // A fenced block is taken out before the cut, a mark left where it stood: a blank line it holds cuts no paragraph.
+  const paragraphs = bareIds(answer, open).replace(FENCED, '…').split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '')
   const found = [...paragraphs.slice(0, -1).flatMap(questionsOf).filter(sentence => HIM.test(sentence)), ...questionsOf(paragraphs.at(-1) ?? '')]
   return [...new Set(found)]
     .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
