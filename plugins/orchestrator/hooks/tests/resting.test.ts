@@ -22,13 +22,14 @@ const LONG_AGO = NOW - 12 * 3600_000
 
 type One = { id: string; pid: string; tty: string; name: string; status: string; since?: number; wait?: object; role?: string }
 
-// This orchestrator, its own agent on its chain, an orchestrator elsewhere with its own, then sessions no chain names.
+// This orchestrator, its own agent on its chain, an orchestrator elsewhere with its own, then sessions whose orchestrator
+// is gone: the chain that names them (ttys090) has no live owner.
 const SESSIONS_HELD: readonly One[] = [
   { id: 's-me', pid: '501', tty: 'ttys001', name: 'Orch: billing', status: 'idle', role: 'orchestrator' },
   { id: 's-mine', pid: '502', tty: 'ttys002', name: 'Work: mine', status: 'shell', wait: { waiting: 'waiting', blocks: 'the merge' } },
   { id: 's-other', pid: '503', tty: 'ttys003', name: 'Orch: payments', status: 'busy', role: 'orchestrator' },
   { id: 's-theirs', pid: '504', tty: 'ttys004', name: 'Work: theirs', status: 'idle' },
-  // The case that stayed open 12 hours: no pull request, no row, no chain, a last turn with no status line.
+  // The case that stayed open 12 hours: no pull request, no row, no live orchestrator, a last turn with no status line.
   { id: 's-lost', pid: '505', tty: 'ttys005', name: 'Agent: lost', status: 'idle' },
   { id: 's-done', pid: '506', tty: 'ttys006', name: 'Work: done', status: 'idle', wait: { waiting: 'delivered', blocks: 'delivered' } },
   { id: 's-asked', pid: '507', tty: 'ttys007', name: 'Work: asked', status: 'idle', wait: { waiting: 'operator', blocks: 'his word' } },
@@ -45,6 +46,7 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   const files = new Map<string, string>([
     [`${DATA}/chains/ttys001.jsonl`, chain('ttys002')],
     [`${DATA}/chains/ttys003.jsonl`, chain('ttys004')],
+    [`${DATA}/chains/ttys090.jsonl`, ['ttys005', 'ttys006', 'ttys007', 'ttys008', 'ttys009', 'ttys010', 'ttys012'].map(tty => chain(tty)).join('')],
     [`${DATA}/chains/ttys099.jsonl`, chain('ttys011', { resident: true })],
   ])
   for (const one of SESSIONS_HELD) {
@@ -128,6 +130,25 @@ test('a session no live orchestrator holds, still at rest past the bound, is clo
   dollar.clock.after = (ms: number) => { armed.push(ms); return { cancel: () => undefined } }
   await hooksOn(capture<World>(registerResting), 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
   expect(armed).toEqual([RESTING_TICK_MS])
+})
+
+// « Work: x » resumed by the operator himself (`claude --resume`): the launcher made no chain entry for it. Mutation: `&& !one.chained`
+// removed from restingTick: both are closed.
+test('a session named like a worker that no chain names is the operator\'s own: no reading closes it', async () => {
+  const { dollar, files, closed } = world()
+  files.delete(`${DATA}/chains/ttys090.jsonl`)
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual([])
+  // Nor one a chain names on a tty since recycled, in another window than the one the launcher made.
+  const entry = JSON.stringify({ tab_id: 'tmux:/tmp/home.sock:@9', tty: '/dev/ttys005', owner: 'w1' })
+  files.set(`${DATA}/chains/ttys090.jsonl`, `${entry}\n`)
+  const row = `${DATA}/store/sessions/s-lost`
+  files.set(row, JSON.stringify({ ...JSON.parse(files.get(row)!) as object, tmux: 'home:@4.%7', chain_owner: 'tmux:/tmp/home.sock:%7' }))
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual([])
+  files.set(`${DATA}/chains/ttys090.jsonl`, `${entry.replace('@9', '@4')}\n`)
+  await restingTick(dollar, NOW)
+  expect(closed()).toEqual(['/dev/ttys005'])
 })
 
 test('a reading that cannot be made whole closes and tells nothing', async () => {
@@ -1035,13 +1056,65 @@ test('a launched session with a command, a subagent or a wake-up of its own stil
   await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
   await timers.at(-1)!()
   expect(commands).toEqual(['exit'])
-  // A turn the operator interrupted ends with no stop: what the turn before listed is forgotten, and the host's status is read.
-  commands.length = 0
-  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [{ command: 'npm test', status: 'running' }] }, async () => undefined)
+})
+
+/*
+ * A module reloaded at each install starts with nothing known of what the session left running (a scheduled wake-up, a
+ * subagent), and so does a turn the operator interrupted, which ends with no stop. Mutation: `inFlight === null ||` removed
+ * from ownRest: the exit is run.
+ */
+test('a session whose last stop is not known stays open until a turn\'s end says what it left running', async () => {
+  const { dollar, commands } = resting(world(), 's-mine', '502', 'Work: mine')
+  const timers = timersOf(dollar)
+  const hooks = capture<World>(registerResting)
+  // The reload: the start arms the reading, no stop was seen.
+  await hooksOn(hooks, 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
+  await timers.at(-1)!()
+  expect(commands).toEqual([])
+  // The interrupted turn: what the turn before listed is forgotten.
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [], session_crons: [] }, async () => undefined)
   await hooksOn(hooks, 'turn.start').at(-1)!.handler(dollar, {}, async () => undefined)
   await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
   await timers.at(-1)!()
+  expect(commands).toEqual([])
+  // Its next turn's end says nothing runs: it ends.
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [], session_crons: [] }, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await timers.at(-1)!()
   expect(commands).toEqual(['exit'])
+})
+
+/*
+ * The line is all its holder will know of it. Mutation: `return false` removed from the catch of endOwn: the exit is run with
+ * no line left.
+ */
+test('a session whose line cannot be left for its holder does not end itself, and is read again', async () => {
+  const { dollar, commands, logs, news } = resting(world(), 's-mine', '502', 'Work: mine')
+  const write = dollar.fs.write
+  const failing = { on: true }
+  dollar.fs.write = async (path: string, text: string) => { if (failing.on && path.includes('/store/news/')) throw new Error('ENOSPC'); return write(path, text) }
+  const timers = timersOf(dollar)
+  const hooks = capture<World>(registerResting)
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [], session_crons: [] }, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await timers.at(-1)!()
+  expect(commands).toEqual([])
+  expect(logs.at(-1)).toContain('Work: mine on /dev/ttys002 (session s-mine) at rest does not end itself, its line not left: ')
+  expect(timers).toHaveLength(2)
+  failing.on = false
+  await timers.at(-1)!()
+  expect(commands).toEqual(['exit'])
+  expect(news('s-me')).toContain('Work: mine (session s-mine) rested ')
+})
+
+// A message that came in while its cost and its checkout were read opened a turn: that turn's end reads the rest anew.
+test('a session a turn started in while it was ending writes no line and runs no exit', async () => {
+  const made = resting(world(), 's-mine', '502', 'Work: mine')
+  const due = await ownRest(made.dollar, [], NOW)
+  if (due.kind !== 'ends') throw new Error(`kept: ${due.kind}`)
+  made.files.set(`${SESSIONS}/502.json`, JSON.stringify({ sessionId: 's-mine', name: 'Work: mine', status: 'busy', statusUpdatedAt: NOW, cwd: '/w/clone' }))
+  expect(await endOwn(made.dollar, due.one, NOW)).toBe(false)
+  expect([made.commands, made.news('s-me')]).toEqual([[], ''])
 })
 
 // Seen 2026-12-24: « Review: pti-default-alert-policie » and « Review: awaiting-communication-st » (geonative-api), launched
@@ -1076,13 +1149,25 @@ test('what keeps a launched session open: a turn, a rest short of the bound, the
   expect(await kind('s-asked', '507', 'Work: asked')).toBe('kept')
   expect(await kind('s-kept', '511', 'Work: resident')).toBe('kept')
   expect(await kind('s-other', '503', 'Orch: payments', made => made.files.set(`${SESSIONS}/503.json`, JSON.stringify({ sessionId: 's-other', status: 'idle', statusUpdatedAt: LONG_AGO })))).toBe('kept')
+  /*
+   * A question between it and the operator, whatever its wait file says: a session of no role has no tool to declare a wait.
+   * One it asked him with `ask`, still open, and one he typed in its tab that its turn left unanswered. Mutation: `asking.has`
+   * removed from restingSessions: both end.
+   */
+  const asked = { v: 2, id: 'Q1', sender: { session: 's-mine', name: 'Fix: mine', role: 'none', machine: 'mac' }, subject: 's', context: 'c', ask: 'which one?', choices: [], recommended: null, why: null, blocks: 'the merge', at: '2026-12-02T10:40:00.000Z', answer: null, seq: 1 }
+  expect(await kind('s-mine', '502', 'Work: mine', made => made.files.set(`${DATA}/round/q1.json`, JSON.stringify({ ...asked, status: 'open' })))).toBe('kept')
+  expect(await kind('s-mine', '502', 'Work: mine', made => made.files.set(`${DATA}/round/q1.json`, JSON.stringify({ ...asked, status: 'answered', answer: { text: 'A', at: '2026-12-02T10:45:00.000Z' } })))).toBe('ends')
+  const typed = { v: 1, id: 'oq-1', at: '2026-12-02T10:40:00.000Z', words: 'where does the count come from?', excerpt: null, session: 's-mine', name: 'Work: mine', role: null, orchestration: null, machine: 'mac', opened_at: '2026-12-02T10:40:00.000Z', answer: null, withdrawn: null }
+  expect(await kind('s-mine', '502', 'Work: mine', made => made.files.set(`${DATA}/op-questions/2026-12.jsonl`, `${JSON.stringify({ ...typed, status: 'open' })}\n`))).toBe('kept')
+  expect(await kind('s-mine', '502', 'Work: mine', made => made.files.set(`${DATA}/op-questions/2026-11.jsonl`, `${JSON.stringify({ ...typed, status: 'open' })}\n`))).toBe('kept')
+  expect(await kind('s-mine', '502', 'Work: mine', made => made.files.set(`${DATA}/op-questions/2026-12.jsonl`, `${JSON.stringify({ ...typed, status: 'withdrawn', withdrawn: { reason: 'r', at: '2026-12-02T10:45:00.000Z' } })}\n`))).toBe('ends')
   // A wait's date holds nothing by itself: nothing of its own runs, so what it waits for is another session's to bring.
   expect(await kind('s-dated', '508', 'Work: dated')).toBe('ends')
   expect(await kind('s-bounded', '512', 'Work: bounded')).toBe('ends')
-  // Something of its own runs: the stop's list says it, else the host's status.
+  // Something of its own runs, as its last stop listed it; a stop not known says nothing, and keeps it.
   expect(await kind('s-mine', '502', 'Work: mine', undefined, ['npm test'])).toBe('kept')
-  expect(await kind('s-mine', '502', 'Work: mine', undefined, null)).toBe('kept')
-  expect(await kind('s-lost', '505', 'Agent: lost', undefined, null)).toBe('ends')
+  expect(await kind('s-lost', '505', 'Agent: lost', undefined, null)).toBe('kept')
+  expect(await kind('s-lost', '505', 'Agent: lost')).toBe('ends')
 })
 
 test('no reading of its own rest is armed in a session the launcher did not spawn, nor in an orchestrator\'s', async () => {

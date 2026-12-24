@@ -9,6 +9,7 @@
 // close. A reading that cannot be made whole judges nothing. The same beat tells an orchestrator the rows whose date has
 // come (row-due.ts).
 import { chainPath, chainTtyOf, parseChain } from '../core/chain-entries.ts'
+import { ROUND_DIR } from '../core/orchestration.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary } from '../core/store-io.ts'
 import { checkoutWork, closeAgent, closeFacts, cwdOf, workText, writeCost, type ToClose } from './close-agent.ts'
@@ -17,7 +18,9 @@ import { beatReload, newsPath, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, stateDir, writeAtomic } from './module-io.ts'
+import { monthFile, opQuestionsOf, previousMonth } from './op-question-format.ts'
 import { readPrFile } from './pr-file.ts'
+import { parseAsked } from './question.ts'
 import { releasedText } from './ready-agent.ts'
 import { dueRowsTick, hostBusy } from './row-due.ts'
 import { chainOwnerTty } from './relay.ts'
@@ -46,8 +49,8 @@ export type Resting = {
   session: string; name: string; tty: string; since: number; waiting: NonNullable<WaitRecord['waiting']> | null
   /** What its wait says it waits for. */
   blocks: string | null
-  /** Its host says idle: between turns, no background command of its own alive. */
-  idle: boolean
+  /** A chain names its tty, and its window when it runs in one: the launcher made it. */
+  chained: boolean
   orchestrator: { session: string; name: string } | null
   /** The session that holds it has no role: one that launched it. */
   launched?: true
@@ -110,6 +113,27 @@ function launchedBy(rows: readonly [string, SessionRow][], chains: readonly { na
 }
 
 /*
+ * The sessions with a question between them and the operator: one they asked him with `ask`, still open (the round), or
+ * one he typed in their tab, still unanswered (op-question-format.ts). His to settle, whatever their wait file says: a
+ * session of no role declares no wait. Throws when either cannot be read.
+ */
+async function withOperator($: Reads, now: number): Promise<Set<string>> {
+  const data = await dataDir($)
+  const held = new Set<string>()
+  for (const entry of await entriesOf($, `${data}/${ROUND_DIR}`)) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json') || isTemporary(entry.name)) continue
+    // One answered and archived since the listing is there no more.
+    const asked = parseAsked(await presentText($, `${data}/${ROUND_DIR}/${entry.name}`))
+    if (asked?.status === 'open' && asked.sender.session !== '') held.add(sessionKey(asked.sender.session))
+  }
+  const at = new Date(now).toISOString()
+  for (const path of [monthFile(data, at), monthFile(data, previousMonth(at))]) {
+    for (const question of opQuestionsOf(await presentText($, path))) if (question.status === 'open') held.add(sessionKey(question.session))
+  }
+  return held
+}
+
+/*
  * Since when a session rests: the end of its last turn as its own row holds it, when the host dates its idle state
  * later. The host dates it anew with no turn run (it compacts an idle session), which would start the rest again:
  * told twice, and closed that much later. A row in a turn, or with no instant, leaves the host's.
@@ -122,7 +146,7 @@ export function restSince(row: Pick<SessionRow, 'busy' | 'updated_at'>, hostSinc
 /*
  * The launched sessions (role worker, or of no role and launched by a live session of none) of this machine that have not been working for `idleMs`: its host idle, or in no
  * turn (a background shell alive) while its wait file says it delivered, or waits on background work or a merge. Left
- * out: one that waits on the operator, one whose wait carries a date still to come (`until <instant>`, or a status
+ * out: one that waits on the operator (its wait file, or a question between them still open: `withOperator`), one whose wait carries a date still to come (`until <instant>`, or a status
  * line's deadline) unless `dated` asks for it, one spawned resident, and one a succession is handing over. Throws when
  * the rows or the chains cannot be read whole.
  */
@@ -137,11 +161,12 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
   }
   const launched = launchedBy(rows, chains)
   const store = await storeOf($)
+  const asking = await withOperator($, now)
   // `spawn --successor` moves a chain before its successor's row is written (ledger.ts handedChain, the same bound).
   const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
   const found: Resting[] = []
   for (const [session, row] of rows) {
-    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty)) continue
+    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty) || asking.has(`sessions/${session}`)) continue
     const launcher = launched.get(`${tabOf(row)} ${row.tty}`)
     // A session of no role that none launched is the operator's own: never read.
     if (row.role === null && launcher === undefined) continue
@@ -159,7 +184,7 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
     if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
-    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, idle: record.status === 'idle', orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
+    found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, chained: chains.some(chain => parseChain(chain.text).some(entry => entry.tty === row.tty && (tabOf(row) === null || entry.tab_id === tabOf(row)))), orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
       delivered: waiting === 'delivered' ? delivery : null, lapsed: waiting === null && wait?.last_waiting === 'delivered' ? delivery : null })
   }
   return found
@@ -255,7 +280,8 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
         await said(one, 'closed')
         continue
       }
-      if (!closable(one) || now - one.since < CLOSE_MS) continue
+      // One nobody holds that no chain names was launched by nobody: the operator's own, whatever its name.
+      if (!closable(one) || now - one.since < CLOSE_MS || (one.orchestrator === null && !one.chained)) continue
       const line = await closeRested($, one, now)
       if (line === null) continue
       await said(one, 'closed past the bound')
@@ -279,9 +305,10 @@ type Ending = Held & Host<'command'>
 
 /**
  * What this session's own rest asks at `now`: `ends`, launched and at rest REST_MS with nothing of its own running (`inFlight`,
- * what its last stop listed still running, null when the host did not say: its status is read then), and nothing asked of
- * the operator; `busy`, in a turn, whose end reads again; else `kept`, read again later. A wait's date holds nothing by
- * itself: with nothing running, what it waits for is another session's to bring.
+ * what its last stop listed still running) and no question between it and the operator; `busy`, in a turn, whose end
+ * reads again; else `kept`, read again later. A stop that listed nothing known (null: the module reloaded since, or the
+ * turn was interrupted) keeps it until the next turn's end says. A wait's date holds nothing by itself: with nothing
+ * running, what it waits for is another session's to bring.
  */
 export async function ownRest($: Reads & Host<'session'>, inFlight: readonly string[] | null, now: number): Promise<{ kind: 'ends'; one: Resting } | { kind: 'busy' | 'kept' }> {
   const self = await $.session.id()
@@ -290,26 +317,30 @@ export async function ownRest($: Reads & Host<'session'>, inFlight: readonly str
     const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(self)}`))
     return { kind: me?.pid && await hostBusy($, me.pid) ? 'busy' : 'kept' }
   }
-  return (inFlight === null ? !one.idle : inFlight.length > 0) ? { kind: 'kept' } : { kind: 'ends', one }
+  return inFlight === null || inFlight.length > 0 ? { kind: 'kept' } : { kind: 'ends', one }
 }
 
 /*
  * Ends this session at rest: its cost on its row, its recorded delivery kept as closed, a line for the session that holds
- * it (its last status, what its checkout holds that no remote has, how it is resumed), then the host's own exit. Nothing is refused: its checkout
- * stays, and the sweep deletes none that holds work. A cost or a line that fails is logged, and it still ends.
+ * it (its last status, what its checkout holds that no remote has, how it is resumed), then the host's own exit. A dirty
+ * tree refuses nothing: its checkout stays, and the sweep deletes none that holds work. A cost that fails is said in the
+ * line. False, and no exit, when a turn started meanwhile or its line could not be left: it is read again.
  */
-export async function endOwn($: Ending, one: Resting, now: number): Promise<void> {
+export async function endOwn($: Ending, one: Resting, now: number): Promise<boolean> {
   const holder = one.orchestrator
   const rested = Math.floor((now - one.since) / 60_000)
   try {
+    // A session of no role has no row; a worker with none found has none to write.
+    const unwritten = holder === null || one.launched ? null : await (async () => {
+      const cost = await costRowOf($, one.name, await wholeRecords($, one.session, orchestrationOf(holder.name)), one.session)
+      return cost === undefined ? null : writeCost($, cost, one.session)
+    })().catch((err: unknown) => `its cost not recorded: ${messageOf(err)}`)
+    const cwd = await cwdOf($, one.session)
+    const work = holder === null || cwd === undefined ? null : await checkoutWork($, cwd)
+    // What came in while the cost and the checkout were read is a turn: its end reads the rest anew.
+    const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
+    if (!me?.pid || await hostBusy($, me.pid)) return false
     if (holder !== null) {
-      // A session of no role has no row; a worker with none found has none to write.
-      const unwritten = one.launched ? null : await (async () => {
-        const cost = await costRowOf($, one.name, await wholeRecords($, one.session, orchestrationOf(holder.name)), one.session)
-        return cost === undefined ? null : writeCost($, cost, one.session)
-      })().catch((err: unknown) => `its cost not recorded: ${messageOf(err)}`)
-      const cwd = await cwdOf($, one.session)
-      const work = cwd === undefined ? null : await checkoutWork($, cwd)
       const status = one.waiting === null ? 'no status line' : `${one.waiting}${one.blocks === null || one.blocks === one.waiting ? '' : `: ${one.blocks.slice(0, 200)}`}`
       const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
       // A delivery recorded stands as one closed on it does (closed-delivery.ts): its pull request is attended while it is resumed.
@@ -319,11 +350,13 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<void
       await leaveNews($, holder.session, `[module] ${one.name} (session ${one.session}) rested ${rested} min with nothing of its own running (${status}) and ended itself, ${holds}; ${resumeText(one, cwd)}.${unwritten === null ? '' : ` (${unwritten})`}`)
     }
   } catch (err) {
-    await logLine($, 'resting', `${one.name} ends itself unsaid: ${messageOf(err)}`)
+    await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) at rest does not end itself, its line not left: ${messageOf(err)}`)
+    return false
   }
   await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) ends itself after ${rested} min at rest, ${holder === null ? 'no live session holds it' : `said to ${holder.name}`}`)
   // Queued by the host until the session is idle: it is.
   $.command.run({ command: 'exit' }).catch((err: unknown) => logLine($, 'resting', `exit at rest failed: ${messageOf(err)}`))
+  return true
 }
 
 /** A launched session's own reading: what its last stop listed still running, and the one timer armed. */
@@ -339,8 +372,7 @@ function armOwn($: Ending, own: Own): void {
     try {
       const now = Date.now()
       const due = await ownRest($, own.inFlight, now)
-      if (due.kind === 'ends') await endOwn($, due.one, now)
-      else if (due.kind === 'kept') armOwn($, own)
+      if (due.kind === 'kept' || (due.kind === 'ends' && !await endOwn($, due.one, now))) armOwn($, own)
     } catch (err) {
       await logLine($, 'resting', `own rest not read: ${messageOf(err)}`)
       armOwn($, own)
