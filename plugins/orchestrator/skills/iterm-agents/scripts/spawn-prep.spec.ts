@@ -157,7 +157,7 @@ describe('a spawn prepared from its line', () => {
   it('takes back a session ended at rest with the command its line gave, whatever its name: one of no role, a reviewer, a worker', async () => {
     // The line of 2026-12-24, as its holder ran it and was refused: « --resume is a wake's or a worker's ».
     const line = (title: string) => ['--resume', 'f395bfc1-e540-4b48-93d6-89a5576e491f', '--title', title, '--prompt-file', 'f']
-    for (const title of ["Fable: agents à l'arrêt", 'Review: claude-plugins#1194', 'Work: a']) {
+    for (const title of ["Fable: agents à l'arrêt", 'Review: app#12', 'Work: a']) {
       const o = await prepareSpawn(spawnOf(...line(title)), deps())
       // The name it had is the name it keeps, the role's shape or not.
       assert.deepEqual([o['title'], o['title_free']], [title, true], title)
