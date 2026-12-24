@@ -75,10 +75,14 @@ export async function forgetEnded($: Host<'env' | 'fs' | 'process'>, session: st
   return true
 }
 
-/** The session of that name that ended at rest last, within ENDED_KEPT_MS; null when none did. */
-export async function endedNamed($: Host<'env' | 'fs'>, name: string, now: number): Promise<EndedRest | null> {
+/**
+ * The session of that name that ended at rest last, within ENDED_KEPT_MS; null when none did. Two repositories name
+ * their agents alike: the ones `sender` held come before any other session's.
+ */
+export async function endedNamed($: Host<'env' | 'fs'>, name: string, now: number, sender: string): Promise<EndedRest | null> {
   const named = (await recordsOf($)).filter(one => one.name === name && now - Date.parse(one.at) <= ENDED_KEPT_MS)
-  return named.reduce<EndedRest | null>((last, one) => (last === null || one.at > last.at ? one : last), null)
+  const own = named.filter(one => one.holder?.session === sender)
+  return (own.length > 0 ? own : named).reduce<EndedRest | null>((last, one) => (last === null || one.at > last.at ? one : last), null)
 }
 
 /** How a session ended at rest is taken back until `since + RESUMABLE_MS`, as its line says it. */

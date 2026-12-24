@@ -7155,7 +7155,8 @@ TRUST_BACKUP_SUFFIX = ".orchestrator-bak"
 
 
 def grant_directory_trust(path, what="spawn"):
-    """Record the trust the operator would otherwise be asked for, for ONE directory.
+    """Record the trust the operator would otherwise be asked for, for one directory and, when
+    it is a linked worktree, its main checkout, where the host reads it.
 
     Only ever for a checkout the orchestrator prepared itself, which is why it takes an
     explicit flag: preparing the environment is the orchestrator's housekeeping, and
