@@ -42,9 +42,9 @@ export const BLOCKER = /^(none|PR [A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+ merged
 const BLOCKER_FORMS = '`none`, `PR <owner/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time> — <reason>` or `measure <what>`'
 // The blocker as the record takes it: a form of BLOCKER, and for `until` a time that exists.
 const blockerValid = (blocker: string): boolean => (blocker.startsWith('until ') ? BLOCKER.test(blocker) && untilOf(blocker) !== undefined : BLOCKER.test(blocker))
-// A defect nobody works on is never parked on a measure, which never falls: nobody would take it.
+// A row nobody works on is never parked on a measure, which never falls: nobody would take it. A planned reading is one.
 const isParkedDefect = (blocker: string, klass: unknown, agent: unknown): boolean => blocker.startsWith('measure ') && !isReadingClass(klass) && (typeof agent !== 'string' || agent === '')
-const PARKED_DEFECT = 'a defect row with no worker takes no `measure` blocker and no date: put a worker on it in this turn, the measure its first phase (its blocker `none`); it waits only on an artifact the module reads, `PR <owner/repo>#<n> merged`, `row <n> closed` or `release installed`'
+const PARKED_DEFECT = 'a row with no worker takes no `measure` blocker and no date, a planned reading (class `measure`, `investigation` or `proof`) aside: put a worker on it in this turn, the measure its first phase (its blocker `none`); it waits only on an artifact the module reads, `PR <owner/repo>#<n> merged`, `row <n> closed` or `release installed`'
 // A row nobody launched takes no date, whatever its class: only the operator's deferral (`defer`) and a reading planned at an instant do.
 const isDatedDefect = (blocker: string, row: Record<string, unknown>): boolean =>
   untilOf(blocker) !== undefined && !heldByDate({ ...row, blocker: 'until 2999-01-01T00:00:00Z' }, 0)

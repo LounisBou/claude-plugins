@@ -380,7 +380,7 @@ export function readyRefusal(reading: Reading | null): string | null {
   const named = readyRowsLine((reading?.ready ?? []).filter(row => row.deferred !== true))
   if (named === null) return null
   return `An operator wait parks work that can start. ${named.slice(0, READY_REFUSAL_MAX)}. Dispatch them now, stacked on the branch heads they need: a merge is never awaited. `
-    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a defect row with no worker takes no measure): declare the wait once it does.'
+    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a row with no worker takes neither, a planned reading aside): declare the wait once it does.'
 }
 
 // The reading as the session's row says it, written when it differs from what the row holds (true when it wrote): the
