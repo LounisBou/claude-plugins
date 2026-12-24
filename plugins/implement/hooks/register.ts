@@ -169,7 +169,9 @@ async function launchReviewer($: ImplementHost): Promise<string> {
     return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
   }
   // The checkout's own git directory: in a worktree `.git` is a file, and a log under it is never written.
-  const log = `${(await git($, ['rev-parse', '--absolute-git-dir'])).out}/implement-review.log`
+  const gitDir = await git($, ['rev-parse', '--absolute-git-dir'])
+  if (gitDir.code !== 0 || !gitDir.out) return 'The headless reviewer was not started: git names no directory of its own for this checkout.'
+  const log = `${gitDir.out}/implement-review.log`
   const started = await $.process.run(headlessArgv(prompt, log, title), { cwd: top.out, timeoutMs: 10_000 })
   if (started.exitCode !== 0) return `The headless reviewer did not start (exit ${started.exitCode}): ${lastLine(started.stderr) || 'no output'}.`
   return `Reviewer launched headless (no iTerm launcher here); its report goes to ${log}. Its review record is the ready gate's.`
