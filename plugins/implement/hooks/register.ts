@@ -165,7 +165,7 @@ async function launchReviewer($: ImplementHost): Promise<string> {
     const spawned = await $.process.run(spawnArgv(launcher, { dir: top.out, title, prompt, inherit: true, keepTools: ['mcp__orchestrator__review'] }),
       { cwd: top.out, timeoutMs: SPAWN_TIMEOUT_MS, env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
     const tty = lastLine(spawned.stdout)
-    if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. Its review record is the ready gate's; nothing more to do here.`
+    if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. It sends this session its verdict and its report when its turn ends, then closes: nothing to wait for or poll here.`
     return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
   }
   const log = `${top.out}/.git/implement-review.log`
