@@ -99,7 +99,7 @@ head; the request carries no `event`, which keeps the review pending.
 | Subcommand | Arguments | Description |
 |---|---|---|
 | `pr-update` | `<pr> [--title T] [--body-file P] [--base B] [--state open\|closed]` | Change a PR's fields; answers `pr-lines`, `--json` the PR. Like `pr-create`, refuses a title or body breaking a `writing/` rule, naming it |
-| `pr-ready` | `<pr> [--for-ci]` | Mark a draft ready, its labels untouched (« Guards »). `--for-ci`: out of draft only for its CI, with `Not Ready` put on it |
+| `pr-ready` | `<pr> [--for-ci]` | Mark a draft ready, its labels untouched (« Guards »). `--for-ci`: out of draft only for its CI |
 | `pr-draft` | `<pr>` | Back to draft, its labels untouched |
 | `pr-readiness` | `<pr> [ready\|not-ready]` | Put that label, taking the other off, creating missing labels (a carried one reads nothing); prints the state, `(unchanged)` if nothing changed. `ready` only when the gate reads it ready, else `Missing: …`. No state: read-only, prints the state carried and what is missing. |
 | `labels-ensure` | | Create `Ready` and `Not Ready` when missing, any case. One line per label: `created <name>` or `present <name>`, ` #<colour>` when not the house colour |
@@ -282,10 +282,10 @@ question, naming what is missing. Refused too: a shell merge or undraft naming n
 
 **The gate puts `Ready`**, unasked writes only on a `mine` PR. After a record is written, or a `pr-gate` or `pr-checks` read through
 the tool, the module rereads readiness at the open PR's head just before writing and
-puts `Ready` when nothing is missing, `Not Ready` back otherwise. A head in conflict with its base is missing (`conflict with base`); so is an
+puts `Ready` when nothing is missing, `Not Ready` over a `Ready` otherwise. A head in conflict with its base is missing (`conflict with base`); so is an
 unknown mergeability, read again, which alone keeps `Ready`. It never redrafts a PR.
 
-A `Not Ready` PR with no passed check, or `ci.draft_skipped`, leaves draft for its CI, still `Not Ready`: by the gate when only CI is
+A PR not `Ready` with no passed check, or `ci.draft_skipped`, leaves draft for its CI: by the gate when only CI is
 missing and no check ran, it is `draft_skipped` or every failure is the draft's (`ci.draft_failed`), else unasked by `pr-ready --for-ci` or `gh pr ready`. Back to draft (`pr-draft`, `gh pr ready
 --undo`) always passes; the label follows the head's records. A `git push` puts a `Ready`
 PR of the pushed branch back to `Not Ready`.

@@ -135,6 +135,26 @@ def _unreported(placed, states, runs):
     return failed
 
 
+def _proved(runs, workflows, suite_runs, states):
+    """{(workflow id, check name, app): the newest workflow run that succeeded and in which that check
+    succeeded}. A check not finished in an older run of that workflow decides nothing: two label writes
+    fire two runs of a workflow at one head, the second may end first, and a job the first creates late
+    carries a greater id than the same job of the second, so it passed for the latest and read as CI
+    still running at a head that had passed (torrent-mate#1453: Ready off, whose label started CI again).
+    Once it finishes it counts as any other, a failure included."""
+    proved = {}
+    for run in runs:
+        suite = str((run.get("check_suite") or {}).get("id"))
+        run_id = (suite_runs or {}).get(suite)
+        if run.get("status") != "completed" or run.get("conclusion") != "success":
+            continue
+        if not _is_id(run_id) or (states or {}).get(suite) != "success" or workflows.get(suite) is None:
+            continue
+        key = (workflows[suite],) + _check(run)
+        proved[key] = max(proved.get(key, 0), run_id)
+    return proved
+
+
 def _check(run):
     """A check run's (name, app): app.id, or app.slug when that is all the payload carries."""
     app = run.get("app") or {}
@@ -164,7 +184,8 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     workflow run's conclusion, or its status while it goes): that run, whose jobs
     are not all created yet, counts as running through the second value. The runs
     newer than the latest settled run of a workflow, when it succeeded, are left
-    out altogether (_after_success), those holding a failed job excepted. A run of a suite the mapping
+    out altogether (_after_success), those holding a failed job excepted. A check not finished in a run older
+    than a successful run of its workflow in which it succeeded is left out too (_proved). A run of a suite the mapping
     does not hold (the Actions listing lags the check runs) that was cancelled, skipped or has not
     finished is left out when its check, name and app, passed at the head. Every other conclusion of
     an older run counts."""
@@ -192,6 +213,7 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     incomplete = {str((run.get("check_suite") or {}).get("id")) for run in runs if run.get("status") != "completed"}
     waiting = sum(1 for entries in placed.values() if states.get(entries[0][1]) in _GOING and entries[0][1] not in incomplete)
     passed = {_check(run) for run in runs if run.get("status") == "completed" and run.get("conclusion") == "success"}
+    proved = _proved(runs, workflows, suite_runs, states)
     kept = []
     groups = {}
     for run in runs:
@@ -203,6 +225,10 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
         if completed and run.get("conclusion") in ("skipped", "neutral", "cancelled") and str(suite) in stale:
             continue
         if completed and run.get("conclusion") == "cancelled" and str(suite) in going:
+            continue
+        if not completed and _is_id((suite_runs or {}).get(str(suite))) and suite_runs[str(suite)] < proved.get(
+            (workflows.get(str(suite)),) + _check(run), 0
+        ):
             continue
         key = _check(run) + (workflows.get(str(suite)),)
         if key[2] is None and suite is not None:

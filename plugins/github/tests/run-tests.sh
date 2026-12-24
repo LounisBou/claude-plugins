@@ -2408,22 +2408,6 @@ echo "== Ready and Not Ready labels =="
 # show in the next. sent7 prints the requests that carry a body or change state.
 new7() { F7="$WORK/fix7-$1"; rm -rf "$F7"; mkdir -p "$F7"; }
 gh7() { env GH_FIXTURES="$F7" GH_TOKEN=x GH_REPO=acme/thing python3 "$GHDIR/gh.py" "$@"; }
-# net7 runs gh.py with every label request failing as a dropped connection.
-net7() {
-  env GH_FIXTURES="$F7" GH_TOKEN=x GH_REPO=acme/thing python3 -c "
-import sys, urllib.error
-sys.path.insert(0, sys.argv[1])
-import gh
-from ghlib import http
-real = http._call
-def call(method, path, *rest, **kw):
-    if '/labels' in path:
-        raise urllib.error.URLError('connection dropped')
-    return real(method, path, *rest, **kw)
-http._call = call
-sys.exit(gh.main(sys.argv[2:]))
-" "$GHDIR" "$@"
-}
 sent7() {
   python3 -c "
 import json, sys
@@ -2433,20 +2417,6 @@ for line in open(sys.argv[1] + '/sent.jsonl'):
         print(row['method'], row['path'], json.dumps(row['body'], sort_keys=True))
 " "$F7" 2>/dev/null
 }
-
-# The repository that builds the method is outside it: a command puts no label there after its own work, and the
-# module's list (hooks/ready.ts) is the engine's.
-new7 outside
-check "outside the method a command labels nothing after its own work" "None|0" \
-  "$(env GH_FIXTURES="$F7" GH_TOKEN=x python3 -c "
-import sys
-sys.path.insert(0, sys.argv[1])
-from ghlib import meta
-print(meta.follow_readiness('LounisBou', 'claude-plugins', 7, 'not-ready'))
-" "$GHDIR")|$([ -f "$F7/sent.jsonl" ] && wc -l < "$F7/sent.jsonl" | tr -d ' ' || echo 0)"
-check "the module and the engine hold the same list of repositories outside the method" \
-  "$(python3 -c "import sys; sys.path.insert(0, sys.argv[1]); from ghlib import meta; print(' '.join(sorted(meta.OUTSIDE_METHOD)))" "$GHDIR")" \
-  "$(grep -E '^export const OUTSIDE_METHOD' "$ROOT/hooks/ready.ts" | grep -oE "'[^']+'" | tr -d "'" | sort | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== The forge's protection =="
 
@@ -2622,44 +2592,22 @@ new7 create-draft
 printf '%s' '{"number":12,"html_url":"https://github.com/acme/thing/pull/12"}' > "$F7/POST_repos_acme_thing_pulls.json"
 check "pr-create --draft still answers the new number" "12" \
   "$(gh7 pr-create --title T --head feature-x --draft --format pr-number)"
-check "pr-create --draft puts Not Ready on the pull request" \
-  'POST /repos/acme/thing/pulls {"base": "main", "body": "", "draft": true, "head": "feature-x", "title": "T"}
-POST /repos/acme/thing/labels {"color": "27e760", "name": "Ready"}
-POST /repos/acme/thing/labels {"color": "8c1455", "name": "Not Ready"}
-POST /repos/acme/thing/issues/12/labels {"labels": ["Not Ready"]}' "$(sent7)"
+check "pr-create --draft sends the pull request and no label: one that never was Ready carries none" \
+  'POST /repos/acme/thing/pulls {"base": "main", "body": "", "draft": true, "head": "feature-x", "title": "T"}' "$(sent7)"
+check "pr-create --draft reads no label either" "0" "$(grep -c 'labels' "$F7/sent.jsonl" || true)"
 
 new7 create-line
 CREATED7='{"number":12,"html_url":"https://github.com/acme/thing/pull/12","head":{"sha":"0123456789abcdef0123456789abcdef01234567"}}'
 printf '%s' "$CREATED7" > "$F7/POST_repos_acme_thing_pulls.json"
 check "pr-create answers one line: repository and number, URL, head, labels" \
-  "acme/thing#12 https://github.com/acme/thing/pull/12 head 0123456789abcdef0123456789abcdef01234567 labels Not Ready" \
+  "acme/thing#12 https://github.com/acme/thing/pull/12 head 0123456789abcdef0123456789abcdef01234567 labels none" \
   "$(gh7 pr-create --title T --head feature-x --draft)"
 check "pr-create --json answers the full pull request, as the forge sent it" "True" \
   "$(gh7 pr-create --title T --head feature-x --draft --json | python3 -c 'import json,sys; print(json.load(sys.stdin) == json.loads(sys.argv[1]))' "$CREATED7")"
-printf '%s' '{"__status":500,"message":"boom"}' > "$F7/POST_repos_acme_thing_issues_12_labels.json"
-check "pr-create answers no label when labelling failed" \
-  "acme/thing#12 https://github.com/acme/thing/pull/12 head 0123456789abcdef0123456789abcdef01234567 labels none" \
-  "$(gh7 pr-create --title T --head feature-x --draft 2>/dev/null)"
-
 new7 create-ready
 printf '%s' '{"number":12,"html_url":"https://github.com/acme/thing/pull/12"}' > "$F7/POST_repos_acme_thing_pulls.json"
 gh7 pr-create --title T --head feature-x >/dev/null
-check "pr-create without --draft puts Not Ready on the pull request, never Ready" \
-  'POST /repos/acme/thing/issues/12/labels {"labels": ["Not Ready"]}' "$(sent7 | grep '/issues/')"
-
-new7 create-label-fails
-printf '%s' '{"number":12,"html_url":"https://github.com/acme/thing/pull/12"}' > "$F7/POST_repos_acme_thing_pulls.json"
-printf '%s' '{"__status":500,"message":"boom"}' > "$F7/POST_repos_acme_thing_issues_12_labels.json"
-gh7 pr-create --title T --head feature-x --draft --format pr-number >"$WORK/out7" 2>"$WORK/err7"
-check "a label failure leaves pr-create succeeding" "0 12" "$(echo $? | tr -d '\n') $(cat "$WORK/out7")"
-check "a label failure is printed on its own line" "1" "$(grep -c '^error: label' "$WORK/err7")"
-
-new7 create-label-network-fails
-printf '%s' '{"number":12,"html_url":"https://github.com/acme/thing/pull/12"}' > "$F7/POST_repos_acme_thing_pulls.json"
-net7 pr-create --title T --head feature-x --draft --format pr-number >"$WORK/out7" 2>"$WORK/err7"
-check "a network failure while labelling leaves pr-create succeeding" "0 12" "$(echo $? | tr -d '\n') $(cat "$WORK/out7")"
-check "a network failure while labelling is printed on its own line" "1" "$(grep -c '^error: label' "$WORK/err7")"
-check "a network failure while labelling prints no traceback" "0" "$(grep -c 'Traceback' "$WORK/err7")"
+check "pr-create without --draft puts no label either" "0" "$(grep -c 'labels' "$F7/sent.jsonl" || true)"
 
 new7 create-related
 NEWPR=https://github.com/acme/thing/pull/12
@@ -2673,7 +2621,7 @@ printf '%s\n' 'Adds the new one.' '' '**PRs Dependency:**' '- https://github.com
   '- https://github.com/acme/api/pull/5' '- https://github.com/acme/front/pull/6' '- https://github.com/acme/front/pull/8' \
   '- https://github.com/acme/front/pull/9' > "$WORK/related-body.md"
 check "pr-create names the new pull request in the open ones its Related PRs list" \
-  "acme/thing#12 $NEWPR head  labels Not Ready related acme/api#5, acme/front#6" \
+  "acme/thing#12 $NEWPR head  labels none related acme/api#5, acme/front#6" \
   "$(gh7 pr-create --title T --body-file "$WORK/related-body.md" --head feature-x --draft)"
 check "pr-create writes the new pull request into a Related PRs section holding none, and after the last item of a list" \
   'PATCH /repos/acme/api/pulls/5 {"body": "Adds A.\n\n**TODO Staging:** none\n\n**TODO Prod:** none\n\n**PRs Dependency:** none\n\n**Related PRs:**\n- '$NEWPR'"}
@@ -2694,13 +2642,6 @@ printf '%s' '{"state":"open","body":"Adds B.\n\n**Related PRs:** None"}' > "$F7/
 gh7 pr-create --title T --body-file "$WORK/related-body.md" --head feature-x --draft --format pr-number >"$WORK/out7" 2>"$WORK/err7"
 check "an unreadable answer for a related pull request leaves pr-create succeeding, and the next one is still updated" "0 12 1 1" \
   "$(echo $? | tr -d '\n') $(cat "$WORK/out7") $(grep -c '^error: related pull request acme/api#5' "$WORK/err7") $(sent7 | grep -c 'PATCH /repos/acme/front/pulls/6')"
-
-new7 ready-label-fails
-printf '%s' '{"number":7,"node_id":"PR_x"}' > "$F7/GET_repos_acme_thing_pulls_7.json"
-printf '%s' '{"__status":500,"message":"boom"}' > "$F7/POST_repos_acme_thing_issues_7_labels.json"
-gh7 pr-ready 7 --for-ci >/dev/null 2>"$WORK/err7"
-check "a label failure leaves pr-ready succeeding" "0" "$?"
-check "a label failure on pr-ready is printed on its own line" "1" "$(grep -c '^error: label' "$WORK/err7")"
 
 new7 ready-out-of-draft
 printf '%s' '{"number":7,"node_id":"PR_x"}' > "$F7/GET_repos_acme_thing_pulls_7.json"
@@ -3254,6 +3195,16 @@ seq8 failed-job-going "$PASSED,$(job 31 test 300 completed '"failure"'),$(job 32
 check "#907 sequence: a failed job of a run going after the success is a failure" "FAILURE test  5" "$(ci8)"
 seq8 failed-job-cancelled "$PASSED,$(job 31 test 300 completed '"failure"')" "$PASSEDWF,$(WF 30 completed '"cancelled"' 300 1)"
 check "#907 sequence: a failed job of a run cancelled after the success is a failure" "FAILURE test  4" "$(ci8)"
+# Two label writes fire two runs of a workflow at one head (torrent-mate#1453): the second (run 40) ends first and
+# passes, the first (run 30) still goes and creates a job late, whose id is the greatest of its check.
+OLDER() { printf '%s' "$PASSED,$(job 41 changes 400 completed '"success"'),$(job 42 guards 400 completed "$1"),$(job 31 changes 300 completed '"success"'),$(job 99 guards 300 "$2" "$3")"; }
+OLDERWF="$PASSEDWF,$(WF 30 in_progress null 300 1),$(WF 40 completed '"success"' 400 1)"
+seq8 older-going "$(OLDER '"success"' queued null)" "$OLDERWF"
+check "#907 sequence: a job not finished in a run older than a success that passed it leaves the head green" "SUCCESS   3" "$(ci8)"
+seq8 older-failed "$(OLDER '"success"' completed '"failure"')" "$OLDERWF"
+check "#907 sequence: that job, once it failed, is a failure" "FAILURE guards  3" "$(ci8)"
+seq8 older-unproved "$(OLDER '"skipped"' queued null)" "$OLDERWF"
+check "#907 sequence: a job not finished in an older run holds the head when the newer run skipped it" "PENDING   3" "$(ci8)"
 # The check runs of a head are read in full: the success run sits on the second page once the label-fired
 # runs fill the first, and the gate does not read PENDING for want of it.
 pages8() {
@@ -3430,8 +3381,7 @@ check "a Ready pull request put back to draft stays Ready: pr-draft writes no la
 new7 ready-for-ci
 printf '%s' '{"number":7,"node_id":"PR_x"}' > "$F7/GET_repos_acme_thing_pulls_7.json"
 gh7 pr-ready 7 --for-ci >/dev/null
-check "pr-ready --for-ci leaves draft and keeps Not Ready" \
-  'POST /repos/acme/thing/issues/7/labels {"labels": ["Not Ready"]}' "$(sent7 | grep '/issues/')"
+check "pr-ready --for-ci leaves draft and touches no label" "0" "$(grep -c 'labels' "$F7/sent.jsonl" || true)"
 check "pr-ready --for-ci marks the pull request ready for review" "1" \
   "$(grep -c 'markPullRequestReadyForReview' "$F7/sent.jsonl")"
 

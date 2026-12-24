@@ -73,8 +73,8 @@ it. `/github:doctor` then confirms everything is ready.
 - **Ready and Not Ready labels** — `pr-readiness <pr> ready|not-ready` puts
   the `Ready` (`27e760`) or `Not Ready` (`8c1455`) label on a pull request and
   takes the other off, and `labels-ensure` creates both on a repository that
-  lacks them. `pr-create` labels the new pull request `Not Ready`.
-  A label failure never fails the command it follows.
+  lacks them. A pull request just opened carries neither: `Not Ready` only goes on one that
+  carried `Ready` and lost it, each label write being an event a repository's CI may run on.
   `Ready` is the gate's: put by the module once the pull request is ready (« Ready pull
   requests »). `pr-readiness <pr> ready` puts it only on a pull request the gate reads
   ready, through the check `pr-ready` and `pr-merge` run, and otherwise answers, with no error,
@@ -87,7 +87,7 @@ it. `/github:doctor` then confirms everything is ready.
   request only when its head, base, draft, labels, CI rollup, records, check plan or exemption
   changed. It acts on the pull requests of the token's user only: any other is neither copied, posted,
   gated nor labelled, and its kept reading is removed; a listing that names no account does nothing.
-  A pull request carrying neither label gets `Not Ready`. One another machine carries (labelled,
+  A pull request carrying neither label keeps none. One another machine carries (labelled,
   and its records here all copied from the forge) is listed and copied but not
   gated, its reading removed; under `Ready`, a head holding none is gated once. That machine off, a change of CI alone is not
   reflected here; `pr-ready` and `pr-merge` read the gate again. An idle repository is listed
@@ -281,12 +281,12 @@ green line.
 
 A draft that misses only its CI, which the draft state keeps from passing (no check ran, or its workflow
 skips or fails it on a draft: `ci.draft_skipped`, `ci.draft_failed`), leaves draft by itself at the gate's next
-read, still `Not Ready`; a CI that runs, or fails for its own reason, leaves it a draft. The gate never puts
+read, still not `Ready`; a CI that runs, or fails for its own reason, leaves it a draft. The gate never puts
 a pull request back to draft: once out of draft, for its CI or by the operator, it stays out, and
 `Ready` lands on it as it stands. That undraft runs in every repository, with one transcript line:
 
 ```
-github: <owner/name>#<n> out of draft to run CI, still Not Ready
+github: <owner/name>#<n> out of draft to run CI, still not Ready
 ```
 
 ### Stacked pull requests: the light CI
@@ -367,14 +367,13 @@ github: <act> refused on <owner/name>#<n> at <head7>: not ready. Missing: <item>
 A pull request opened out of draft is not gated, and a
 readiness GitHub did not answer is refused with `github: readiness of <owner/name>#<n> unverified: <error>`. Going back to
 draft (`pr-draft`, `gh pr ready --undo`) always passes and moves no label, and the gate never does it, nor puts Ready on a draft, but for the act that leaves draft:
-Ready follows the records at the head; `gh pr create --draft` puts `Not Ready` on the new pull request. A merge or an undraft in the
+Ready follows the records at the head; a pull request just opened carries no label. A merge or an undraft in the
 shell names its repository, else it is refused with `github: <command> refused: name
 the repository with -R owner/name.`; a GraphQL merge or undraft names none and is
 always refused, with the tool call to run instead.
 
 **Outside the method.** On `LounisBou/claude-plugins`, the repository that builds the method, the ready
-guard refuses no act and no `Ready` or `Not Ready` label is written (`OUTSIDE_METHOD`, `hooks/ready.ts` and
-`engine/ghlib/meta.py`): its sessions verify what they judge useful and merge.
+guard refuses no act and no `Ready` or `Not Ready` label is written (`OUTSIDE_METHOD`, `hooks/ready.ts`): its sessions verify what they judge useful and merge.
 
 **Auto-merge split.** In the shell, a merge runs only in a
 repository listed in `auto-merge.json`, and the ready guard applies on top.

@@ -136,9 +136,9 @@ test('the gate lines in every shape: back to Not Ready, a Ready with no colon, a
     .toBe('Ready at 0123456 (E2E carried from 89abcde, norms waived by the operator (2026-11-15: small))')
   const bare = fake('Orch: belt', { result: 'github: acme/thing#128 Ready at 0123456' })
   expect((await handler()(bare.dollar, { pr: 128, verdict: 'pass' })).result.split('\n')[0]).toBe('Ready at 0123456')
-  const two = fake('Orch: belt', { result: '/cfg/records/x/review.json\ngithub: acme/thing#128 out of draft to run CI, still Not Ready\ngithub: acme/thing#128 Ready at 0123456: a clean review.' })
+  const two = fake('Orch: belt', { result: '/cfg/records/x/review.json\ngithub: acme/thing#128 out of draft to run CI, still not Ready\ngithub: acme/thing#128 Ready at 0123456: a clean review.' })
   expect((await handler()(two.dollar, { pr: 128, verdict: 'pass' })).result.split('\n').slice(0, 3))
-    .toEqual(['/cfg/records/x/review.json', 'github: acme/thing#128 out of draft to run CI, still Not Ready', 'Ready at 0123456'])
+    .toEqual(['/cfg/records/x/review.json', 'github: acme/thing#128 out of draft to run CI, still not Ready', 'Ready at 0123456'])
 })
 
 test('the answer with no github line, a row line of another shape, and a count that raised none: each said whole', async () => {
