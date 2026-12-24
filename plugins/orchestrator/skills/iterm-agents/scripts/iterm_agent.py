@@ -9180,7 +9180,10 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
             if now + SUCCESSION_NOTICE > end:
                 refuse_succession(tty, "its transcript cannot be read, so his last input there is "
                                        "not known" if unread else "his last input is %ds old, under "
-                                  "%ds" % (quiet, SUCCESSION_QUIET), late=True)
+                                  "%ds" % (quiet, SUCCESSION_QUIET) if quiet < SUCCESSION_QUIET
+                                  else "his last input is %ds old, and the %ds his answer to "
+                                  "« succession engagée » may take no longer fit" % (
+                                      quiet, SUCCESSION_NOTICE), late=True)
             if not unread and quiet >= SUCCESSION_QUIET:
                 shown = notify()
                 if shown is None:

@@ -8377,7 +8377,7 @@ check "the deadline never cuts a notice's minute: a notice is shown only when it
   "$NOANSWER|notices=[2]|busy=-|exit=3(his last input is 2s old, under 180s)|notices=[]|busy=-|exit=3(his last input is 0s old, under 180s)|notices=[2]|busy=-" \
   "$(END=70 sched_sim '-500@human@x')|$(END=50 sched_sim '0@human@x')|$(END=70 sched_sim '-500@human@x,20@human@patiente')"
 check "the deadline is the takeover's own, less the wait on his box" \
-  "exit=3(his last input is 502s old, under 180s)|notices=[]|busy=-|$NOANSWER|notices=[2]|busy=-" \
+  "exit=3(his last input is 502s old, and the 60s his answer to « succession engagée » may take no longer fit)|notices=[]|busy=-|$NOANSWER|notices=[2]|busy=-" \
   "$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-495 sched_sim '-500@human@x')|$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-400 sched_sim '-500@human@x')"
 check "shipped: three minutes, a minute, a takeover's deadline of 570 s; a notice whole on 80 columns, with both words and what silence does" \
   "180 60 570|1|1" \
