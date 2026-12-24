@@ -11,8 +11,10 @@ const NOW = Date.parse('2026-12-03T15:00:00Z')
 
 // A listed process: its size, its age in seconds (ten minutes when absent), its directory (unread when absent), and
 // what it does of a signal: `gone` is listed but ended before any signal reaches it, `deaf` outlives TERM, or KILL too.
-// Its executable is `node` when absent; `args` is its command line, read of one process at a time.
-type Listed = { pid: number; ppid: number; mib: number; secs?: number; cwd?: string; exe?: string; args?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
+// Its executable is `node` when absent; `args` is its command line, read of one process at a time. `mib` is what it
+// holds, compressed and swapped included; `resident` what `ps` reads of it when that is less, and `unranked` leaves it
+// out of top's list.
+type Listed = { pid: number; ppid: number; mib: number; resident?: number; unranked?: boolean; secs?: number; cwd?: string; exe?: string; args?: string; gone?: boolean; deaf?: 'TERM' | 'KILL' }
 
 // An age as `etime` writes it: « [[dd-]hh:]mm:ss ».
 const etimeOf = (secs: number): string => {
@@ -24,7 +26,7 @@ const etimeOf = (secs: number): string => {
 function world() {
   // The processes a case lists (the three below when it lists none), the transcripts directories the host keeps, the
   // signals sent, and the pid a child of the module reads as its parent's.
-  const table = { procs: null as Listed[] | null, kept: new Set<string>(['/cfg/projects/-h-dev-app']), signals: [] as string[], self: '70', listed: true }
+  const table = { procs: null as Listed[] | null, kept: new Set<string>(['/cfg/projects/-h-dev-app']), signals: [] as string[], self: '70', listed: true, top: true }
   const files = new Map<string, string>([['/cfg/sessions/70.json', JSON.stringify({ name: 'Orch: Acme' })]])
   // What the machine reads now, and what the host does with a push and a prompt.
   const machine = { level: 1, swapGib: 0 }
@@ -81,8 +83,8 @@ function world() {
         }
         if (table.procs !== null) {
           if (argv[0] === 'ps' && argv.includes('-p')) return ok(`${table.procs.find(one => String(one.pid) === argv.at(-1))?.args ?? 'node'}\n`)
-          if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${one.mib * 1024} ${etimeOf(one.secs ?? 600)} ${one.exe ?? 'node'}\n`).join(''))
-          if (argv[0] === 'top') return ok(`PID    MEM\n${table.procs.map(one => `${one.pid}  ${one.mib}M\n`).join('')}`)
+          if (argv[0] === 'ps') return ok(table.procs.map(one => `${one.pid} ${one.ppid} ${(one.resident ?? one.mib) * 1024} ${etimeOf(one.secs ?? 600)} ${one.exe ?? 'node'}\n`).join(''))
+          if (argv[0] === 'top') return table.top ? ok(`PID    MEM\n${table.procs.filter(one => !one.unranked).map(one => `${one.pid}  ${one.mib}M\n`).join('')}`) : { exitCode: 1, stdout: '', stderr: 'timed out' }
           const cwd = argv[0] === 'lsof' ? table.procs.find(one => String(one.pid) === argv[3])?.cwd : undefined
           if (argv[0] === 'lsof') return cwd === undefined ? { exitCode: 1, stdout: '', stderr: '' } : ok(`p${argv[3]}\nn${cwd}\n`)
         }
@@ -291,6 +293,36 @@ test('an orphan of a session directory that grew less than 256 MiB in the minute
   const { table, grown } = world()
   await grown(mib => [HOST, { pid: 90, ppid: 1, mib, cwd: '/h/dev/app' }], 555)
   expect(table.signals).toEqual([])
+})
+
+// A server paged out holds its memory in the compressor: `ps` reads a few MiB of it, top its whole. Read by `ps` alone
+// at one reading (top did not answer, or ranked it below its list) and by top at the next, it had « grown » by the
+// difference of the two, and was ended as growing, young or under a live session as it was.
+test('an orphan top did not size at one reading and sizes at the next has not grown: it is never signalled as growing', async () => {
+  for (const missed of ['top failed', 'unranked'] as const) {
+    const { table, logs, readings } = world()
+    const paged = (unranked: boolean): Listed[] => [HOST, { pid: 90, ppid: 1, mib: 755, resident: 6, unranked, cwd: '/h/dev/app' }]
+    table.procs = paged(missed === 'unranked')
+    table.top = missed !== 'top failed'
+    await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+    table.procs = paged(false)
+    table.top = true
+    await readings(1, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 9 }))
+    expect(table.signals).toEqual([])
+    expect(logs.some(line => line.includes(ENDED))).toBe(false)
+  }
+})
+
+test('an orphan that entered top\'s list by growing is ended on what it grew by in resident size, one that left it too', async () => {
+  for (const ranked of [[false, true], [true, false], [false, false]] as const) {
+    const { table, readings } = world()
+    const sized = (mib: number, unranked: boolean): Listed[] => [HOST, { pid: 90, ppid: 1, mib, unranked, cwd: '/h/dev/app' }]
+    table.procs = sized(50, !ranked[0])
+    await readings(1, NOW, () => ({ level: 1, swapGib: 9 }))
+    table.procs = sized(700, !ranked[1])
+    await readings(1, NOW + MEM_TICK_MS, () => ({ level: 1, swapGib: 9 }))
+    expect(table.signals).toEqual(['TERM 90', '0 90'])
+  }
 })
 
 test('nothing is signalled while memory is calm', async () => {
