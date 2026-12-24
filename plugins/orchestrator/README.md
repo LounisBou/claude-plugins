@@ -280,7 +280,7 @@ tab, where it is drawn in a small dark block.
 | Icon | State | Who waits on whom, and what you do | Colour |
 |---|---|---|---|
 | ▶ | working | The worker is in a turn; nothing to do. | green |
-| ● | at rest | The worker is idle and waits for its orchestrator's next order; nothing to do. | blue |
+| ● | at rest | The worker is idle; with nothing of its own running it ends itself ten minutes into its rest, its session kept. | blue |
 | ✋ | question | The worker asks you something and waits for your answer: answer it. | orange |
 | ⏸ | waits on its orchestrator | The worker waits for a decision or an event only its orchestrator gives; nothing to do. | grey |
 | ⧖ | delivered, under review | The worker delivered, but a pull request entrusted to it does not carry `Ready` yet (review or correction, draft or not); nothing to do, the orchestrator reviews. | lilac |

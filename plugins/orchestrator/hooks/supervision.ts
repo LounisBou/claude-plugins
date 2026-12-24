@@ -536,8 +536,8 @@ export function refusedKey(id: string): string {
   return `refused/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
-// The rest of a launched session already acted on (`rested/<its session>`, the instant it began and who it went to),
-// written by whichever supervising session claims it first (resting.ts); it goes with the session's row.
+// The mark of a rest told, as installs before the session ended itself wrote it (`rested/<its session>`): written no
+// more, and what is left of them goes with the session's row.
 export function restedKey(id: string): string {
   return `rested/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
