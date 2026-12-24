@@ -850,7 +850,7 @@ test('the verdict hands the row what the round kept and set aside by severity, a
   expect(written.map((text) => JSON.parse(text)).map(({ repo, pr, rounds }) => ({ repo, pr, rounds }))).toEqual([{ repo: 'acme/thing', pr: 164, rounds: 1 }])
 })
 
-// ---- a review session a session of no role launched (implement's /implement:review) ----
+// ---- a review session another session than an orchestrator launched (implement's /implement:review) ----
 
 // Seen 2026-12-24: « Migration PTI GeoSecure vers GeonativeAPI », a session of no role in an iTerm tab, asked for the review
 // of geonative-api#2106. Its review session recorded a fail and stayed open at rest; the session that asked, at rest too,
@@ -952,7 +952,7 @@ test('a pass is handed the same, and a report past the cap is cut, the cut said'
   expect(fx.ran).toEqual(['exit'])
 })
 
-test('a review session no session of no role launched keeps its verdict to itself: an orchestrator\'s, a recycled tty\'s, a dead session\'s, a launch no chain names', async () => {
+test('a review session keeps its verdict to itself when an orchestrator launched it, on a recycled tty, when the session that launched it is gone, and when no chain names its launch', async () => {
   for (const [label, files, ps] of [
     ['an orchestrator launched it', asked({ asker: { role: 'orchestrator', name: 'Orch: belt' } }), undefined],
     ['the chain names its tty under another tab\'s owner', asked({ chain: chainLine('/dev/ttys024', 'ANOTHER-TAB') }), undefined],
@@ -966,8 +966,9 @@ test('a review session no session of no role launched keeps its verdict to itsel
     await fx.turnEnd({ answer: 'report' })
     expect([label, fx.sends, fx.ran]).toEqual([label, [], []])
   }
-  // The same world with the session that asked alive in the process table: found.
+  // The same world with the session that asked alive in the process table: found. An implementer that asked is found the same.
   expect(await askerOf(reviewing(asked(), { ps: '96045 S+ ttys024\n99792 S+ ttys012\n' }).dollar, 's-one')).toEqual({ session: 's-asker', name: 'Migration PTI GeoSecure vers GeonativeAPI' })
+  expect(await askerOf(reviewing(asked({ asker: { role: 'worker', name: 'Agent: belt [a1b2c3]' } })).dollar, 's-one')).toEqual({ session: 's-asker', name: 'Agent: belt' })
 })
 
 test('of two chains that name the review session\'s tty, the one written last says who asked', async () => {

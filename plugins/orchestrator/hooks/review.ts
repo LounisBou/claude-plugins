@@ -378,8 +378,8 @@ async function closeLine($: Held, e: Record<string, unknown>, call: Record<strin
   return oweRound($, { session: await $.session.id(), pr: Number(call['pr']), round, cost })
 }
 
-// A review session's verdict, kept for the session of no role that launched it (review-close.ts): the line the answer
-// carries, or null when no such session did. The findings kept are said by their severity, file and line.
+// A review session's verdict, kept for the session that launched it when that one is no orchestrator (review-close.ts):
+// the line the answer carries, or null when no such session did. The findings kept are said by their severity, file and line.
 async function keepForAsker($: Held, e: Record<string, unknown>, call: Record<string, unknown>, session: string, said: string): Promise<string | null> {
   const asker = await askerOf($, session)
   if (asker === null) return null
@@ -483,7 +483,7 @@ export function register(on: On<Held>): void {
     const sent = text(call['detail'])
     const answer = sent ? { result: written.result.split(`orchestrator (${sent})`).join(`orchestrator (${ECHOED_DETAIL})`)
       .split(`orchestrator, ${sent}`).join(`orchestrator, ${ECHOED_DETAIL}`) } : written
-    // A review session's verdict counts no round: no dispatch record is its own. One a session of no role launched is kept for it.
+    // A review session's verdict counts no round: no dispatch record is its own. It is kept for the session that launched it, an orchestrator apart.
     if (!orchestrator) {
       const said = answerLines(answer.result, '', null)
       const handed = await keepForAsker($, e, call, session, said).catch(async (err: unknown) => {
