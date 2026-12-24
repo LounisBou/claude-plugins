@@ -121,6 +121,30 @@ export function hisQuestion(text: string): boolean {
   return (ASKS.test(own) || OPENS.test(own)) && own.trim().split(/\s+/).length >= 2
 }
 
+/** What a question has been told since he typed it: what the turns before said of it, then the running turn's steps from his question on. */
+const toldTo = (one: Asked, steps: readonly string[]): string[] => [...(one.heard ?? []), ...steps.slice(one.from ?? 0)]
+
+/** The told steps as his store holds them: joined, with where the longest begins. */
+function keptText(told: readonly string[]): { text: string; head?: number } {
+  const head = headOf(told)
+  return { text: told.join(STEP_JOINT), ...(head > 0 ? { head } : {}) }
+}
+
+/**
+ * What the running turn has said so far to each question it owes, written on the open question at each step: he reads
+ * it in « Réponses » while the turn runs. The answer was written at the turn's end alone, and his questions of
+ * 2026-12-24 (13:27:22Z, 13:32:04Z) stayed bare for the three and four minutes their turns still ran.
+ */
+async function keepSaid($: Held, sessionId: string, steps: readonly string[]): Promise<void> {
+  const owed = pending.get(sessionId) ?? []
+  if (owed.length === 0) return
+  const at = (await nowOf($)).toISOString()
+  for (const one of owed) {
+    const told = toldTo(one, steps)
+    if (told.length > 0) await close($, one, entry => ({ ...entry, said: { ...keptText(told), at } })).catch((err: unknown) => logLine($, 'op-question', `said to ${one.id} not kept: ${messageOf(err)}`))
+  }
+}
+
 /** The question as his store holds it, and where. */
 async function entryOf($: Held, sessionId: string, words: string): Promise<{ entry: OpQuestion; one: Asked }> {
   const now = await nowOf($)
@@ -230,11 +254,10 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   const at = (await nowOf($)).toISOString()
   const left: string[] = []
   for (const one of owed) {
-    const since = [...(one.heard ?? []), ...steps.slice(one.from ?? 0)]
-    const whole = (since.length > 0 || steps.length > 0 ? since : [e.answer ?? '']).join(STEP_JOINT)
-    const head = headOf(since)
+    const since = toldTo(one, steps)
+    const whole = keptText(since.length > 0 || steps.length > 0 ? since : [e.answer ?? ''])
     try {
-      if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message', ...(head > 0 ? { head } : {}) } }))
+      if (e.reason === 'answer' && whole.text.trim() !== '') await close($, one, ({ said: _told, ...entry }) => ({ ...entry, status: 'answered', answer: { ...whole, at, from: 'message' } }))
       else if (one.typed) {
         left.push(`${one.id} handed to the next turn`)
         upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true, heard: since }])
@@ -325,7 +348,7 @@ export function register(on: On<Held>): void {
   })
 }
 
-/** Each step's visible text, kept for the answer the turn owes; the response passes on as it came. */
+/** Each step's visible text, kept for the answer the turn owes and written on the questions it owes one to; the response passes on as it came. */
 export async function* keepStepText($: Held, e: StreamEvents['turn.step'], next: StreamNext<StreamEvents['turn.step']>): AsyncGenerator<unknown, unknown> {
   const response = yield* next(e)
   if (e.agentId !== undefined) return response
@@ -333,7 +356,9 @@ export async function* keepStepText($: Held, e: StreamEvents['turn.step'], next:
     const text = (response as { answer?: unknown } | null)?.answer
     if (typeof text === 'string' && text.trim() !== '') {
       const sessionId = await $.session.id()
-      said.set(sessionId, [...(said.get(sessionId) ?? []), text])
+      const steps = [...(said.get(sessionId) ?? []), text]
+      said.set(sessionId, steps)
+      await keepSaid($, sessionId, steps)
     }
   } catch (err) {
     await logLine($, 'op-question', `step: ${messageOf(err)}`)
