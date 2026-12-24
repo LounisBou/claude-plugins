@@ -11,7 +11,7 @@ export { gitSubcommand, innerLine, readCommands, redirectsToFile, simpleCommands
 export type { ShellCommand } from './shell.ts'
 export { accepts, DETAIL_MAX, KINDS, kindFor, parsePrRecord, producersOf, RECORD_VERSION, type Kind, type PrRecord, type Result } from './pr-record.ts'
 export { FORGE, FORGE_CONTRACT, FORGE_VERSION, forgeContext, forgeDescription, forgeName, parseForgeDescription, parseRecordStatus, trustedStatuses, type ForgeDescription, type ForgeName, type ForgePost, type ForgeRecord, type ForgeStatus } from './forge-status.ts'
-export { blocks, carriesAcross, CI_CHECK, heldBy, missingEvidence, PLAN_NEEDS, PLAN_OMITTED, READINESS_CONTRACT, WAIVABLE, type Condition, type HeadEvidence, type Holder, type Missing, type Planned, type Waivable } from './readiness.ts'
+export { blocks, carriesAcross, CI_CHECK, heldBy, missingEvidence, PLAN_NEEDS, PLAN_OMITTED, READINESS_CONTRACT, WAIVABLE, type Condition, type HeadEvidence, type Holder, type Missing, type Planned } from './readiness.ts'
 export { configDirOf, ENV, gateThresholds, isSpawned } from './env.ts'
 export {
   machineLine, markRow, nextRow, parseChoices, parseState, REPORT_STATUSES, reportStatus, ROW_STATUSES, twoDigits,
