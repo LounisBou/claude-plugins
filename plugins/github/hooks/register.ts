@@ -2990,12 +2990,12 @@ async function setAutoDeploy($: Mod, e: GhRequest): Promise<Answer> {
     const was = kept.length < list.grants.length
     const known = new Set(list.declared.map((d) => JSON.stringify(d)))
     const added = declared.filter((d) => !known.has(JSON.stringify(d)))
-    if (args['on'] && was && added.length === 0) return { result: repo + ' is already in auto-deploy on ' + env }
-    if (!args['on'] && !was && added.length === 0) return { result: repo + ' was not in auto-deploy on ' + env }
+    const said = repo + (args['on'] ? (was ? ' is already in auto-deploy on ' : ' is now in auto-deploy on ') : (was ? ' is no longer in auto-deploy on ' : ' was not in auto-deploy on ')) + env
+    if (was === args['on'] && added.length === 0) return { result: said }
     const repositories = (args['on'] ? [...kept, { repo, env }] : kept).map((g) => ({ repo: g.repo, env: g.env }))
     const commands = [...list.declared, ...added]
     await writeAutoMerge($, path, JSON.stringify({ ...data, repositories, commands }, null, 2) + '\n')
-    return { result: repo + (args['on'] ? ' is now in auto-deploy on ' : ' is no longer in auto-deploy on ') + env }
+    return { result: said }
   })
 }
 

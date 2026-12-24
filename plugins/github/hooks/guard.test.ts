@@ -4901,6 +4901,14 @@ test('auto-deploy-set off takes the environment out, and the deploy is refused a
   expect(((await $.tool.call(bash(PROD_DEPLOY)))).deny).toContain('not in the deploy list for prod')
 })
 
+test('auto-deploy-set off says a repository that was not in the list was not, the commands it declares written all the same', async ($, on) => {
+  const seen = await world($, on, deployWorld())
+  const declared = { kind: 'script', path: 'scripts/deploy.sh' }
+  const out = await $.tool.call(setDeploy(false, AUTO_DEPLOY_WORDS, 'prod', { commands: [declared] }))
+  expect(out.result).toBe(INFRA + ' was not in auto-deploy on prod')
+  expect(JSON.parse(String(seen.files[AUTO_DEPLOY])).commands).toContainEqual({ repo: INFRA, ...declared })
+})
+
 test('auto-deploy-set names a repository and an environment, and says in or out', async ($, on) => {
   const seen = await world($, on, deployWorld())
   expect(((await $.tool.call(setDeploy(true, AUTO_DEPLOY_WORDS, 'prod', {}, 'infra')))).deny).toContain('owner/name')

@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tempfile
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -138,6 +139,9 @@ def main(argv):
     except errors.GhError as exc:
         print("error: " + exc.message, file=sys.stderr)
         return exc.code
+    except urllib.error.URLError as exc:
+        print("error: GitHub could not be reached: %s" % exc.reason, file=sys.stderr)
+        return errors.ApiError.code
 
 
 if __name__ == "__main__":
