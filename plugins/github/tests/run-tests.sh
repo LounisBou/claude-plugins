@@ -3254,6 +3254,16 @@ seq8 failed-job-going "$PASSED,$(job 31 test 300 completed '"failure"'),$(job 32
 check "#907 sequence: a failed job of a run going after the success is a failure" "FAILURE test  5" "$(ci8)"
 seq8 failed-job-cancelled "$PASSED,$(job 31 test 300 completed '"failure"')" "$PASSEDWF,$(WF 30 completed '"cancelled"' 300 1)"
 check "#907 sequence: a failed job of a run cancelled after the success is a failure" "FAILURE test  4" "$(ci8)"
+# Two label writes fire two runs of a workflow at one head (torrent-mate#1453): the second (run 40) ends first and
+# passes, the first (run 30) still goes and creates a job late, whose id is the greatest of its check.
+OLDER() { printf '%s' "$PASSED,$(job 41 changes 400 completed '"success"'),$(job 42 guards 400 completed "$1"),$(job 31 changes 300 completed '"success"'),$(job 99 guards 300 "$2" "$3")"; }
+OLDERWF="$PASSEDWF,$(WF 30 in_progress null 300 1),$(WF 40 completed '"success"' 400 1)"
+seq8 older-going "$(OLDER '"success"' queued null)" "$OLDERWF"
+check "#907 sequence: a job not finished in a run older than a success that passed it leaves the head green" "SUCCESS   3" "$(ci8)"
+seq8 older-failed "$(OLDER '"success"' completed '"failure"')" "$OLDERWF"
+check "#907 sequence: that job, once it failed, is a failure" "FAILURE guards  3" "$(ci8)"
+seq8 older-unproved "$(OLDER '"skipped"' queued null)" "$OLDERWF"
+check "#907 sequence: a job not finished in an older run holds the head when the newer run skipped it" "PENDING   3" "$(ci8)"
 # The check runs of a head are read in full: the success run sits on the second page once the label-fired
 # runs fill the first, and the gate does not read PENDING for want of it.
 pages8() {
