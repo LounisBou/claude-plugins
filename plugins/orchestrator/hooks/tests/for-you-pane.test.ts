@@ -128,7 +128,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     'Autorisations (2)', 'Bash rm -r build', '38 min', 'onglet Agent: parser', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2',
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
     'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
-    'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'non portés jusqu’ici : box-2',
+    'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'des autres machines non montrés ici : box-2',
   ]) expect(screen).toContain(said)
   for (const said of ['Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
   for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
@@ -185,5 +185,36 @@ test('« Décisions » taller than the pane has a scroll track on its right edge
   expect(thumb(tree)).toEqual(scrollTrack(0, 10, rows))
   expect(cardsWindow.measured({ id: 'cards|head:dialog|1|28', rows: 400 })).toBe(true)
   expect(thumb(await render(10))).toEqual(scrollTrack(0, 10, rows + 399))
+  cardsWindow.reset()
+})
+
+test('a card one of whose lines is cut has a button that unfolds it whole and folds it back; one that fits has none', async () => {
+  const long = 'the long wait he has to read whole, down to its very last words'
+  const files = new Map<string, string>([
+    [`${ROOT}/store/sessions/s-0`, row('Agent: 0', 'worker')],
+    [`${ROOT}/store/waits/s-0`, JSON.stringify({ name: 'Agent: 0', pid: null, waiting: 'operator', blocks: `permission dialog: Bash echo ${long}`, waiting_since: iso(3) })],
+    [`${ROOT}/store/sessions/s-1`, row('Agent: 1', 'worker')],
+    [`${ROOT}/store/waits/s-1`, JSON.stringify({ name: 'Agent: 1', pid: null, waiting: 'operator', blocks: 'permission dialog: Bash ls', waiting_since: iso(2) })],
+  ])
+  const { dollar } = world(files, '')
+  type Tree = { type: string; props: Record<string, unknown> }
+  const buttons = (node: unknown): Tree[] => {
+    if (!node || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(buttons)
+    const tree = node as Tree
+    return [...(tree.type === 'Button' ? [tree] : []), ...buttons(tree.props?.['children'])]
+  }
+  const render = async () => await drawCards(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 44, scroll: { offset: 0, bodyRows: 200 } } }, FOR_YOU_PANE, Date.now()) as Tree
+  const screen = (tree: Tree) => drawScreen(tree as Parameters<typeof drawScreen>[0], 44).join('\n').replace(/[│\s]+/g, ' ')
+  const folded = await render()
+  // The short card has no button; the long one has one, folded.
+  expect(buttons(folded).map(button => button.props['label'])).toEqual(['▸'])
+  expect(screen(folded)).not.toContain('very last words')
+  ;(buttons(folded)[0]!.props['onPress'] as () => void)()
+  const open = await render()
+  expect(buttons(open).map(button => button.props['label'])).toEqual(['▾'])
+  expect(screen(open)).toContain('down to its very last words')
+  ;(buttons(open)[0]!.props['onPress'] as () => void)()
+  expect(buttons(await render()).map(button => button.props['label'])).toEqual(['▸'])
   cardsWindow.reset()
 })

@@ -1,6 +1,7 @@
 // hooks/for-you-pane.ts
 // The « Décisions » and « Questions » tabs of /supervision, and what its bar counts in each: what waits on the operator alone,
-// one card an item, with since when and the tab to act in; his questions are cards of « Questions »
+// one card an item, with since when and the tab to act in, its lines cut to one row each and unfolded whole by its
+// button when one is cut; his questions are cards of « Questions »
 // (a coordinator's draws them with their controls, supervision.ts), the rest of « Décisions ».
 // Read from what the module already keeps:
 // the sessions' rows (a permission dialog, a question written in prose, the pull requests waiting on
@@ -8,7 +9,7 @@
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
 // answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
 import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
-import { fitsWindow, ownWindow, type Piece } from './window.ts'
+import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { askedAsEntry, askedGroups, readAsked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
@@ -33,6 +34,8 @@ const POLL_MS = 2000
 const REDRAW_MS = 20 * 1000
 // A card's cells beside its text: its border and its padding.
 const CARD_COLUMNS = 4
+// The cells a card's fold button takes before its title, the space after it included.
+const FOLD_COLUMNS = 4
 
 // The kinds, in the order drawn: a dialog stops its session now.
 const KINDS = [
@@ -71,8 +74,9 @@ export type ForYou = { entries: readonly Waiting[]; machines: readonly string[];
 
 // `generation` ends the clock of before: a shot still pending runs nothing.
 // `read` is the last reading of a tab's cards, kept for the draws of a move until the clock sees the store change.
-type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; read: ForYou | null }
-const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, read: null }
+// `unfolded`: the cards he unfolded to read whole, by their id, until the pane closes.
+type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; read: ForYou | null; unfolded: Set<string> }
+const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, read: null, unfolded: new Set() }
 // One for the two tabs: only one is shown, and a tab shown again starts at its top.
 export const cardsWindow = ownWindow('cards', 'top')
 
@@ -169,7 +173,7 @@ function age(since: string, now: number): string {
 }
 
 function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: number): unknown {
-  const el = $.ui.resolve(e)
+  const el = keptPresses($.ui.resolve(e))
   const tab = TABS[id]
   const text = (children: unknown, style: object = {}) => el.Text({ ...style, children })
   const cut = (children: string, style: object = {}) => text(oneLine(children) || ' ', { ...style, wrap: 'truncate-end' })
@@ -180,33 +184,53 @@ function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: numb
   const pieces: Piece[] = []
   // Two entries alike keep an id each.
   const alike = new Map<string, number>()
-  const piece = (id: string, rows: number, node: unknown): void => {
+  const own = (id: string): string => {
     const nth = alike.get(id) ?? 0
     alike.set(id, nth + 1)
-    pieces.push({ id: nth === 0 ? id : `${id}#${nth}`, form: String(rows), rows, isOpen: false, node })
+    return nth === 0 ? id : `${id}#${nth}`
   }
-  const said = (id: string, line: string, style: object = {}) => piece(id, count(line), text(line, style))
+  const piece = (id: string, rows: number, node: unknown, isOpen = false, stop?: Piece['stop']): void => {
+    pieces.push({ id, form: `${rows}${isOpen ? ' open' : ''}`, rows, isOpen, node, ...(stop ? { stop } : {}) })
+  }
+  const said = (id: string, line: string, style: object = {}) => piece(own(id), count(line), text(line, style))
   const card = (entry: Waiting, color: string, isLast: boolean) => {
+    const key = own(`${entry.kind}|${entry.tab}|${entry.machine}|${entry.since}|${entry.what.slice(0, 80)}`)
+    const inner = width - CARD_COLUMNS
     const since = entry.since && Number.isFinite(Date.parse(entry.since)) ? `depuis ${when(entry.since, now)} (${age(entry.since, now)})` : 'depuis ?'
+    const blocks = entry.blocks ? `bloque : ${oneLine(entry.blocks)}` : null
+    const detail = entry.detail ? oneLine(entry.detail) : null
+    // A card one of whose lines is cut has a button that unfolds it: every line then wraps, whole.
+    const isCut = count(oneLine(entry.what), inner) > 1 || (detail !== null && count(detail, inner) > 1) || (blocks !== null && count(blocks, inner) > 1)
+    const isOpen = isCut && memory.unfolded.has(key)
+    const turn = () => {
+      if (!memory.unfolded.delete(key)) memory.unfolded.add(key)
+      $.ui.invalidate('ui.render')
+    }
+    const fold = isCut ? el.Button({ key: `card:${key}`, label: isOpen ? '▾' : '▸', variant: 'primary', onPress: turn }) : null
+    const line = (children: string, style: object = {}) => (isOpen ? text(children, style) : cut(children, style))
+    const rest = oneLine(entry.what.slice(entry.link?.text.length ?? 0))
     const what = entry.link && typeof el.Link === 'function'
-      ? text([el.Link({ href: entry.link.href, children: entry.link.text }), oneLine(entry.what.slice(entry.link.text.length)) ? ` ${oneLine(entry.what.slice(entry.link.text.length))}` : ''], { bold: true, wrap: 'truncate-end' })
-      : cut(entry.what, { bold: true })
+      ? text([el.Link({ href: entry.link.href, children: entry.link.text }), rest ? ` ${rest}` : ''], { bold: true, ...(isOpen ? {} : { wrap: 'truncate-end' }) })
+      : line(oneLine(entry.what) || ' ', { bold: true })
+    const title = fold === null ? what : el.Box({ flexDirection: 'row', children: [fold, text(' '), el.Box({ flexGrow: 1, flexShrink: 1, children: [what] })] })
     const from = `${since} · onglet ${entry.tab}${entry.machine ? ` · ${entry.machine}` : ''}`
-    // The border and the title, then the lines cut to one row each; the blank row under the group's last.
-    const rows = 3 + (entry.detail ? 1 : 0) + (entry.blocks ? 1 : 0) + count(from, width - CARD_COLUMNS) + (isLast ? 1 : 0)
+    // The border, then each line on one row, or on all its rows once unfolded; the blank row under the group's last.
+    const high = (text: string | null, at: number = inner): number => (text === null ? 0 : isOpen ? count(text, at) : 1)
+    const rows = 2 + high(oneLine(entry.what), inner - FOLD_COLUMNS) + high(detail) + high(blocks) + count(from, inner) + (isLast ? 1 : 0)
     const node = el.Box({
       flexDirection: 'column',
       borderStyle: 'round',
       borderColor: color,
       paddingX: 1,
       children: [
-        what,
-        ...(entry.detail ? [cut(entry.detail)] : []),
-        ...(entry.blocks ? [cut(`bloque : ${entry.blocks}`)] : []),
+        title,
+        ...(detail !== null ? [line(detail)] : []),
+        ...(blocks !== null ? [line(blocks)] : []),
         text(from, { dimColor: true }),
       ],
     })
-    piece(`${entry.kind}|${entry.tab}|${entry.machine}|${entry.since}|${entry.what.slice(0, 80)}`, rows, isLast ? el.Box({ flexDirection: 'column', marginBottom: 1, children: [node] }) : node)
+    // The button is on the title's first row, under the border.
+    piece(key, rows, isLast ? el.Box({ flexDirection: 'column', marginBottom: 1, children: [node] }) : node, isOpen, fold === null ? undefined : { keys: [`card:${key}`], fromEnd: rows - 1, node: fold })
   }
   for (const { kind, head, color } of KINDS) {
     const own = found.entries.filter(entry => entry.kind === kind && tab.lists(entry))
@@ -217,7 +241,7 @@ function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: numb
   // With a source not read, an empty list says nothing about what waits.
   if (pieces.length === 0 && found.unread.length === 0) said('empty', tab.empty)
   for (const line of found.unread) said('unread', line, { color: 'error' })
-  if (found.machines.length > 0 && id !== ASKED_PANE) said('machines', `Fusions et essais non portés jusqu’ici : ${found.machines.join(', ')}.`, { dimColor: true })
+  if (found.machines.length > 0 && id !== ASKED_PANE) said('machines', `Fusions et essais des autres machines non montrés ici : ${found.machines.join(', ')}.`, { dimColor: true })
   const scroll = e.props?.scroll
   if (!scroll || !fitsWindow(e)) return el.Box({ flexDirection: 'column', children: pieces.map(one => one.node) })
   return cardsWindow.draw(el, pieces, scroll.bodyRows, width)
@@ -240,6 +264,7 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 export function stopCounts(): void {
   memory.counts = null
   memory.read = null
+  memory.unfolded.clear()
   memory.generation += 1
   memory.watching = false
 }
