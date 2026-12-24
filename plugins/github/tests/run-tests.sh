@@ -782,8 +782,9 @@ DETACHED="$WORK/detached"; git init -q -b main "$DETACHED"
 git -C "$DETACHED" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
 git -C "$DETACHED" checkout -q --detach
 detached() { sh -c "cd '$DETACHED' && env GH_FIXTURES='$F2' GH_TOKEN=x GH_REPO=acme/thing python3 '$GHDIR/gh.py' \"\$@\"" sh "$@" 2>&1; }
-check "pr-get on a detached HEAD asks for the branch" "error: cannot determine the branch; pass --branch" "$(detached pr-get)"
-check "pr-create on a detached HEAD asks for the head" "error: cannot determine the head branch; pass --head" \
+check "pr-get on a detached HEAD asks for the number or the branch" \
+  "error: no branch here (detached HEAD, or no git checkout): name the pull request by its number, or pass --branch" "$(detached pr-get)"
+check "pr-create on a detached HEAD asks for the head" "error: no branch here (detached HEAD, or no git checkout): pass --head" \
   "$(detached pr-create --title 'fix: one')"
 
 # A connection that fails is one error line and the exit code of an API failure, never a traceback.
@@ -3640,6 +3641,21 @@ with patch("urllib.request.urlopen", refused), patch.dict("os.environ", {"GH_TOK
         http.rest("GET", "/repos/a/b")
     except urllib.error.URLError as exc:
         print(exc.reason.args[0])' "$GHDIR")"
+check "a connection cut while the answer is read is one error line and exit 3, no traceback" \
+  "error: GitHub could not be reached: [Errno 54] Connection reset by peer|3" \
+  "$(out=$(python3 -c '
+import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import gh
+class Cut:
+    status = 200
+    headers = {}
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): raise ConnectionResetError(54, "Connection reset by peer")
+with patch("urllib.request.urlopen", lambda req, **kw: Cut()), patch.dict("os.environ", {"GH_TOKEN": "x", "GH_FIXTURES": "", "GH_REPO": "acme/thing"}):
+    sys.exit(gh.main(["pr-status", "7"]))' "$GHDIR" 2>&1); echo "$out|$?")"
 
 echo "== light CI =="
 
