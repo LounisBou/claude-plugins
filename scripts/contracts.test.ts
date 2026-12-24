@@ -13,7 +13,7 @@ import { parseJournalEvent } from '../packages/core/src/learning.ts'
 import { comparableName, currentSessionName, NAMES_CONTRACT, parseSessionName, roleOf } from '../packages/core/src/names.ts'
 import { DATA_ROOT_FILE, dataRootOf, gateTokensOf, measureFilePath, MEASURE_VERSION, ROUND_DIR, SPAWN_TIMEOUT_MS, type MeasureReading } from '../packages/core/src/orchestration.ts'
 import { accepts, parsePrRecord } from '../packages/core/src/pr-record.ts'
-import { parseQuota, quotaFilePath, QUOTA_CONTRACT, quotaLine } from '../packages/core/src/quota.ts'
+import { parseQuota, QUOTA_CONTRACT, QUOTA_DIR, quotaLine } from '../packages/core/src/quota.ts'
 import { CI_CHECK } from '../packages/core/src/readiness.ts'
 import { parseRoundQuestion, ROUND_READER_CONTRACT } from '../packages/core/src/round-question.ts'
 import { planAsked, planClaimed, planPane, planRelayed, planWithdrawal, type Fields, type Plan } from '../plugins/orchestrator/hooks/settle.ts'
@@ -149,7 +149,7 @@ describe('quota files: statusbar writes, core reads', () => {
         encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config, ORCHESTRATOR_STATE_DIR: state },
       })
       assert.equal(run.status, 0)
-      const quota = parseQuota(JSON.parse(readFileSync(quotaFilePath(state, ACCOUNT), 'utf8')))
+      const quota = parseQuota(JSON.parse(readFileSync(join(state, QUOTA_DIR, `${ACCOUNT}.json`), 'utf8')))
       assert.ok(quota)
       assert.deepEqual([quota.account, quota.config, quota.five_hour, quota.seven_day], [ACCOUNT, config, { used_percentage: 41.6, resets_at: reset }, { used_percentage: 7, resets_at: reset + 86400 }])
       assert.match(quotaLine(quota, root, Date.now()), /^quota plan2 \| 5h 42% \| 7d 7% \| read \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)

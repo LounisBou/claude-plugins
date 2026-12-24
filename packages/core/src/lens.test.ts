@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { findingCounts, findingId, lensDescription, lensSlug, parseFindingId, parseLensDescription, parseLensFindings, withFindingIds } from './lens.ts'
+import { findingCounts, findingId, lensSlug, parseFindingId, parseLensDescription, parseLensFindings, withFindingIds } from './lens.ts'
 
 const ANSWER = [
   'Read the diff and the two files it names.',
@@ -19,9 +19,7 @@ describe('lens readers', () => {
   })
 
   it('the description a launcher gives a reader names its lens, its pull request and its range, and reads back', () => {
-    const text = lensDescription({ lens: 'Silent failures', repo: 'acme/thing', pr: 12, base: 'origin/main', head: '0123456789abcdef' })
-    assert.equal(text, 'lens silent-failures acme/thing#12 origin/main..0123456789ab')
-    assert.deepEqual(parseLensDescription(text), { lens: 'silent-failures', repo: 'acme/thing', pr: 12, base: 'origin/main', head: '0123456789ab' })
+    assert.deepEqual(parseLensDescription('lens silent-failures acme/thing#12 origin/main..0123456789ab'), { lens: 'silent-failures', repo: 'acme/thing', pr: 12, base: 'origin/main', head: '0123456789ab' })
     assert.equal(parseLensDescription('Lens: correctness'), undefined)
     assert.equal(parseLensDescription('lens x acme/thing#0 a..b'), undefined)
   })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseQuota, planOfConfig, quotaFilePath, quotaLine, QUOTA_STALE_AFTER_MS } from './quota.ts'
+import { parseQuota, planOfConfig, quotaLine, QUOTA_STALE_AFTER_MS } from './quota.ts'
 
 const FILE = {
   version: 1, account: '97b96c6c-03c9-4e84-bd43-34a597fa667c', config: '/Users/me/.claude-bis',
@@ -23,11 +23,6 @@ describe('a quota file', () => {
       { ...FILE, five_hour: { used_percentage: 'a', resets_at: 1 } }, { ...FILE, seven_day: {} }, none]) {
       assert.equal(parseQuota(bad), null, JSON.stringify(bad))
     }
-  })
-
-  it('lies under the quota directory of the state, by account', () => {
-    assert.equal(quotaFilePath('/s', 'abc-1'), '/s/quota/abc-1.json')
-    assert.equal(quotaFilePath('/s/', 'abc-1'), '/s/quota/abc-1.json')
   })
 })
 
