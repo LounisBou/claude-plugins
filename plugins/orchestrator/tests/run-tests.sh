@@ -10689,6 +10689,31 @@ check "the chain of a tab carrying the client of a live home server is kept when
 prune_seed
 check "and pruned when the host on window 0 is not an orchestrator's" "absent" \
   "$(printf '/dev/ttys016 tmux -L orch-abc123 attach\n/dev/ttys950 claude --name Agent: home\n' > "$WORK/ps-prune-home.txt"; prune_home 0 | tail -1)"
+# A home server that cannot be read is no dead owner: tmux did not list its panes, or the process table did not say
+# whose client the tab carries. Its orchestrator runs, and its chain is kept.
+prune_seed
+printf '/dev/ttys016 tmux -L orch-abc123 attach\n/dev/ttys950 claude --name Orch: home\n' > "$WORK/ps-prune-home.txt"
+prune_unread() { ORCHESTRATOR_STATE_DIR="$PRSTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys801 ORCHESTRATOR_PS_TABLE="$WORK/ps-prune-home.txt" "$py" -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import iterm_agent as ia
+if sys.argv[2] == 'tmux':
+    ia.home_panes = lambda socket: (None, 'tmux could not be asked (timed out after 5s)')
+else:
+    rows = ia.ps_rows
+    def unread(tty, strict=False):
+        if tty != '/dev/ttys016':
+            return rows(tty, strict)
+        if strict:
+            raise OSError('ps timed out')
+        return []
+    ia.ps_rows = unread
+ia.chain_append('/dev/ttys804', 'T', '/dev/ttys902', 'S-B')" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1
+  [ -e "$PRSTATE/chains/ttys016.jsonl" ] && echo present || echo absent; }
+check "the chain of a tab carrying the client of a home server is kept when tmux does not list the server's panes" "present" \
+  "$(prune_unread tmux | tail -1)"
+prune_seed
+check "and kept when the processes of its tab cannot be read" "present" \
+  "$(prune_unread ps | tail -1)"
 prune_seed
 check "and prunes nothing when the process table cannot be read" \
   "ttys015.jsonl,ttys016.jsonl,ttys801.jsonl,ttys802.jsonl,ttys803.jsonl,ttys804.jsonl" "$(prune_run "$WORK/no-such-ps-table")"

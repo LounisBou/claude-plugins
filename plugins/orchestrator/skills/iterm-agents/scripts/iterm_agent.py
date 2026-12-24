@@ -1966,14 +1966,20 @@ def chain_owner_lives(tty, live):
     """Whether the owner of the chain file named after `tty` still runs: a host that can own a
     chain on that tty, or the tmux client of a home server on it whose window 0 holds one. A tty
     is recycled within minutes, so an agent's tty carrying some host proves nothing about the
-    session that wrote the file."""
+    session that wrote the file. None when the tab's processes or the server's panes cannot be
+    read, which proves nothing."""
     if chain_host_on(tty, live):
         return True
-    socket = home_of_tab(tty)
+    try:
+        socket = home_of_tab(tty, strict=True)
+    except Exception:
+        return None
     if not socket:
         return False
     panes, _ = home_panes(socket)
-    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes or [])
+    if panes is None:
+        return None
+    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes)
 
 
 def chain_prune(keep):
@@ -1983,7 +1989,7 @@ def chain_prune(keep):
     Those piled up under dead and recycled ttys, and a file kept because one of its agents'
     ttys had been recycled by a stranger was read, and rewritten, as a live chain.
     `keep`, the file being written and the caller's own, are never touched, nor is anything
-    when the process table cannot be read."""
+    when the process table cannot be read, nor a file whose owner could not be read."""
     if _PRUNED or not os.path.isdir(CHAINS_DIR):
         return
     _PRUNED.append(True)
@@ -1996,7 +2002,7 @@ def chain_prune(keep):
         tty = chain_tty(name)
         if tty in keep:
             continue
-        if not chain_owner_lives(tty, live):
+        if chain_owner_lives(tty, live) is False:
             try:
                 os.remove(chain_path(tty))
             except OSError:
