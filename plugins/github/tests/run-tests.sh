@@ -3205,6 +3205,17 @@ seq8 older-failed "$(OLDER '"success"' completed '"failure"')" "$OLDERWF"
 check "#907 sequence: that job, once it failed, is a failure" "FAILURE guards  3" "$(ci8)"
 seq8 older-unproved "$(OLDER '"skipped"' queued null)" "$OLDERWF"
 check "#907 sequence: a job not finished in an older run holds the head when the newer run skipped it" "PENDING   3" "$(ci8)"
+# A success that skipped a job speaks for no newer run that runs it (torrent-mate#1467: the draft-time run passes, its
+# shards skipped; the run started at the undraft runs them). One that skips it again runs nothing more and stays hidden.
+DRAFTED="$PASSED,$(job 4 shards 60 completed '"skipped"')"
+seq8 stronger "$DRAFTED,$(job 21 shards 210 in_progress null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
+check "#907 sequence: a run going that runs what the success before it skipped holds the head" "PENDING   4" "$(ci8)"
+seq8 stronger-done "$DRAFTED,$(job 21 shards 210 completed '"success"'),$(job 22 harness 210 queued null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
+check "#907 sequence: so does that run once the job passed, its other jobs still to come" "PENDING   4" "$(ci8)"
+seq8 stronger-matrix "$PASSED,$(job 4 'shard ${{ matrix.n }}/4' 60 completed '"skipped"'),$(job 21 'shard 1/4' 210 in_progress null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
+check "#907 sequence: a skipped matrix job, its name unexpanded, is every job of that shape" "PENDING   4" "$(ci8)"
+seq8 not-stronger "$DRAFTED,$(job 21 shards 210 completed '"skipped"'),$(job 22 harness 210 in_progress null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
+check "#907 sequence: a run going that skips what the success skipped decides nothing" "SUCCESS   4" "$(ci8)"
 # The check runs of a head are read in full: the success run sits on the second page once the label-fired
 # runs fill the first, and the gate does not read PENDING for want of it.
 pages8() {
