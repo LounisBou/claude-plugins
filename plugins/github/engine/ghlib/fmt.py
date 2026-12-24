@@ -118,6 +118,45 @@ def _after_success(placed, states):
     return hidden
 
 
+def _stronger(runs, workflows, placed, states, hidden):
+    """The suites of `hidden` that run a check the success speaking for their workflow skipped: that
+    success proved less than they will, so it does not speak for them. A pull request's draft-time run
+    passes with its jobs skipped (an aggregator that always runs: torrent-mate#1467, Ready put while the
+    run started at its undraft was still going, its shards running), and the run that follows runs them.
+    A newer run that skips the same checks, or has cancelled them, runs nothing more and stays hidden.
+    A skipped matrix job keeps its name unexpanded (`shard ${{ matrix.shard }}/4`): it is every job of that shape."""
+    speaking = {}
+    for workflow, entries in placed.items():
+        for _, suite in entries:
+            state = states.get(suite)
+            if state in ACTIVE or state in _UNSETTLED:
+                continue
+            if state == "success":
+                speaking[suite] = workflow
+            break
+    idle = ("skipped", "neutral", "cancelled")
+    skipped, shapes = {}, {}
+    for run in runs:
+        workflow = speaking.get(str((run.get("check_suite") or {}).get("id")))
+        if workflow is not None and run.get("status") == "completed" and run.get("conclusion") in ("skipped", "neutral"):
+            skipped.setdefault(workflow, set()).add(_check(run))
+            name = run.get("name") or ""
+            if "${{" in name:
+                shape = ".+".join(re.escape(part) for part in re.split(r"\$\{\{.*?\}\}", name))
+                shapes.setdefault(workflow, []).append(re.compile(shape + r"\Z"))
+    stronger = set()
+    for run in runs:
+        suite = str((run.get("check_suite") or {}).get("id"))
+        workflow = workflows.get(suite)
+        if suite not in hidden:
+            continue
+        if _check(run) not in skipped.get(workflow, ()) and not any(shape.match(run.get("name") or "") for shape in shapes.get(workflow, ())):
+            continue
+        if run.get("status") != "completed" or run.get("conclusion") not in idle:
+            stronger.add(suite)
+    return stronger
+
+
 def _unreported(placed, states, runs):
     """The workflow runs that ended without a check run to show for it (a startup failure, a
     workflow file GitHub refused), each named by its state: the latest settled run of a workflow,
@@ -184,7 +223,8 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
     workflow run's conclusion, or its status while it goes): that run, whose jobs
     are not all created yet, counts as running through the second value. The runs
     newer than the latest settled run of a workflow, when it succeeded, are left
-    out altogether (_after_success), those holding a failed job excepted. A check not finished in a run older
+    out altogether (_after_success), those holding a failed job and those running a check that success skipped
+    (_stronger) excepted. A check not finished in a run older
     than a successful run of its workflow in which it succeeded is left out too (_proved). A run of a suite the mapping
     does not hold (the Actions listing lags the check runs) that was cancelled, skipped or has not
     finished is left out when its check, name and app, passed at the head. Every other conclusion of
@@ -200,6 +240,9 @@ def _latest_runs(runs, workflows, suite_runs=None, states=None):
         for run in runs
         if run.get("status") == "completed" and run.get("conclusion") not in _NOT_FAILED
     }
+    if hidden:
+        # Nor does a success hide a run that runs what it skipped.
+        hidden -= _stronger(runs, workflows, placed, states, hidden)
     if hidden:
         runs = [run for run in runs if str((run.get("check_suite") or {}).get("id")) not in hidden]
         suite_runs = {suite: run_id for suite, run_id in suite_runs.items() if suite not in hidden}
