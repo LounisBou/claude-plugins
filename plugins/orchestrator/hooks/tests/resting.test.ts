@@ -938,6 +938,8 @@ test('a session of no role closes the session it launched that is still at rest 
   checkout.status = ''
   await restingTick(dollar, NOW + 1500)
   expect(closes.map(argv => argv.slice(3))).toEqual([['--tty', '/dev/ttys002', '--expect-title', 'Fix: mine']])
+  // It has no row: no cost is looked for, and the log says none is missing. Seen 2026-12-24, at each of two such closes.
+  expect(logs.filter(line => line.includes('the cost of'))).toEqual([])
   // Said with its next prompt, with how its session is taken back: no prompt of the module's wakes it.
   expect(prompts).toEqual([])
   for (const part of ['Fix: mine (session s-mine) rested 720 min and is closed', `until ${new Date(LONG_AGO + 3600_000).toISOString()} the launcher's \`spawn --resume s-mine --dir "/w/clone" --title "Fix: mine"\``]) expect(news('s-me')).toContain(part)
@@ -1152,8 +1154,9 @@ test('a session reloaded after a turn\'s end that left a command running stays o
 
 /*
  * The operator, 2026-12-24: « une session recharge à sa fin de tour dès qu'une installation change le code qu'elle exécute ».
- * A reload at the end of the turn a session rests from must not hold it open: the whole module mounted, a launched session
- * of no role ends a turn under a newer install, is reloaded, and still ends itself at its ten minutes.
+ * A reload at the end of the turn a session rests from must not hold it open: a launched session of no role ends a turn
+ * under a newer install with the whole module mounted, which asks the reload; the resting hooks then register anew, as the
+ * installed module's do, and it still ends itself at its ten minutes.
  */
 test('a launched session reloaded at its turn\'s end for a newer install still ends itself at its ten minutes', async () => {
   const [running, installed] = ['a'.repeat(40), 'b'.repeat(40)]
@@ -1179,7 +1182,7 @@ test('a launched session reloaded at its turn\'s end for a newer install still e
   await pass('classic.Stop', { background_tasks: [], session_crons: [] })
   await pass('turn.complete', {})
   expect(commands).toEqual(['reload-plugins'])
-  // The reload: the installed module registers, its variables started over, and its start arms the reading.
+  // The reload: the installed module's resting hooks register, their variables started over, and their start arms the reading.
   Object.assign(dollar, { plugin: { root: `${cache}/${installed}/plugins/orchestrator` } })
   const timers = timersOf(dollar)
   await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
