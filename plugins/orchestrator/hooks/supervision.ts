@@ -3120,7 +3120,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         prose = proseNotices(Object.values(merged))
         const repo = await (ownRepo.read ??= repoRead($))
         if (repo === undefined) ownRepo.read = null
-        owners = repositoryOwners([repo ?? null, ...Object.values(merged).flatMap(row => [row.repo, ...('prs' in row && Array.isArray(row.prs) ? row.prs.filter(isText) : []), ...(row.unattended?.prs.map(u => u.repo) ?? [])])])
+        owners = repositoryOwners([repo ?? null, ...Object.values(merged).flatMap(row => [row.repo, ...(row.unattended?.prs.map(u => u.repo) ?? [])])])
         none = WORDS.noSession
         // Stat before the read: a write landing between the two is seen by the next tick.
         pane.roundSeen = await roundMtime($)
