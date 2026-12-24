@@ -38,8 +38,8 @@ change: a change that crosses plugins is one pull request.
         │      plugins/github ◀── norms, pr-review, orchestrator
         │      plugins/orchestrator ◀── bugs-bot, implement
         │      plugins/cloudflare ◀── preview
-        └───── bugs-bot, drift, github, implement, learning, norms, orchestrator, pr-review,
-               preview, statusbar, telemetry (a copy in core/)
+        └───── bugs-bot, cloudflare, drift, github, implement, learning, norms, orchestrator,
+               pr-review, preview, statusbar, telemetry (a copy in core/)
 ```
 
 - `core` depends on the host's API and on nothing in `plugins/`.
@@ -112,10 +112,12 @@ keyed on the module installs the new one. An old version's directory is removed 
 ## Languages
 
 TypeScript, strict, for every hook, module and tool. Python is kept where an engine already
-lives in it (the github and cloudflare engines, bugs-bot) and for the orchestrator's iTerm2
+lives in it (the github and cloudflare engines, bugs-bot, pr-review's comment triage and its github
+resolver, the orchestrator's routing reader and its PoC browser) and for the orchestrator's iTerm2
 adapter, the one API that exists only in Python, and for the relays of a remote view, which need a
 terminal of their own that only Python's standard library gives with no dependency. Bash is limited to entry points
-(`install.sh`, `tests/run-tests.sh`) with no logic of their own. A rule is written in ONE
+(`install.sh`, `tests/run-tests.sh`) with no logic of their own, the status bar apart: its status
+line and its installer are shell. A rule is written in ONE
 language; when another language needs it, it reads it as data, never as a re-implementation
 (decision 0003).
 
@@ -144,9 +146,10 @@ reads a plugin of a directory marketplace in place, so each commit is extracted 
 directory of its own, never changed after, its manifests' versions stamped with the commit, and
 the marketplace is pointed at it, in the configuration directory that owns the `plugins` and in
 every `<owner>-*` sibling whose `plugins` is a link to them, whichever runs the deploy (a config that cannot be pointed fails the
-run, named): a new session reads the new directory, and a running coordinator, auditor, resident worker or
-orchestrator whose generation has lived asks the host to reload the plugins at the end of its turn
-(the orchestrator's README, « newer version »); any other running session keeps the one it loaded. `--rollback` points back at the commit installed before; `--status` prints the
+run, named): a new session reads the new directory, and a running coordinator, auditor, resident worker, session
+with no role or orchestrator whose generation has lived asks the host to reload the plugins at the end
+of its turn, or at the module's next beat while it rests idle, once an install changes a file it runs
+(the orchestrator's README, « newer version »); a worker keeps the one it loaded. `--rollback` points back at the commit installed before; `--status` prints the
 installed commit in one line, and `installed.json` is what another machine reads (`contracts.md`).
 Run every 5 minutes by the machine's scheduler, from the installed tree itself (a commit whose own
 `deploy.ts --status` fails is refused before `current` moves), its output and errors kept in a
@@ -194,12 +197,13 @@ run deploys and rolls back, and starts no second one (a scheduler that starts no
 running, as launchd does, waits for its deadline). A rollback runs none. A failure holds no plugin
 back, is the run's last failure, kept while the step is still to run, and is retried by the next
 run. The others are not run (the orchestrator's state directory and short commands, the status bar's
-copy of its script in the config directory; github's and pr-review's sign in). One copy it does keep
+copy of its script in the config directory; github's and pr-review's sign in). Two copies it does keep
 current itself: at each run, no-op runs included, it
 writes the installed tree's status line launcher (`plugins/statusbar/statusline/launcher.sh`) over
-`<config>/statusbar/statusline.sh` in every configuration directory sharing the plugins, where that
+`<config>/statusbar/statusline.sh`, and the script the launcher falls back on (`statusline.sh`) over
+`<config>/statusbar/statusline-core.sh`, in every configuration directory sharing the plugins, where that
 file exists and differs (atomically, mode 755, through a link to its target, `settings.json`
-untouched), since `settings.json` runs that copy and no plugin update reaches it. A machine that
+untouched), since `settings.json` runs the launcher's copy and no plugin update reaches either. A machine that
 has run the rest keeps them current by running it again after each deploy: the `install.sh` of the installed tree, `bash ~/.claude/deploys/lounisbou/current/plugins/<name>/install.sh`
 for `orchestrator` and `statusbar`, idempotent, as its own job on the same period (a second
 LaunchAgent or cron line) or by hand. The agent below is `deploy.ts` alone:
@@ -270,8 +274,9 @@ without a suite. It makes the push to `main` a net for what no pull request test
 of what one did.
 
 A push to `main` also runs only the plugins its merge commit changes (its diff against its first
-parent): a change of `packages/core` or `ci/` runs every plugin, a merge that changes none runs the
-cell without a suite, and a diff git cannot read runs every plugin and says so. The night keeps every
+parent): a change of `packages/core` or `ci/` runs every plugin but drift, which a push to `main` never
+runs, a merge that changes none runs the cell without a suite, and a diff git cannot read runs every
+plugin but drift and says so. The night keeps every
 plugin on macOS, three jobs at a time: asked for all at once, the forge's macOS runners served a few
 and dropped the rest unrun, which read as a red night with no suite failing. The weekly report says,
 of a night that is not green, how many jobs failed and how many got no runner.
