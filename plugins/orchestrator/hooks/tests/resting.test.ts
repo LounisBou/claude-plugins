@@ -1151,6 +1151,43 @@ test('a session reloaded after a turn\'s end that left a command running stays o
 })
 
 /*
+ * The operator, 2026-12-24: « une session recharge à sa fin de tour dès qu'une installation change le code qu'elle exécute ».
+ * A reload at the end of the turn a session rests from must not hold it open: the whole module mounted, a launched session
+ * of no role ends a turn under a newer install, is reloaded, and still ends itself at its ten minutes.
+ */
+test('a launched session reloaded at its turn\'s end for a newer install still ends itself at its ten minutes', async () => {
+  const [running, installed] = ['a'.repeat(40), 'b'.repeat(40)]
+  const cache = '/cfg/deploys/lounisbou'
+  const { dollar, files, commands } = resting(launchedWorld(), 's-mine', '502', 'Fix: mine')
+  files.set(`${cache}/installed.json`, JSON.stringify({
+    version: 1, repo: 'owner/name', marketplace: 'lounisbou', skipped: [], pending: false, plugins: {},
+    history: [{ commit: installed, at: '2026-01-01T00:00:00Z' }, { commit: running, at: '2026-01-01T00:00:00Z' }],
+  }))
+  const run = dollar.process.run
+  Object.assign(dollar, {
+    plugin: { root: `${cache}/${running}/plugins/orchestrator` },
+    process: { run: async (argv: readonly string[], opts?: never) => (argv[0] === 'diff'
+      ? { exitCode: 1, stdout: `Files ${cache}/${running}/plugins/orchestrator/hooks/guards.ts and ${cache}/${installed}/plugins/orchestrator/hooks/guards.ts differ\n`, stderr: '' }
+      : run(argv, opts)) },
+  })
+  // Its turn, under the whole module: a hook this host cannot serve fails alone, as each may.
+  const before = capture<World>(register)
+  const pass = async (event: Parameters<typeof hooksOn>[1], input: object) => {
+    for (const hook of hooksOn(before, event)) await hook.handler(dollar, input as never, (async () => undefined) as never).catch(() => undefined)
+  }
+  await pass('prompt.submit', { text: 'go' })
+  await pass('classic.Stop', { background_tasks: [], session_crons: [] })
+  await pass('turn.complete', {})
+  expect(commands).toEqual(['reload-plugins'])
+  // The reload: the installed module registers, its variables started over, and its start arms the reading.
+  Object.assign(dollar, { plugin: { root: `${cache}/${installed}/plugins/orchestrator` } })
+  const timers = timersOf(dollar)
+  await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
+  await timers.at(-1)!()
+  expect(commands).toEqual(['reload-plugins', 'exit'])
+})
+
+/*
  * The line is all its holder will know of it. Mutation: `return false` removed from the catch of endOwn: the exit is run with
  * no line left.
  */
