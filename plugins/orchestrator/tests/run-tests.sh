@@ -14696,9 +14696,18 @@ ltrust() { ORCHESTRATOR_TRUST_FILE="$BTRUST" "$py" -c "import sys; sys.path.inse
 printf '{"projects":{"%s/review":{"hasTrustDialogAccepted":true}}}' "$LREAL" > "$BTRUST"
 check "a linked worktree whose own path alone is recorded is not trusted, its main checkout is" "False|False|1" \
   "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/main"))')|$(ltrust 'print(a.trust_refusal("spawn", sys.argv[2] + "/review", 90))' | grep -c 'or its main checkout for a linked worktree')"
+# Seen 2026-12-24: geonative-back-office-legacy, geonative-front-office-legacy and geonative-infra-legacy, three worktrees a
+# session made beside their main checkouts, each main checkout in the record and no worktree path: the reviewer's launch
+# was refused three times. The host keeps a worktree's record under its main checkout's path, and reads its trust there.
+printf '{"projects":{"%s/main":{"hasTrustDialogAccepted":true}}}' "$LREAL" > "$BTRUST"; lbefore=$(cat "$BTRUST")
+check "a linked worktree whose main checkout alone is recorded is trusted, and a launch into it writes nothing" "True|already|same" \
+  "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.settle_trust(sys.argv[2] + "/review", False, "spawn"))')|$([ "$(cat "$BTRUST")" = "$lbefore" ] && echo same)"
+printf '{"projects":{"/elsewhere":{"hasTrustDialogAccepted":true}}}' > "$BTRUST"
+check "one whose main checkout the record does not hold is refused as before, in the same words" "1" \
+  "$(ltrust 'a.settle_trust(sys.argv[2] + "/review", False, "spawn")' 2>&1 | grep -c "spawn: the host has not been told to trust $LREAL/review, so the session would stop on its workspace question and never read its prompt. Pass --trust")"
 ltrust 'a.grant_directory_trust(sys.argv[2] + "/review")'
 check "--trust records the worktree and its main checkout, and a refusal then no longer says the record lacks it" "True|True|1" \
-  "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/main"))')|$(ltrust 'print(a.trust_refusal("spawn", sys.argv[2] + "/review", 90))' | grep -c 'holds the directory and its main checkout')"
+  "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/main"))')|$(ltrust 'print(a.trust_refusal("spawn", sys.argv[2] + "/review", 90))' | grep -c 'holds the directory, its main checkout for a linked worktree')"
 rm -rf "$LINKED" "$BTRUST.orchestrator-bak"
 # The spawn calls the same writer: its record is kept the same way.
 printf '{"projects":{"/elsewhere":{"hasTrustDialogAccepted":true}}}' > "$BTRUST"; before=$(cat "$BTRUST")
