@@ -9,7 +9,7 @@
 
 ### The pull request
 
-- Draft and `Not Ready` at its opening; `Ready` only when the github ready gate holds (`method:lifecycle`, « Done means ready »).
+- Draft, with no label, at its opening; `Ready` only when the github ready gate holds (`method:lifecycle`, « Done means ready »).
 - The title, the description and its sections follow the github plugin's `engine/writing/pull-requests.md`, which its tool makes the writer read; a brief names each TODO step in full, never by reference to another pull request or item. Nothing about E2E goes in the description.
 
 ### Code, tests and proofs

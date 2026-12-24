@@ -257,22 +257,24 @@ const beat = async (clock: MockClock, times = 1) => {
   }
 }
 const count = (runs: readonly string[], command: string) => runs.filter((run) => run === command).length
+// A pull request that carries Ready and misses its records: the gate takes Ready off, the only Not Ready it puts.
+const lostReady = (): Pull[] => [{ number: 7, draft: false, head: HEAD, base: 'main', labels: ['Ready'], rollup: 'SUCCESS' }]
 
-test('at its first beat a pull request carrying neither label gets Not Ready, its reading kept for the orchestrator', async ($, on) => {
+test('at its first beat a pull request carrying neither label gets none, its reading kept for the orchestrator', async ($, on) => {
   const { clock, files, state } = await started($, on)
   expect(state.runs).toEqual([])
   await beat(clock)
-  expect(state.runs).toEqual(['pr-panel', 'pr-gate', 'pr-gate head', 'pr-readiness not-ready'])
+  expect(state.runs).toEqual(['pr-panel', 'pr-gate'])
   const reading = parseReconcile(files.get(READING)?.text ?? '')
   expect(reading?.head).toBe(HEAD)
-  expect(reading?.labels).toEqual(['Not Ready'])
+  expect(reading?.labels).toEqual([])
   expect(reading?.ci).toMatchObject({ result: 'SUCCESS', running: 0, failed: [], checks: [{ name: 'ci', bucket: 'pass' }] })
   expect(reading?.missing.length).toBeGreaterThan(0)
   expect(files.get(LEASE)?.text).toContain('"holder":"session-r:')
 })
 
 test('a fingerprint unchanged reads no gate: beats after the first list the repository and read nothing more', async ($, on) => {
-  const { clock, state } = await started($, on)
+  const { clock, state } = await started($, on, { pulls: lostReady() })
   await beat(clock, 4)
   expect(count(state.runs, 'pr-gate')).toBe(1)
   expect(state.labelled).toEqual(['7 not-ready'])
@@ -351,7 +353,7 @@ test('a mergeability GitHub computes lazily is read again at the next beat once 
 })
 
 test('a record written at the head reads the gate again at the next beat, with no new listing', async ($, on) => {
-  const { clock, state, put } = await started($, on)
+  const { clock, state, put } = await started($, on, { pulls: lostReady() })
   await beat(clock, 3)
   const listings = count(state.runs, 'pr-panel')
   put(RECORDS + '/acme/app/' + HEAD + '/e2e.y.json', '{}', T0 + 3 * TICK_MS)
@@ -363,13 +365,13 @@ test('a record written at the head reads the gate again at the next beat, with n
 test('an idle repository is listed less and less often, and at once when a producer touches the edge marker', async ($, on) => {
   const { clock, state, put } = await started($, on)
   await beat(clock, 10)
-  // Listed at beats 1, 2 (its labels moved) and 3 (nothing moved), then idle: beats 5 and 9, the next at 14.
-  expect(count(state.runs, 'pr-panel')).toBe(5)
+  // Listed at beats 1 and 2 (nothing moved: it carries no label and gets none), then idle: beats 4 and 8, the next at 13.
+  expect(count(state.runs, 'pr-panel')).toBe(4)
   put(EDGE, '', T0 + 10 * TICK_MS + 1)
   await beat(clock)
-  expect(count(state.runs, 'pr-panel')).toBe(6)
+  expect(count(state.runs, 'pr-panel')).toBe(5)
   await beat(clock, 2)
-  expect(count(state.runs, 'pr-panel')).toBe(6)
+  expect(count(state.runs, 'pr-panel')).toBe(5)
 })
 
 test('a low quota lists nothing until its reset', async ($, on) => {
@@ -445,7 +447,7 @@ test('a pull request no longer listed open loses its reading', async ($, on) => 
 
 test('a pull request of another author, or of none, gets no gate, label, undraft, post or reading', async ($, on) => {
   const other = (number: number, author: string) => ({ number, draft: true, head: String(number).repeat(40), base: 'main', labels: [] as string[], rollup: 'SUCCESS', statuses: [] as Status[], author })
-  const own = { number: 7, draft: false, head: HEAD, base: 'main', labels: [] as string[], rollup: 'SUCCESS' }
+  const own = { number: 7, draft: false, head: HEAD, base: 'main', labels: ['Ready'], rollup: 'SUCCESS' }
   const plan = (pr: number) => JSON.stringify({ v: 1, repo: 'acme/app', pr, e2e: { need: 'required', reason: '' }, norms: { need: 'required', reason: '' }, review: { need: 'required', reason: '', max: 2 }, at: '2026-11-19T09:00:00Z' })
   const reading = (pr: number) => CFG + '/pr-reconcile/acme/app/' + pr + '.json'
   const kept = { [reading(8)]: '{}', '/data/github/check-plans/acme/app/8.json': plan(8) }
@@ -722,11 +724,11 @@ test('a low quota reads no gate and heeds no edge marker until its reset', async
 })
 
 test('a gate read whose label cannot be written still keeps its reading for the orchestrator, the label tried again after RETRY_MS', async ($, on) => {
-  const { clock, state, files } = await started($, on)
+  const { clock, state, files } = await started($, on, { pulls: lostReady() })
   state.readinessFails = true
   await beat(clock)
   const reading = parseReconcile(files.get(READING)?.text ?? '')
-  expect([reading?.head, reading?.ci.result, reading?.labels]).toEqual([HEAD, 'SUCCESS', []])
+  expect([reading?.head, reading?.ci.result, reading?.labels]).toEqual([HEAD, 'SUCCESS', ['Ready']])
   await beat(clock, RETRY_MS / TICK_MS - 1)
   expect(count(state.runs, 'pr-readiness not-ready')).toBe(1)
   state.readinessFails = false
@@ -743,7 +745,7 @@ test('the same session started again keeps its lease: it reconciles at the next 
 })
 
 test('a record written while the gate moves the label reads the gate again at the next beat', async ($, on) => {
-  const { clock, state, put } = await started($, on)
+  const { clock, state, put } = await started($, on, { pulls: lostReady() })
   state.duringReadiness = () => put(RECORDS + '/acme/app/' + HEAD + '/e2e.y.json', '{}', T0 + TICK_MS)
   await beat(clock)
   expect(state.labelled).toEqual(['7 not-ready'])
@@ -771,7 +773,7 @@ const summed = (events: ReturnType<typeof journaled>) => events.reduce((sum, eve
 }, { ticks: 0, listings: 0, gates: 0, moves: 0 })
 
 test('the lease renewals of an hour journal one event for telemetry\'s sweep, the hour after the summed counts since', async ($, on) => {
-  const { clock, files } = await started($, on)
+  const { clock, files } = await started($, on, { pulls: lostReady() })
   await beat(clock, 3)
   expect(journaled(files)).toEqual([])
   // Taken at the first beat for LEASE_MS, renewed at the fourth with under LEASE_RENEW_MS left: the first three beats go.
@@ -1180,7 +1182,7 @@ test('two machines in lasting disagreement: after FLAP_UNDONE undos this one sto
 })
 
 test('a label write that fails counts no undo: the label is put back once the write goes through', async ($, on) => {
-  const { clock, state } = await started($, on)
+  const { clock, state } = await started($, on, { pulls: lostReady() })
   const pull = state.pulls[0]
   await beat(clock)
   expect(state.labelled).toHaveLength(1)
@@ -1255,7 +1257,7 @@ test('the other machine\'s fail, posted before its Not Ready, is copied at once,
 })
 
 test('a Not Ready this machine set is undone by the gate at once, with no wait', async ($, on) => {
-  const { clock, state, put } = await started($, on)
+  const { clock, state, put } = await started($, on, { pulls: lostReady() })
   await beat(clock)
   expect(state.labelled).toEqual(['7 not-ready'])
   for (const [path, text] of Object.entries(passingRecords())) put(path, text, T0 + 2 * TICK_MS)
@@ -1381,15 +1383,16 @@ test('a Not Ready this machine did not set stays past the ceiling while the impo
   expect(state.pulls[0]?.labels).toEqual(['Not Ready'])
 })
 
-test('a draft carrying neither label that misses only its CI gets Not Ready, then leaves draft for the CI, at its first beat', async ($, on) => {
+test('a draft carrying neither label that misses only its CI gets none and leaves draft for the CI, at its first beat', async ($, on) => {
   const { clock, state } = await started($, on, {
     pulls: [{ number: 7, draft: true, head: HEAD, base: 'main', labels: [], rollup: null, ci: { result: 'PENDING', failed: [], running: 0, skipped: [], total: 0, checks: [] } }],
     files: passingRecords(),
   })
   await beat(clock)
-  expect(state.runs).toEqual(['pr-panel', 'pr-gate', 'pr-gate head', 'pr-readiness not-ready', 'pr-ready for-ci'])
+  expect(state.runs).toEqual(['pr-panel', 'pr-gate', 'pr-ready for-ci'])
+  expect(state.pulls[0]?.labels).toEqual([])
   expect(state.pulls[0]?.draft).toBe(false)
-  expect(state.said.some((line) => line.includes('out of draft to run CI, still Not Ready'))).toBe(true)
+  expect(state.said.some((line) => line.includes('out of draft to run CI, still not Ready'))).toBe(true)
 })
 
 // ---- which of the lines a session is shown ----
@@ -1571,7 +1574,7 @@ for (const [whose, files, expected] of [['another\'s', {}, LOGGED], ['the sessio
   })
 
   test('a label that cannot be written on ' + whose + ' pull request: shown only when it is its own', async ($, on) => {
-    const { clock, state } = await started($, on, { files })
+    const { clock, state } = await started($, on, { pulls: lostReady(), files })
     state.readinessFails = true
     await beat(clock)
     expect(lines(state, 'label not written')).toEqual(expected)
@@ -1617,7 +1620,7 @@ test('the undraft for CI the reconciler makes is the debug log\'s, even on the s
     files: { ...passingRecords(), ...PUSHED },
   })
   await beat(clock)
-  expect(lines(state, 'out of draft to run CI, still Not Ready')).toEqual(LOGGED)
+  expect(lines(state, 'out of draft to run CI, still not Ready')).toEqual(LOGGED)
 })
 
 test('a Ready that no longer waits for a copy is the debug log\'s, even on the session\'s own pull request', async ($, on) => {
@@ -1628,7 +1631,7 @@ test('a Ready that no longer waits for a copy is the debug log\'s, even on the s
 })
 
 test('a head that moved under the gate is the debug log\'s, even on the session\'s own pull request', async ($, on) => {
-  const { clock, state } = await started($, on, { files: PUSHED })
+  const { clock, state } = await started($, on, { pulls: lostReady(), files: PUSHED })
   state.headMoves = true
   await beat(clock)
   expect(lines(state, 'the head moved from')).toEqual(LOGGED)
@@ -1665,7 +1668,7 @@ test('a beat that fails is the debug log\'s', async ($, on) => {
 
 // A line the session's own call asks for is shown to it as before, on a pull request it never pushed too.
 for (const [what, denied, part] of [
-  ['the undraft for CI', false, 'out of draft to run CI, still Not Ready'],
+  ['the undraft for CI', false, 'out of draft to run CI, still not Ready'],
   ['an undraft for CI that a rule refuses', true, 'not taken out of draft for its CI'],
 ] as const) {
   test(what + ' that the session\'s own read of the gate leads to is shown to it', async ($, on) => {

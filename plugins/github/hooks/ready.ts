@@ -33,7 +33,7 @@ export type Act = {
   // xargs, `$PR`): never read as the current branch's pull request.
   unreadable?: boolean
   // An undraft through the engine: whether it asks for CI only (`--for-ci`),
-  // which keeps Not Ready. A gh pr ready leaves it unset.
+  // which moves no label. A gh pr ready leaves it unset.
   forCi?: boolean
   // A GraphQL call whose query the command line does not show (a file, stdin, a variable).
   opaque?: boolean
@@ -86,8 +86,7 @@ export const READY = 'ready'
 export const NOT_READY = 'not ready'
 
 // The repositories the method does not apply to, lowercased (the operator's ruling of 2026-12-22 for the repository
-// that builds the method): the gate refuses no act there and no label is written. The engine holds the same list
-// (ghlib/meta.py, OUTSIDE_METHOD).
+// that builds the method): the gate refuses no act there and no label is written.
 export const OUTSIDE_METHOD: ReadonlySet<string> = new Set(['lounisbou/claude-plugins'])
 
 export const outsideMethod = (repo: string | undefined): boolean => repo !== undefined && OUTSIDE_METHOD.has(repo.trim().toLowerCase())
@@ -409,15 +408,6 @@ export function bashPushes(line: string): { pushes: Push[]; moves: boolean } {
   return { pushes, moves }
 }
 
-// The number and repository of the pull request a gh pr create printed.
-export function createdPr(stdout: string): { repo: string; pr: number } | undefined {
-  for (const word of String(stdout ?? '').split(/\s+/)) {
-    const url = URL.exec(word)
-    if (url) return { repo: url[1] + '/' + url[2], pr: Number(url[3]) }
-  }
-  return undefined
-}
-
 // ---- readiness ----
 
 // pr-gate's answer, or a throw naming what is wrong with it.
@@ -705,19 +695,26 @@ export function stackedCi(gate: Gate, files: RecordFile[], carried: Carried[] = 
   return gate.ci.result === NO_CI ? noCiText(gate) : 'green CI'
 }
 
-// An undraft only for the CI to run: the pull request carries Not Ready and no
-// check of its head has passed yet, or its CI is skipped as a draft, so it leaves draft still Not Ready.
+// Whether a pull request is not Ready by its labels: it carries no Ready, or Not Ready beside it (Not Ready wins). One
+// that never was Ready carries no label: Not Ready is only put on one that lost Ready, each label write being an event
+// a repository's CI may run on.
+export function notReady(gate: Gate): boolean {
+  return !carriesReady(gate) || gate.labels.some((label) => label.toLowerCase() === NOT_READY)
+}
+
+// An undraft only for the CI to run: the pull request is not Ready and no
+// check of its head has passed yet, or its CI is skipped as a draft, so it leaves draft still not Ready.
 export function ciUndraft(gate: Gate): boolean {
   const ci = gate.ci
   const passed = (ci.total ?? 0) - (ci.failed ?? []).length - (ci.running ?? 0) - (ci.skipped ?? []).length
-  return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && ci.result !== 'SUCCESS' && ci.result !== NO_CI && (passed <= 0 || ci.draft_skipped === true)
+  return notReady(gate) && ci.result !== 'SUCCESS' && ci.result !== NO_CI && (passed <= 0 || ci.draft_skipped === true)
 }
 
 // An undraft for CI asked by a caller (`pr-ready --for-ci`, `gh pr ready`): also when checks of its head passed on another event
 // (a push to a long-lived branch at the same commit) and every failure is the draft state's own. The gate never does it by itself.
 export function askedCiUndraft(gate: Gate): boolean {
   if (ciUndraft(gate)) return true
-  return gate.labels.some((label) => label.toLowerCase() === NOT_READY) && gate.ci.result === 'FAILURE' && gate.ci.draft_failed === true
+  return notReady(gate) && gate.ci.result === 'FAILURE' && gate.ci.draft_failed === true
 }
 
 // A draft the gate takes out of draft by itself, for the CI the draft state keeps from passing: a CI undraft, and either no check ran
@@ -742,15 +739,14 @@ export function carriesReady(gate: Gate): boolean {
 
 // The label the gate puts on an open pull request, or undefined to leave it: Ready when nothing is
 // missing and it does not carry Ready alone, Not Ready when it carries Ready and something is (a mergeability
-// still computing apart), or carries neither label and `unlabelled` asks it (the reconciler's). A closed or
+// still computing apart); one that carries no Ready keeps its labels, none included. A closed or
 // merged one keeps its labels. A draft is never put Ready (a Not Ready on it stays), but for the act that
 // takes it out of draft (`act`), which puts Ready just before.
-export function labelMove(gate: Gate, missing: string[], unlabelled = false, act = false): 'ready' | 'not-ready' | undefined {
+export function labelMove(gate: Gate, missing: string[], act = false): 'ready' | 'not-ready' | undefined {
   if (gate.state !== 'open') return undefined
-  const notReady = gate.labels.some((label) => label.toLowerCase() === NOT_READY)
-  if (missing.length === 0) return (carriesReady(gate) && !notReady) || (gate.draft && !act) ? undefined : 'ready'
-  if (carriesReady(gate) && !notReady && onlyComputing(missing)) return undefined
-  return carriesReady(gate) || (unlabelled && !notReady) ? 'not-ready' : undefined
+  if (missing.length === 0) return !notReady(gate) || (gate.draft && !act) ? undefined : 'ready'
+  if (!notReady(gate) && onlyComputing(missing)) return undefined
+  return carriesReady(gate) ? 'not-ready' : undefined
 }
 
 // ---- the texts ----
@@ -844,7 +840,7 @@ export function unpinnedMergeRefusal(name: string, repo: string, pr: number, hea
 }
 
 export function ciUndraftLine(repo: string, pr: number): string {
-  return 'github: ' + repo + '#' + pr + ' out of draft to run CI, still Not Ready'
+  return 'github: ' + repo + '#' + pr + ' out of draft to run CI, still not Ready'
 }
 
 // The lines the gate says when it reads a pull request: the label it put, or what is still missing.

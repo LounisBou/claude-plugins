@@ -2,7 +2,7 @@
 // which branch, and what a pull request misses at its head.
 import { expect, test } from 'claude-code/testing'
 import {
-  COMPUTING_ITEM, askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, createdPr, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
+  COMPUTING_ITEM, askedCiUndraft, bashActs, bashPushes, ciOnlyMissing, ciUndraft, gateUndraft, gateReadyLine, lightExcuses, missingItems, namesHead, onlyAbsentRecords, parseGate, parseHeadRead, reviewAccepted, pushOf, toolAct,
   recordKindFor, producerSlug, kindRefusal, autoMergeRefusal, notReadyRefusal, labelMove, stackedCi, supersedes, outsideMethod,
   type Gate, type RecordFile,
 } from './ready.ts'
@@ -286,13 +286,14 @@ test('pr-gate --head-only\'s answer gives the head, the draft and the labels, a 
   expect(() => parseHeadRead(JSON.stringify({ head: HEAD }))).toThrow()
 })
 
-test('a CI undraft is a Not Ready pull request none of whose checks has passed yet', () => {
+test('a CI undraft is a pull request not Ready none of whose checks has passed yet', () => {
   expect(ciUndraft(gate({}, { result: 'PENDING', running: 1 }))).toBe(true)
   expect(ciUndraft(gate({}, { result: 'PENDING', skipped: ['test'] }))).toBe(true)
   expect(ciUndraft(gate({}, { result: 'FAILURE', failed: ['guard'] }))).toBe(true)
   expect(ciUndraft(gate({ labels: ['not ready'] }, { result: 'PENDING', running: 1 }))).toBe(true)
   expect(ciUndraft(gate())).toBe(false)
-  expect(ciUndraft(gate({ labels: [] }, { result: 'PENDING', running: 1 }))).toBe(false)
+  expect(ciUndraft(gate({ labels: [] }, { result: 'PENDING', running: 1 }))).toBe(true)
+  expect(ciUndraft(gate({ labels: ['Ready', 'Not Ready'] }, { result: 'PENDING', running: 1 }))).toBe(true)
   expect(ciUndraft(gate({ labels: ['Ready'] }, { result: 'PENDING', running: 1 }))).toBe(false)
   // A check of the head already passed: its CI ran, and a red one is no reason to leave draft.
   expect(ciUndraft(gate({}, { result: 'FAILURE', failed: ['test'], total: 2 }))).toBe(false)
@@ -320,8 +321,9 @@ test('the gate undrafts by itself a draft none of whose checks ran, or whose fai
   expect(gateUndraft(gate({}, { result: 'PENDING', total: 0, unverified: ['required checks unread'] }))).toBe(false)
   expect(gateUndraft(gate())).toBe(false)
   expect(gateUndraft(gate({}, { result: 'NONE', total: 0 }))).toBe(false)
-  // The Not Ready label is gateUndraft's own condition; a draft carrying neither label is read as Not Ready where the gate follows it (register.ts undraftForCi).
-  expect(gateUndraft(gate({ labels: [] }, { result: 'PENDING', total: 0 }))).toBe(false)
+  // A draft carrying no label is not Ready, as one carrying Not Ready; one carrying Ready alone is not taken out for its CI.
+  expect(gateUndraft(gate({ draft: true, labels: [] }, { result: 'PENDING', total: 0 }))).toBe(true)
+  expect(gateUndraft(gate({ draft: true, labels: ['Ready'] }, { result: 'PENDING', total: 0 }))).toBe(false)
 })
 
 test('a draft whose CI is skipped as a draft leaves draft, though another check of its head passed', () => {
@@ -510,12 +512,6 @@ test('a redirection after a push is neither its remote nor a branch it moves', (
   expect(bashPushes('git push origin main >out.txt 2>&1').pushes).toEqual([{ remote: 'origin', branches: ['main'] }])
 })
 
-test('the pull request gh pr create printed is read from its URL', () => {
-  expect(createdPr('https://github.com/o/r/pull/7\n')).toEqual({ repo: 'o/r', pr: 7 })
-  expect(createdPr('Creating pull request\nhttps://github.com/o/r/pull/7')).toEqual({ repo: 'o/r', pr: 7 })
-  expect(createdPr('nothing')).toBeUndefined()
-})
-
 test('each producer plugin writes only its own kind, every other caller E2E', () => {
   expect(recordKindFor('pr-review')).toBe('review')
   expect(recordKindFor('orchestrator')).toBe('review')
@@ -551,15 +547,14 @@ test('the gate moves the label: Ready when the three hold, Not Ready back when R
   expect(labelMove(gate({ labels: [] }), [])).toBe('ready')
   expect(labelMove(gate({ labels: ['ready'] }), ['CI still running'])).toBe('not-ready')
   expect(labelMove(gate(), ['CI still running'])).toBeUndefined()
-  // The reconciler's: a pull request carrying neither label gets Not Ready, one carrying it keeps it.
+  // A pull request carrying neither label keeps none: Not Ready goes only over a Ready that no longer holds.
   expect(labelMove(gate({ labels: [] }), ['CI still running'])).toBeUndefined()
-  expect(labelMove(gate({ labels: ['bug'] }), ['CI still running'], true)).toBe('not-ready')
-  expect(labelMove(gate(), ['CI still running'], true)).toBeUndefined()
-  expect(labelMove(gate({ state: 'closed', labels: [] }), ['the pull request is closed'], true)).toBeUndefined()
+  expect(labelMove(gate({ labels: ['bug'] }), ['CI still running'])).toBeUndefined()
+  expect(labelMove(gate({ state: 'closed', labels: [] }), ['the pull request is closed'])).toBeUndefined()
   // A draft is never put Ready, whatever it carries (speculoos#67: a Not Ready left on a draft), but for the act that leaves draft.
   expect(labelMove(gate({ draft: true }), [])).toBeUndefined()
   expect(labelMove(gate({ draft: true, labels: [] }), [])).toBeUndefined()
-  expect(labelMove(gate({ draft: true }), [], false, true)).toBe('ready')
+  expect(labelMove(gate({ draft: true }), [], true)).toBe('ready')
   expect(labelMove(gate({ draft: true, labels: ['Ready'] }), ['CI still running'])).toBe('not-ready')
   // A closed or merged pull request keeps its labels.
   expect(labelMove(gate({ state: 'merged' }), [])).toBeUndefined()

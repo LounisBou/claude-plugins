@@ -901,18 +901,16 @@ def pr_create(args):
     if args.draft:
         payload["draft"] = True
     created = http.rest("POST", "/repos/%s/%s/pulls" % (owner, name), payload)
-    # A new pull request has no record at its head, so it is never ready: Not Ready, draft or not.
-    label = None
+    # A new pull request carries no readiness label: it never was Ready, and each label write is an event its CI may run on.
     named = []
     if isinstance(created, dict) and created.get("number"):
-        label = meta.follow_readiness(owner, name, created["number"], "not-ready")
         # The open pull requests it names under Related PRs name it in return.
         named = related.backfill(created.get("html_url", ""), payload["body"])
     if args.json or args.format:
         return created
     # One line by default; the full pull request with --json, or under a --format that reads it.
     args.format = "pr-created"
-    return {"pull": created, "repo": "%s/%s" % (owner, name), "labels": [label] if label else [], "related": named}
+    return {"pull": created, "repo": "%s/%s" % (owner, name), "labels": [], "related": named}
 
 
 _MERGE_POLL = 3

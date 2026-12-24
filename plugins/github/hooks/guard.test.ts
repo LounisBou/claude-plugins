@@ -852,14 +852,7 @@ test('a Not Ready pull request whose CI is not green leaves draft through the to
   const out = await $.tool.call(gh('pr-ready', { pr: 12 }))
   expect(out).toEqual({ result: 'ok' })
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
-})
-
-test('the Not Ready a CI undraft through the tool leaves is logged', async ($, on) => {
-  mock.clock(on, { now: RECEIVED })
-  const seen = await world($, on, { ...NO_RECORDS, autoMerge: ['acme/thing'], ci: { result: 'PENDING', skipped: ['test'] } })
-  await $.tool.call(gh('pr-ready', { pr: 12 }))
-  expect(seen.files['/data/label-seen/.writes.log']).toContain('acme/thing#12 - not-ready by a CI undraft call')
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
 })
 
 test('a CI undraft through the tool passes outside auto-merge too, with no question', async ($, on) => {
@@ -868,7 +861,7 @@ test('a CI undraft through the tool passes outside auto-merge too, with no quest
   expect(out).toEqual({ result: 'ok' })
   expect(seen.asked).toEqual([])
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
   expect(seen.journal).toEqual([])
 })
 
@@ -895,7 +888,7 @@ test('a Bash CI undraft passes outside auto-merge too, with one line', async ($,
   const out = await $.tool.call(bash('gh pr ready 12 -R acme/thing'))
   expect(out.deny).toBeUndefined()
   expect(seen.bash).toEqual(['gh pr ready 12 -R acme/thing'])
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
   expect(seen.journal).toEqual([])
 })
 
@@ -1151,7 +1144,7 @@ test('a Bash undraft through gh.py passes for CI with --for-ci, any other meets 
   const seen = await world($, on, { ...NO_RECORDS, ci: { result: 'PENDING', skipped: ['test'] } })
   const forCi = await $.tool.call(bash(ENGINE + ' pr-ready 12 --for-ci --repo acme/thing'))
   expect(forCi.deny).toBeUndefined()
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
   const ready = await $.tool.call(bash(ENGINE + ' pr-ready 12 --repo acme/thing'))
   expect(ready.deny).toContain('github: gh.py pr-ready refused on acme/thing#12 at 0123456: not ready.')
   expect(seen.journal).toEqual(['github.ready.held'])
@@ -1227,7 +1220,7 @@ test('a Bash undraft through gh.py for CI passes in auto-merge too, still Not Re
   const out = await $.tool.call(bash(ENGINE + ' pr-ready 12 --for-ci --repo acme/thing'))
   expect(out.deny).toBeUndefined()
   expect(seen.bash.length).toBe(1)
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
 })
 
 test('a text quoting a gh.py act passes with nothing read', async ($, on) => {
@@ -1260,18 +1253,18 @@ test('a --stdin-json request from Bash is refused in auto-merge too', async ($, 
   expect(seen.bash).toEqual([])
 })
 
-test('a Bash draft opened gets Not Ready from the URL gh printed', async ($, on) => {
+test('a Bash draft opened gets no label', async ($, on) => {
   const seen = await world($, on, { bashResult: { result: { stdout: 'https://github.com/acme/thing/pull/31\n', stderr: '', interrupted: false } } })
   await $.tool.call(bash('gh pr create --draft -t "fix: x" -b "Adds the reset.\n\n**TODO Staging:** none\n**TODO Prod:** none\n**PRs Dependency:** none\n**Related PRs:** none"'))
-  expect(seen.runs.filter((r) => r.command).map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
+  expect(seen.runs.filter((r) => r.command)).toEqual([])
 })
 
-test('a Bash pull request opened out of draft gets Not Ready from the URL gh printed', async ($, on) => {
+test('a Bash pull request opened out of draft gets no label', async ($, on) => {
   const seen = await world($, on, { bashResult: { result: { stdout: 'https://github.com/acme/thing/pull/31\n', stderr: '', interrupted: false } } })
   const out = await $.tool.call(bash('gh pr create -t "fix: x" -b "Adds the reset.\n\n**TODO Staging:** none\n**TODO Prod:** none\n**PRs Dependency:** none\n**Related PRs:** none"'))
   expect(out.deny).toBeUndefined()
   expect(seen.journal).toEqual([])
-  expect(seen.runs.filter((r) => r.command).map((r) => [r.command, r.repo, r.args])).toEqual([['pr-readiness', 'acme/thing', { pr: 31, state: 'not-ready' }]])
+  expect(seen.runs.filter((r) => r.command)).toEqual([])
 })
 
 test('commands that only look like an act pass with nothing read', async ($, on) => {
@@ -2922,7 +2915,7 @@ test('a read of a draft with every record at its head and its CI not run takes i
   const seen = await world($, on, { draft: true, ci: { result: 'PENDING', skipped: ['test'] } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
 })
 
 test('a draft with no check at all, in a repository that has CI, leaves draft for it at the read', async ($, on) => {
@@ -2935,7 +2928,7 @@ test('a read of a draft whose only failures are the draft state\'s own takes it 
   const seen = await world($, on, { draft: true, ci: { result: 'FAILURE', failed: ['wip-check / wip-check'], total: 1, draft_failed: true } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
 })
 
 test('a read of a draft that fails for a reason of its own leaves it a draft', async ($, on) => {
@@ -2974,7 +2967,7 @@ test('a draft carrying neither label that misses only its CI leaves draft for it
   const seen = await world($, on, { draft: true, labels: [], ci: { result: 'PENDING', total: 0 } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
-  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still Not Ready'])
+  expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
 })
 
 test('a read of a draft that misses its review leaves it a draft', async ($, on) => {
@@ -3936,29 +3929,17 @@ test('a forge whose listing cannot be read leaves the hold as it was', async ($,
   expect(readinessRuns(seen)).toEqual([])
 })
 
-const CREATED = 'acme/thing#12 https://github.com/acme/thing/pull/12 head ' + HEAD + ' labels Not Ready'
+const CREATED = 'acme/thing#12 https://github.com/acme/thing/pull/12 head ' + HEAD + ' labels none'
 
-test('the Not Ready the engine puts on a pull request the tool opens is this machine\'s own: the first gate read puts Ready at once', async ($, on) => {
+test('a pull request the tool opens carries no label, and none is this machine\'s to keep: the first gate read puts Ready at once', async ($, on) => {
   mock.clock(on, { now: RECEIVED })
-  const seen = await world($, on, { ownLabel: false, created: CREATED, records: FOUR })
+  const seen = await world($, on, { ownLabel: false, created: CREATED, records: FOUR, labels: [] })
   seen.files[LISTED_FILE] = String(RECEIVED - 3_600_000)
   await $.tool.call(gh('pr-create', { title: 'fix: x', body: 'Adds the reset.\n\n' + SECTIONS }))
-  expect(JSON.parse(seen.files[SEEN_FILE] ?? '{}')).toMatchObject({ label: 'not-ready', own: true })
+  expect(seen.files[SEEN_FILE]).toBeUndefined()
+  expect(readinessRuns(seen)).toEqual([])
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
-})
-
-test('a pr-create the module cannot date keeps no sighting of its Not Ready', async ($, on) => {
-  const seen = await world($, on, { ownLabel: false, noClock: true, created: CREATED })
-  await $.tool.call(gh('pr-create', { title: 'fix: x', body: 'Adds the reset.\n\n' + SECTIONS }))
-  expect(seen.files[SEEN_FILE]).toBeUndefined()
-})
-
-test('a pr-create whose answer names no Not Ready keeps no sighting of one', async ($, on) => {
-  mock.clock(on, { now: RECEIVED })
-  const seen = await world($, on, { ownLabel: false, created: 'acme/thing#12 https://github.com/acme/thing/pull/12 head ' + HEAD + ' labels none' })
-  await $.tool.call(gh('pr-create', { title: 'fix: x', body: 'Adds the reset.\n\n' + SECTIONS }))
-  expect(seen.files[SEEN_FILE]).toBeUndefined()
 })
 
 test('a clock the module cannot read holds Ready over a Not Ready, with a line', async ($, on) => {
@@ -3968,14 +3949,13 @@ test('a clock the module cannot read holds Ready over a Not Ready, with a line',
   expect(seen.logs.join('\n')).toContain('the clock cannot be read')
 })
 
-test('the Not Ready a Bash pull request opening puts is this machine\'s own: the first gate read puts Ready at once', async ($, on) => {
+test('a pull request a Bash command opens carries no label: the first gate read puts Ready at once', async ($, on) => {
   mock.clock(on, { now: RECEIVED })
-  const seen = await world($, on, { ownLabel: false, bashResult: { result: { stdout: 'https://github.com/acme/thing/pull/12\n', stderr: '', interrupted: false } } })
+  const seen = await world($, on, { ownLabel: false, labels: [], bashResult: { result: { stdout: 'https://github.com/acme/thing/pull/12\n', stderr: '', interrupted: false } } })
   await $.tool.call(bash('gh pr create --draft -t "fix: x" -b "Adds the reset.\n\n**TODO Staging:** none\n**TODO Prod:** none\n**PRs Dependency:** none\n**Related PRs:** none"'))
-  expect(JSON.parse(seen.files[SEEN_FILE] ?? '{}')).toMatchObject({ label: 'not-ready', own: true })
-  seen.pull = { ...(seen.pull as Pull), labels: ['Not Ready'] }
+  expect(seen.files[SEEN_FILE]).toBeUndefined()
   await $.tool.call(gh('pr-gate', { pr: 12 }))
-  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'not-ready' }], ['acme/thing', { pr: 12, state: 'ready' }]])
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
 })
 
 // The operator's case at the gate: until 2026-11-16T11:00:00Z (Paris noon), it excuses E2E before that instant and nothing at it.

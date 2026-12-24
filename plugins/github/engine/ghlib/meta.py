@@ -1,6 +1,5 @@
 """Pull request metadata: title, body, base, state, labels, people."""
 
-import sys
 from urllib.parse import quote
 
 from . import bodies, errors, fmt, http, repo, writing
@@ -26,9 +25,6 @@ READY = "Ready"
 NOT_READY = "Not Ready"
 _HOUSE_LABELS = ((READY, "27e760"), (NOT_READY, "8c1455"))
 _STATES = {"ready": (READY, NOT_READY), "not-ready": (NOT_READY, READY)}
-# The repositories the method does not apply to, lowercased (hooks/ready.ts holds the same list): a pull request
-# command puts no label there after its own work.
-OUTSIDE_METHOD = ("lounisbou/claude-plugins",)
 # GitHub's 404 message when the label to take off is not on the pull request.
 _ALREADY_OFF = "Label does not exist"
 
@@ -63,12 +59,9 @@ def _node_id(owner, name, pr):
 
 def pr_ready(args):
     owner, name = repo.owner_repo()
-    result = http.graphql(_READY, {"id": _node_id(owner, name, args.pr)})
-    # Out of draft only for its CI to run: the pull request stays Not Ready. Otherwise the
-    # labels stay as they are: Ready is the ready gate's to put, once the four conditions hold.
-    if args.for_ci:
-        follow_readiness(owner, name, args.pr, "not-ready")
-    return result
+    # The labels stay as they are, out of draft only for its CI to run (--for-ci) too: Ready is the ready gate's to
+    # put, once the four conditions hold, and Not Ready the gate's to put over a Ready that no longer holds.
+    return http.graphql(_READY, {"id": _node_id(owner, name, args.pr)})
 
 
 def pr_draft(args):
@@ -173,21 +166,6 @@ def pr_readiness(args):
     return fmt.Lines("\n".join(created + [args.state + ("" if changed else " (unchanged)")]))
 
 
-def follow_readiness(owner, name, pr, state):
-    """The labelling a pull request command does after its own work. A failure
-    here never fails that command: it is printed on its own line on stderr. A
-    network failure is an OSError, which http._request does not convert. Answers the
-    label put on the pull request, or None when the labelling failed or the method does not apply to the repository."""
-    if ("%s/%s" % (owner, name)).lower() in OUTSIDE_METHOD:
-        return None
-    try:
-        return _set_readiness(owner, name, pr, state)[2]
-    except errors.GhError as exc:
-        print("error: label %s on pull request %s failed: %s" % (state, pr, exc.message), file=sys.stderr)
-    except OSError as exc:
-        print("error: label %s on pull request %s failed: %s" % (state, pr, exc), file=sys.stderr)
-
-
 def reviewer_add(args):
     owner, name = repo.owner_repo()
     return http.rest(
@@ -233,7 +211,7 @@ def register(subparsers):
 
     parser = subparsers.add_parser("pr-ready", help="mark a draft PR ready for review")
     parser.add_argument("pr", type=int)
-    parser.add_argument("--for-ci", dest="for_ci", action="store_true", help="out of draft for CI, still Not Ready")
+    parser.add_argument("--for-ci", dest="for_ci", action="store_true", help="out of draft for CI, its labels kept")
     parser.set_defaults(handler=pr_ready)
 
     parser = subparsers.add_parser("pr-draft", help="convert a PR back to a draft")

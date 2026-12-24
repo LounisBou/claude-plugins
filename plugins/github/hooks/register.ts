@@ -37,7 +37,7 @@ import { auditEvent, journalDir } from '../core/learning.ts'
 import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe.ts'
 import {
   acceptanceOriginRefusal, unpinnedMergeRefusal, passOverFail, passOverFailRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
-  carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, ciUndraftLine, createdPr, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
+  carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, ciUndraftLine, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
@@ -209,7 +209,7 @@ async function permit(
     return notReady
   }
 
-  // Going back to draft, and leaving it for CI still Not Ready, are no
+  // Going back to draft, and leaving it for CI still not Ready, are no
   // approvals to give: they run in every repository, as through Bash. An ask
   // from an explicit rule stands.
   if (e.command === 'pr-draft' || (ciUndraft && await ciUndraft())) {
@@ -738,8 +738,8 @@ export async function diagnose($: Mod, check = false): Promise<string> {
  * the tool and through Bash alike; a record only absent there is observed, and the act goes on without
  * the Ready label, which the gate puts when the whole contract holds. In a repository not in
  * auto-merge, leaving draft meets the same gate on every route, and a merge is refused through Bash: the
- * tool asks the person for it. A pull request that carries Not Ready and none of whose checks has
- * passed yet may leave draft for its CI to run, still Not Ready, in every repository.
+ * tool asks the person for it. A pull request not Ready none of whose checks has
+ * passed yet may leave draft for its CI to run, still not Ready, in every repository.
  */
 
 export const RECORD_TOOL = 'mcp__github__record'
@@ -1411,13 +1411,12 @@ async function forgeBringsNothing($: Mod, repo: string, pr: number, head: string
   }
 }
 
-// unlabelled: Not Ready goes on a pull request carrying neither label too (the reconciler's, labelMove).
 // watch: the reconciler's, which holds a label that another machine keeps undoing and one that waits for the copy of a plan or an
 // exemption to reach the forge. Whoever follows, Ready is held over a Not Ready this machine did not set (`held`: when it may go). act: an explicit
 // act (pr-ready, pr-merge, pr-readiness ready) follows: its hold has no ceiling.
-async function followGate($: Mod, repo: string, pr: number, known?: Gate, always = false, unlabelled = false, watch?: Watch, act = false): Promise<Followed> {
+async function followGate($: Mod, repo: string, pr: number, known?: Gate, always = false, watch?: Watch, act = false): Promise<Followed> {
   if (outsideMethod(repo)) return { missing: [] }
-  const read = await readGate($, repo, pr, known, always, unlabelled, watch, act)
+  const read = await readGate($, repo, pr, known, always, watch, act)
   const followed = act ? read : await undraftForCi($, repo, pr, read, watch)
   // The reconciler writes its own reading (reconcilePr).
   if (!watch) await refreshReading($, repo, pr, followed)
@@ -1453,15 +1452,12 @@ const ownedBy = (gate: Gate, watch?: Watch): boolean => watch !== undefined || g
 // Pull requests (repo#pr@head) taken out of draft for their CI by this instance: a head the operator put back to draft is not taken out again.
 const undraftedForCi = new Set<string>()
 
-// A draft that misses only its CI, which its draft state keeps from running or passing (gateUndraft), leaves draft for it, still Not Ready, in every
+// A draft that misses only its CI, which its draft state keeps from running or passing (gateUndraft), leaves draft for it, still not Ready, in every
 // repository: no session has to know the undraft or ask for it. What else it misses is the ready guard's, so a draft missing a record stays one.
 async function undraftForCi($: Mod, repo: string, pr: number, followed: Followed, watch?: Watch): Promise<Followed> {
   const { gate, missing } = followed
   if (!gate || !missing || !ownedBy(gate, watch) || !(followed.draft ?? gate.draft) || gate.state !== 'open' || !ciOnlyMissing(missing)) return followed
-  // A draft carrying neither label is read as Not Ready: leaving draft for its CI puts it on.
-  const labels = followed.labels ?? gate.labels
-  const labelled = labels.some((label) => [READY, NOT_READY].includes(label.toLowerCase()))
-  if (!gateUndraft({ ...gate, labels: labelled ? labels : [...labels, 'Not Ready'] })) return followed
+  if (!gateUndraft({ ...gate, labels: followed.labels ?? gate.labels })) return followed
   const key = flapKey(repo, pr) + '@' + gate.head
   if (undraftedForCi.has(key)) return followed
   undraftedForCi.add(key)
@@ -1481,7 +1477,6 @@ async function undraftForCi($: Mod, repo: string, pr: number, followed: Followed
     note($, 'github: ' + repo + '#' + pr + ' not taken out of draft for its CI: ' + reasonOf(err).trim(), await sinkOf($, watch, gate.head))
     return followed
   }
-  await logLabel($, repo, pr, gate.head, 'not-ready', 'the CI undraft', missing)
   // Done, nothing asked: the reconciler's own undraft is the debug log's.
   note($, ciUndraftLine(repo, pr), watch ? 'debug' : 'transcript')
   return { ...followed, draft: false }
@@ -1511,7 +1506,7 @@ async function bareHold($: Mod, repo: string, pr: number, gate: Gate | undefined
   return held ? bareHeldText(held.until, now, held.failing) : ''
 }
 
-async function readGate($: Mod, repo: string, pr: number, known?: Gate, always = false, unlabelled = false, watch?: Watch, act = false): Promise<Followed> {
+async function readGate($: Mod, repo: string, pr: number, known?: Gate, always = false, watch?: Watch, act = false): Promise<Followed> {
   let gate: Gate
   let missing: string[]
   let excused: Excused
@@ -1534,7 +1529,7 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
   }
   const readAt = await nowMs($)
   const seen = Number.isFinite(readAt) ? await noteSeen($, repo, pr, gate, readAt) : undefined
-  const move = labelMove(gate, missing, unlabelled, act)
+  const move = labelMove(gate, missing, act)
   if (!move) {
     if (always && gate.state === 'open' && missing.length > 0) return { line: gateMissingLine(repo, pr, gate.head, missing, accepted, carried), missing, gate }
     return { missing, gate }
@@ -1580,7 +1575,7 @@ async function readGate($: Mod, repo: string, pr: number, known?: Gate, always =
  * The reconciler: one per machine, the session holding the lease (reconcile.ts). At each beat it lists the open pull
  * requests of the repositories it follows when their listing is due (`pr-panel --reconcile`, one GitHub call a
  * repository), then runs the gate (followGate) on each pull request whose fingerprint changed since its last reading,
- * GATES_PER_TICK at most, Not Ready put on one carrying neither label. Each reading is kept under the configuration
+ * GATES_PER_TICK at most. Each reading is kept under the configuration
  * directory (core's pr-reconcile.ts), where the orchestrator reads it. It runs on the module's timer, never inside a
  * tool call or a hook, one beat at a time; a beat that fails is one line, and the next beat tries again.
  */
@@ -1940,7 +1935,7 @@ async function reconcilePr(
       return checked.hold
     },
   }
-  const followed = await followGate($, repo, row.number, undefined, false, true, watch)
+  const followed = await followGate($, repo, row.number, undefined, false, watch)
   // Ready held over a Not Ready this machine did not set: the gate is read again once the forge was listed after the wait.
   if (followed.held) waiting.until = followed.held.until ?? at.now + TICK_MS
   const gate = followed.gate
@@ -2345,27 +2340,6 @@ async function labelNotReady($: Mod, repo: string, pr: number, path: string, hea
   }
 }
 
-// The Not Ready the engine put on the pull request a pr-create opened (its answer names the labels it carries) is this machine's
-// own, kept as labelNotReady keeps its own: Ready goes over it as soon as the gate allows, no other machine's records awaited.
-async function noteCreated($: Mod, output: string): Promise<void> {
-  const made = createdPr(output)
-  if (!made || !/\blabels Not Ready\b/.test(output)) return
-  await logLabel($, made.repo, made.pr, '', 'not-ready', 'pr-create')
-  const now = await nowMs($)
-  if (!Number.isFinite(now)) return
-  try {
-    await noteWrote($, made.repo, made.pr, '', 'not-ready', now)
-  } catch (err: unknown) {
-    note($, 'github: the Not Ready put on ' + made.repo + '#' + made.pr + ' is not kept as this machine\'s, Ready waits for the forge to be read: ' + reasonOf(err).trim())
-  }
-}
-
-// The Not Ready a CI undraft asked through the tool leaves (--for-ci), in the label log.
-async function logForCiCall($: Mod, e: GhCall): Promise<void> {
-  const repo = await targetRepo($, e).catch(() => undefined)
-  if (repo) await logLabel($, repo, Number(prNumber(e.args['pr'])), '', 'not-ready', 'a CI undraft call')
-}
-
 // The number of the open pull request of a branch, the current one when none
 // is named, or undefined.
 async function prOfBranch($: Mod, repo: string, branch?: string): Promise<number | undefined> {
@@ -2432,7 +2406,7 @@ async function gateHeld($: Mod, name: string, repo: string, pr: number, r: Readi
   if (r.error) return heldUnverified(repo, pr, r.error, r.gate)
   const passes = (missing: string[]): boolean => missing.length === 0 || (act && missesOnlyRecords(missing))
   if (!passes(r.missing)) return heldNotReady($, name, repo, pr, r)
-  const followed = await followGate($, repo, pr, r.gate, false, false, undefined, true)
+  const followed = await followGate($, repo, pr, r.gate, false, undefined, true)
   if (followed.missing === undefined) return heldUnverified(repo, pr, followed.line ?? 'the Ready label could not be put', r.gate)
   // followGate reads the gate without a holder, so it names a mergeability GitHub is still computing: an act is not refused for it,
   // GitHub's merge API refuses a real conflict itself.
@@ -2498,7 +2472,7 @@ function guardThrew(act: Act | undefined, err: unknown): string {
   return unverifiedRefusal(act?.repo, act?.pr, error)
 }
 
-// The tool's act: checked before any question. A CI undraft runs as pr-ready --for-ci, which keeps Not Ready.
+// The tool's act: checked before any question. A CI undraft runs as pr-ready --for-ci, which moves no label.
 function toolReady($: Mod, e: GhCall, act: Act) {
   let read: Readiness | undefined
   let forCi = false
@@ -2707,16 +2681,8 @@ async function mainHeadBash($: Mod, act: Act, at: string | null | undefined): Pr
 // The Bash act's refusal, or undefined; what must follow its success goes in after.
 async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Promise<void>>): Promise<string | undefined> {
   if (act.stdin) return STDIN_REFUSAL
-  if (act.kind === 'create' || act.kind === 'create-draft') {
-    // A draft the engine opens is the engine's to label.
-    if (act.kind === 'create-draft' && engineName(act)) return undefined
-    after.push(async (result) => {
-      const made = createdPr(stdoutOf(result))
-      if (made) await labelNotReady($, made.repo, made.pr, 'a pull request opened')
-      else note($, 'github: the new draft keeps its labels: gh pr create printed no pull request URL')
-    })
-    return undefined
-  }
+  // A pull request just opened carries no label: it never was Ready.
+  if (act.kind === 'create' || act.kind === 'create-draft') return undefined
   // Back to draft moves no label: Ready follows the records at the head, not the draft state.
   if (act.kind === 'redraft') return undefined
   if (act.opaque) {
@@ -2761,12 +2727,6 @@ async function bashReady($: Mod, act: Act, after: Array<(result: unknown) => Pro
   // A shell merge cannot be rewritten: a prefix the gate accepted is refused with the full head to pin, not left to fail downstream as a moved head.
   if (!held && act.kind === 'merge' && r.gate && (!act.sha || act.sha.length < r.gate.head.length)) return unpinnedMergeRefusal(act.name, repo, pr, r.gate.head)
   return held
-}
-
-function stdoutOf(result: unknown): string {
-  const out = isRecord(result) ? result['result'] : undefined
-  if (typeof out === 'string') return out
-  return String((isRecord(out) ? out['stdout'] : undefined) ?? '')
 }
 
 // A line that starts with `cd <absolute or ~ path> &&` (or `;`), the path with no variable, quote or substitution:
@@ -3710,8 +3670,6 @@ async function ghTool($: Mod, input: Events['tool.call']) {
     let result = (readsOnly(e.command, e.args) ? ran.out : withNote(ran.out, ran.err)) || '(no output)'
     if (left) result = withNote(result, left)
     if (ready) await ready.ran()
-    if (e.command === 'pr-create') await noteCreated($, ran.out)
-    if (e.command === 'pr-ready' && e.args['for-ci']) await logForCiCall($, e)
     result = await afterRead($, e, result)
     // The folder this module runs from: a tool's description keeps the one it was listed with, a reload or not.
     if (e.command === 'auth-check') result = withNote(result, 'module: ' + $.plugin.root)
