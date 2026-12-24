@@ -406,7 +406,7 @@ const contextOf = (out: object): string[] => {
  * names a session that ended at rest. Null otherwise. Logged, each: how often a session ended at rest is written to.
  */
 export async function sentToEnded($: Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>, to: string, out: unknown, now: number): Promise<string | null> {
-  if (typeof out !== 'object' || out === null || 'deny' in out) return null
+  if (typeof out !== 'object' || out === null) return null
   const answer = out as { result?: unknown; isError?: unknown }
   const refused = answer.isError === true || (typeof answer.result === 'object' && answer.result !== null && (answer.result as { success?: unknown }).success === false)
   // A recipient is spelled by its name, with its reference when two sessions carry it.
