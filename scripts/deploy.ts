@@ -616,7 +616,7 @@ function deploy(paths: Paths, host: Host, args: readonly string[], enabled: read
   if (installed || (only === undefined && !isNew(state, green))) {
     if (state?.pending === true) install(paths, host, state, enabled, io)
     else {
-      io.out(`deploy: ${green.slice(0, 7)}, the newest green commit, is ${installed ? 'installed' : 'not deployed again (rolled back from)'}`)
+      io.out(`deploy: ${green.slice(0, 7)}, the newest green commit, is ${installed ? 'installed' : `not deployed again (${state?.skipped.includes(green) ? 'rolled back from' : 'left for an older commit by --commit'})`}`)
       const current = state?.history[0]?.commit
       if (state !== undefined && current !== undefined) {
         refreshLaunchers(paths, join(paths.root, current), io)

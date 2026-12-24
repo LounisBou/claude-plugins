@@ -1463,7 +1463,21 @@ describe('the rollback', () => {
     f.calls.length = 0
     deploy(box, f.host)
     assert.equal(f.calls.length, 1)
-    assert.match(box.out.at(-1) ?? '', /not deployed again/)
+    assert.match(box.out.at(-1) ?? '', /not deployed again \(rolled back from\)/)
+  })
+
+  it('says of a newest commit left by --commit for an older one that it was left, no rollback named', () => {
+    const box = sandbox()
+    const f = fake()
+    deploy(box, f.host)
+    f.green = B
+    deploy(box, f.host)
+    f.green = A
+    assert.equal(deploy(box, f.host, '--commit', A), 0)
+    assert.deepEqual([stateIn(box).history[0]?.commit, stateIn(box).skipped], [A, []])
+    f.green = B
+    deploy(box, f.host)
+    assert.match(box.out.at(-1) ?? '', /not deployed again \(left for an older commit by --commit\)/)
   })
 
   it('refuses when nothing was installed before, or its directory is gone', () => {
