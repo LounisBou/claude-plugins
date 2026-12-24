@@ -1309,9 +1309,11 @@ def end_host(pid, start, tty, what):
             return True
         if process_state(pid) == UNREADABLE:
             # The identity cannot be checked: nothing is signalled, and nothing is reported ended.
-            close_log(what, "the process table could not be read for %s: not signalled" % pid)
+            unsent = ("nothing was signalled" if sig is signal.SIGTERM
+                      else "SIGKILL was not sent after SIGTERM")
+            close_log(what, "the process table could not be read for %s: %s" % (pid, unsent))
             _END_FAILURES[str(pid)] = ("and its entry in the process table could not be read, "
-                                       "so nothing was signalled")
+                                       "so %s" % unsent)
             return False
         try:
             os.kill(int(pid), sig)
@@ -9723,6 +9725,14 @@ def rotated_session(tty):
     return sid if isinstance(sid, str) else ""
 
 
+def rotated_pair(tty):
+    """The live model, effort and transcript of the host on `tty`; PairUnreadable says why not."""
+    sid = rotated_session(tty)
+    if not sid:
+        raise PairUnreadable("the host's registry names no session for the host on %s" % tty)
+    return read_pair(sid)
+
+
 def cmd_pair(_words):
     """The calling session's model and effort now, read on its transcript (read_pair):
     `model=<m> effort=<e>`, or exit 1 with the reason. Read-only: an orchestrator answers a
@@ -9904,9 +9914,8 @@ def cmd_rotate(args):
     # orchestrator naming the pair, and the spawn types it as named.
     pair_from = ""
     if not (asked.tier or asked.model or asked.effort or asked.inherit):
-        sid = rotated_session(args.old_tty)
         try:
-            model, effort, path = read_pair(sid)
+            model, effort, path = rotated_pair(args.old_tty)
         except PairUnreadable as exc:
             die("rotate: refused: the worker on %s runs on a model and an effort that cannot be "
                 "read (%s); pass --tier, or --model with --effort" % (args.old_tty, exc))

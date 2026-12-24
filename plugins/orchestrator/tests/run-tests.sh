@@ -7174,6 +7174,34 @@ check "a close refused by its title signals nothing" "1|0|alive" \
 # what names the process, and a pid now started at another time is another process.
 check "a pid now held by a process started at another time is not signalled" "True|alive" \
   "$(ORCHESTRATOR_STATE_DIR="$ESTATE" ORCHESTRATOR_CLOSE_TIMEOUT=1 ipy "print(ia.end_host('$sg', 'Thu Jan  1 00:00:00 1970', '/dev/ttys963', 'close'))" 2>&1)|$(alive "$sg")"
+check "a table unreadable once SIGTERM is sent says SIGKILL was not sent, never that nothing was signalled" \
+    "False|and its entry in the process table could not be read, so SIGKILL was not sent after SIGTERM|['SIGTERM']" \
+  "$(ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+sent = []
+states = iter(['live', ia.UNREADABLE])
+ia.wait_process_gone = lambda pid, start, grace: False
+ia.process_gone = lambda pid, start: False
+ia.process_state = lambda pid: next(states)
+ia.os.kill = lambda pid, sig: sent.append(sig.name)
+print('%s|%s|%s' % (ia.end_host('4242', 'x', '/dev/ttys963', 'close'), ia.end_failure('4242', '/dev/ttys963'), sent))" 2>&1)"
+check "a rotation whose old host has no session in the host's registry says so, and accuses no variable" \
+  "the host's registry names no session for the host on /dev/ttys963" \
+  "$(ipy "
+ia.rotated_session = lambda tty: ''
+try:
+    ia.rotated_pair('/dev/ttys963')
+except ia.PairUnreadable as exc:
+    print(exc)" 2>&1)"
+check "restart --check on a run left unfinished says it would finish it, and does nothing" \
+  "restart: would finish the run /runs/x, left at the step close" \
+  "$(ipy "
+import argparse, iterm_restart as r
+ia.self_tty = lambda: '/dev/ttys963'
+ia.registered_coord_on = lambda tty: True
+r.last_run = lambda: ('/runs/x', {'step': 'close'})
+r.under_way = lambda state: False
+r.unfinished = lambda state: True
+r.main(ia, argparse.Namespace(from_fleet=False, on=None, run=None, check=True))" 2>&1)"
 check "the identity read before a close is the pid and the start time of the table" "$sg|yes" \
   "$(printf '/dev/ttys963 %s /opt/x/a-host\n' "$sg" > "$WORK/ps-end.txt"; ORCHESTRATOR_PS_TABLE="$WORK/ps-end.txt" CLAUDE_CONFIG_DIR="$WORK/end-cfg" ipy "
 pid, start = ia.host_identity('/dev/ttys963')
