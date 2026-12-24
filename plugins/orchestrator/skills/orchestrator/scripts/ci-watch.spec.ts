@@ -32,6 +32,7 @@ interface Script {
   /** What each state read of a run finds it, its last repeated (default `completed`). */
   states?: Record<string, string[]>
   jobs?: string
+  jobsFail?: string
   newest?: string[]
   guard?: string
   dependents?: string
@@ -158,7 +159,7 @@ function fake(script: Script): Deps & { readonly calls: string[]; readonly gates
         const conclusion = status !== 'completed' ? '' : script.conclusions?.[run] ?? ((script.runCodes?.[run] ?? 0) === 0 ? 'success' : 'failure')
         return ok(`${status} ${conclusion}\n`)
       }
-      if (verb === 'run view') return ok(script.jobs ?? '')
+      if (verb === 'run view') return script.jobsFail === undefined ? ok(script.jobs ?? '') : failed(script.jobsFail)
       return failed('unknown\n')
     },
   }
@@ -604,6 +605,7 @@ test('merged: the base branch\'s push runs are followed', async () => {
   assert.equal(await said({ ...merged, runs: ['-', '101:CI'] }), `base-green acme/thing#7 ${HM}|0`)
   assert.equal(await said({ ...merged, runs: ['101:CI;102:Slow'], runCodes: { 102: 1 }, jobs: 'e2e\n' }, ['7', '--base-workflow', 'CI']), `base-green acme/thing#7 ${HM}|0`)
   assert.equal(await said({ ...merged, runs: ['101:CI'], runCodes: { 101: 1 } }), `unread acme/thing#7 run 101 ended failure with no failing job named (log: ${join(state, 'ci-watch', 'here-pr7-base.log')})|5`)
+  assert.equal(await said({ ...merged, runs: ['101:CI'], runCodes: { 101: 1 }, jobsFail: 'gh: HTTP 502\n' }), 'unread acme/thing#7 gh run view failed: gh: HTTP 502|5')
   assert.equal(await said({ view: [`MERGED ${HA}`] }), 'unread acme/thing#7 gh pr view failed: gh: HTTP 404|5')
   assert.equal(await said({ view: [`MERGED ${HA}`], merge: ` main` }), 'unread acme/thing#7 gh pr view failed: no merge commit or base branch read|5')
   assert.equal(await said({ ...merged }), 'unread acme/thing#7 gh run list failed: gh: HTTP 502|5')

@@ -429,8 +429,10 @@ export async function watch(options: Options, deps: Deps): Promise<Said> {
               continue
             }
           }
-          const jobs = joinNames((await gh(['run', 'view', id, '--json', 'jobs', '--jq',
-            '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name'])).stdout)
+          const viewed = await gh(['run', 'view', id, '--json', 'jobs', '--jq',
+            '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name'], { stderr: 'pipe' })
+          if (viewed.status !== 0) throw fail('gh run view', viewed)
+          const jobs = joinNames(viewed.stdout)
           if (jobs === '') throw unread(who, `run ${id} ended ${ran.stdout} with no failing job named (log: ${log})`)
           return new Said(`base-red ${who} ${at} ${id} ${jobs}`, 6)
         }
