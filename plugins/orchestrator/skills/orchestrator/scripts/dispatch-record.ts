@@ -1122,8 +1122,9 @@ export function summaryLines(recorded: readonly Row[]): string[] {
     lines.push(`class=${text(g.klass)} ${g.key} dispatches=${g.n} closed=${g.closed} rounds_avg=${tenth(g.avg)}${costAvg}`)
   }
   for (const g of all.filter(g => g.avg > 1)) lines.push(`signal=${text(g.klass)} at ${bare(g.key)} averages ${tenth(g.avg)} rounds: the drop did not pay, revert it for this class`)
-  const escapes = groups(rows.filter(row => row['escaped'] === true))
-  for (const g of escapes) lines.push(`escapes=${text(g.klass)} at ${bare(g.key)}: ${g.rows.length} of ${g.rows.length} approved rows had a defect found later`)
+  const isEscaped = (row: Row): boolean => row['escaped'] === true
+  const escapes = all.filter(g => g.rows.some(isEscaped))
+  for (const g of escapes) lines.push(`escapes=${text(g.klass)} at ${bare(g.key)}: ${g.rows.filter(isEscaped).length} of ${g.rows.filter(row => isEscaped(row) || row['state'] === 'closed').length} approved rows had a defect found later`)
   for (const g of escapes) lines.push(`signal=double-read ${text(g.klass)} at ${bare(g.key)}: an approval missed a defect. Give the next round a SECOND reader with a different lens, and keep a finding only when both see it`)
   // A cascade pays when it closes in one round: the attempt cost nothing beyond itself. Below
   // half, the retries cost more than the tier they saved, which is the whole test.
