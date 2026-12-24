@@ -2,7 +2,8 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, what it closes, and what a launched session's own rest ends.
 import { expect, test } from 'claude-code/testing'
-import { CLOSE_MS, endOwn, ownRest, REST_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick, restSince } from '../resting.ts'
+import { CLOSE_MS, endOwn, ownRest, REST_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick, restSince, sentToEnded } from '../resting.ts'
+import { ENDED_KEPT_MS, keepEnded } from '../ended-rest.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
 import { register as registerSupervision, relayTurnEnd } from '../supervision.ts'
@@ -1232,4 +1233,97 @@ test('a session of no role launched by one of no role ends itself too, the opera
   // « Notes », on a tty a chain still names for a window long gone, was launched by nobody.
   const own = resting(launchedWorld(), 's-lost', '505', 'Notes', LONG_AGO)
   expect((await ownRest(own.dollar, [], NOW)).kind).toBe('kept')
+})
+
+// ---- a message sent to a session that ended at rest ----
+
+// What the host answers a send to a name nobody carries, as read 2026-12-24 by sending one to a closed review session.
+const NOBODY = { result: { success: false, message: "No agent named 'Work: mine' is reachable.\nUse ListAgents to see everyone you can message." }, text: 'No agent named…', ref: 7 }
+const ENDED = `${DATA}/store/ended-rest/s-mine`
+
+// The worker ends itself at NOW, held by « Orch: billing » (s-me); the world that is left is its holder's.
+async function endedWorld(change: (made: ReturnType<typeof world>) => void = () => undefined) {
+  const made = resting(world(), 's-mine', '502', 'Work: mine')
+  change(made)
+  const due = await ownRest(made.dollar, [], NOW)
+  if (due.kind !== 'ends') throw new Error(`kept: ${due.kind}`)
+  await endOwn(made.dollar, due.one, NOW)
+  made.dollar.session.id = async () => 's-me'
+  return made
+}
+
+/*
+ * The line left for a holder is read once; what it writes to the session later is answered by the host « No agent named …
+ * is reachable », which says nothing of what happened. Mutation: the `tool.call` hook of SendMessage removed from register:
+ * the answer comes back as the host gave it.
+ */
+test('a message its holder sends to a session that ended at rest is answered with what happened and how it is taken back', async () => {
+  const { dollar, files, logs } = await endedWorld(made => { made.checkout.status = ' M a.ts\n' })
+  expect(JSON.parse(files.get(ENDED)!)).toEqual({ session: 's-mine', name: 'Work: mine', how: 'ended itself', cwd: '/w/clone', holds: 'its checkout holds 1 paths changed, 0 commits unpushed', since: NOW - REST_MS, at: new Date(NOW).toISOString(), holder: { session: 's-me', name: 'Orch: billing' } })
+  const send = hooksOn(capture<World>(on => registerResting(on, () => NOW + 60_000)), 'tool.call').at(-1)!.handler
+  const out = await send(dollar, { tool: 'SendMessage', to: 'Work: mine', message: 'the review asks for one change' }, async () => NOBODY) as typeof NOBODY & { context: string[] }
+  // The host's answer is kept as it came, and one line is added for the model.
+  expect({ result: out.result, text: out.text, ref: out.ref }).toEqual(NOBODY)
+  expect(out.context).toEqual([`[module] Work: mine (session s-mine) ended itself at rest at ${new Date(NOW).toISOString()}, its checkout holds 1 paths changed, 0 commits unpushed; ${RESUME.slice(0, -1)}: give it this message with \`--prompt\`, or put it in the brief of the fresh agent, whose checkout is /w/clone.`])
+  expect(logs.at(-1)).toContain(' | resting | a message sent to Work: mine (session s-mine), which ended itself at rest: its sender is told how it is taken back')
+  // Spelled with its reference, the same; a context the answer already carried is kept ahead.
+  const again = await send(dollar, { tool: 'SendMessage', to: 'Work: mine [a1b2c3]' }, async () => ({ ...NOBODY, context: ['kept'] })) as { context: string[] }
+  expect(again.context).toHaveLength(2)
+  expect(again.context[0]).toBe('kept')
+})
+
+test('a send that was delivered, one to another name, one refused by a guard and a subagent\'s are left as they came', async () => {
+  const { dollar } = await endedWorld()
+  const send = hooksOn(capture<World>(on => registerResting(on, () => NOW + 60_000)), 'tool.call').at(-1)!.handler
+  const delivered = { result: { success: true, message: 'delivered' } }
+  expect(await send(dollar, { tool: 'SendMessage', to: 'Work: mine' }, async () => delivered)).toBe(delivered)
+  expect(await send(dollar, { tool: 'SendMessage', to: 'Work: theirs' }, async () => NOBODY)).toBe(NOBODY)
+  const denied = { deny: 'held' }
+  expect(await send(dollar, { tool: 'SendMessage', to: 'Work: mine' }, async () => denied)).toBe(denied)
+  expect(await send(dollar, { tool: 'SendMessage', to: 'Work: mine', agentId: 'a1' }, async () => NOBODY)).toBe(NOBODY)
+  // An answer that is an error is completed too.
+  const failed = await send(dollar, { tool: 'SendMessage', to: 'Work: mine' }, async () => ({ result: 'no such agent', isError: true })) as { context: string[] }
+  expect(failed.context).toHaveLength(1)
+})
+
+// It would be resumed under the sender, in the sender's chain, and no longer under the session that holds its work.
+test('a sender that did not hold the session is told who did, and no command', async () => {
+  const { dollar } = await endedWorld()
+  dollar.session.id = async () => 's-other'
+  expect(await sentToEnded(dollar, 'Work: mine', NOBODY, NOW + 60_000)).toBe(`[module] Work: mine (session s-mine) ended itself at rest at ${new Date(NOW).toISOString()}, its tree clean and pushed; Orch: billing held it and takes it back.`)
+})
+
+test('a session nobody held, and one a supervising session closed at rest, are kept the same', async () => {
+  const made = world()
+  const row = `${DATA}/store/sessions/s-done`
+  made.files.set(row, JSON.stringify({ ...JSON.parse(made.files.get(row)!) as object, name: 'Review: late' }))
+  resting(made, 's-done', '506', 'Review: late', NOW - REST_MS, { waiting: 'delivered', blocks: 'delivered' })
+  const due = await ownRest(made.dollar, [], NOW)
+  if (due.kind !== 'ends') throw new Error(`kept: ${due.kind}`)
+  await endOwn(made.dollar, due.one, NOW)
+  made.dollar.session.id = async () => 's-other'
+  expect(await sentToEnded(made.dollar, 'Review: late', NOBODY, NOW)).toContain('spawn --resume s-done --dir "/w/clone" --title "Review: late"')
+  // The close of the supervising sessions, past the bound.
+  const { dollar, files } = world()
+  await restingTick(dollar, NOW)
+  expect(JSON.parse(files.get(`${DATA}/store/ended-rest/s-lost`)!)).toEqual({ session: 's-lost', name: 'Agent: lost', how: 'was closed', cwd: '/w/clone', holds: 'its tree clean and pushed', since: LONG_AGO, at: new Date(NOW).toISOString(), holder: null })
+  expect(await sentToEnded(dollar, 'Agent: lost', NOBODY, NOW)).toContain('Agent: lost (session s-lost) was closed at rest at ')
+})
+
+// Mutation: `forgetEnded` removed from the start of the session: a later agent of the same name is said ended at rest.
+test('a session taken back removes its record at its start, and a record a day old is another agent\'s', async () => {
+  const { dollar, files, logs } = await endedWorld()
+  const hooks = capture<World>(registerResting)
+  dollar.session.id = async () => 's-mine'
+  await hooksOn(hooks, 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
+  expect(files.has(ENDED)).toBe(false)
+  expect(logs.at(-1)).toContain(' | resting | session s-mine ended at rest is taken back')
+  dollar.session.id = async () => 's-me'
+  expect(await sentToEnded(dollar, 'Work: mine', NOBODY, NOW)).toBe(null)
+  // Not taken back: read for a day, then no more, and dropped by the next session that ends.
+  const later = await endedWorld()
+  expect(await sentToEnded(later.dollar, 'Work: mine', NOBODY, NOW + ENDED_KEPT_MS)).not.toBe(null)
+  expect(await sentToEnded(later.dollar, 'Work: mine', NOBODY, NOW + ENDED_KEPT_MS + 1)).toBe(null)
+  await keepEnded(later.dollar, { session: 's-new', name: 'Work: new', how: 'ended itself', cwd: null, holds: 'its checkout unread', since: NOW, at: new Date(NOW + ENDED_KEPT_MS + 1).toISOString(), holder: null })
+  expect([...later.files.keys()].filter(path => path.includes('/store/ended-rest/'))).toEqual([`${DATA}/store/ended-rest/s-new`])
 })
