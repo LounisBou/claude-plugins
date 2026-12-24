@@ -333,10 +333,10 @@ auth_case env-token Darwin gh
 AUTH_EXTRA="$WITH_GITHUB GH_TOKEN=$FAKE_SECRET" auth_run "$ROOT/install.sh"; leak_check
 check "GH_TOKEN set: github's installer is not run" "0" "$(grep -c 'github-install' "$A/log")"
 
-# 4. No github plugin: the resolver's error and fix lines, exit 12, nothing installed.
+# 4. No github plugin: the resolver's error and fix lines, exit 10 (an upstream plugin is missing), nothing installed.
 auth_case no-github Darwin gh
 auth_run "$ROOT/install.sh"; leak_check
-check "without the github plugin install.sh exits 12 with the resolver's error and fix" "12 1 1" \
+check "without the github plugin install.sh exits 10 with the resolver's error and fix" "10 1 1" \
   "$(cat "$A/code") $(grep -c '^error: ' "$A/out") $(grep -c '^fix:   .*github' "$A/out")"
 
 # 5. doctor's --check runs no installer: just the verdict.
