@@ -598,6 +598,57 @@ test('a liveness read that fails does not close the entry of a row it keeps', as
   expect(statusOf(files, id)).toBe('open')
 })
 
+// A question asked with `ask`, as its tool stores it in the round.
+function openAsked(files: Map<string, string>, id: string, session: string, over: Record<string, unknown> = {}): void {
+  files.set(`${ROUND}/${id}.json`, JSON.stringify({
+    v: 2, id, sender: { session, name: `Orch: ${session}`, role: 'orchestrator', machine: 'box-1' },
+    subject: 'merge order', context: 'Two pull requests touch one file.', ask: 'Which merges first?',
+    choices: [], recommended: null, why: null, blocks: 'phase 3', status: 'open', at: SENT, answer: null, seq: 1, ...over,
+  }) + '\n')
+}
+
+const askedOf = (files: Map<string, string>, id: string) => JSON.parse(files.get(`${ROUND}/${id}.json`)!)
+
+// A session killed with no end, whose only questions were asked with `ask`: no entry of the relay named it, and
+// they stayed open for good.
+test('a read of the store withdraws the questions asked with ask of a sender whose row it removes, as its end would', async () => {
+  const { dollar, files } = fakeDollar({ alive: ['501'] })
+  await writeSession(dollar, 'alive', { role: 'orchestrator', name: 'Orch: alive', pid: '501' })
+  await writeSession(dollar, 'killed', { role: 'orchestrator', name: 'Orch: killed', pid: '502' })
+  openAsked(files, 'q-live', 'alive')
+  openAsked(files, 'q-killed', 'killed')
+  openAsked(files, 'q-unmeasured', 'successor-not-measured')
+  // A replica of a question asked on another machine, whose session's id is one this read removes: its owner's.
+  openAsked(files, 'q-far', 'killed', { origin: { machine: 'Elsewhere', address: 'x' } })
+  const far = askedOf(files, 'q-far')
+  await readSessions(dollar)
+  expect([askedOf(files, 'q-killed').status, askedOf(files, 'q-killed').answer?.text, askedOf(files, 'q-killed').answer?.by]).toEqual(['withdrawn', "the sender's session ended", 'sender'])
+  expect(askedOf(files, 'q-live').status).toBe('open')
+  expect(askedOf(files, 'q-unmeasured').status).toBe('open')
+  expect(askedOf(files, 'q-far')).toEqual(far)
+})
+
+test('a read of the store moves the questions asked with ask of a removed sender that learnt its successor', async () => {
+  const { dollar, files } = fakeDollar({ alive: ['501'] })
+  await writeSession(dollar, 'killed', { role: 'orchestrator', name: 'Orch: killed', pid: '502' })
+  files.set(`${STATE}/store/successors/killed`, JSON.stringify({ name: 'Orch: next', from: null, session: 'next', at: SENT }) + '\n')
+  openAsked(files, 'q-killed', 'killed')
+  await readSessions(dollar)
+  const after = askedOf(files, 'q-killed')
+  expect([after.status, after.sender.session, after.sender.name, after.movedFrom]).toEqual(['open', 'next', 'Orch: next', 'killed'])
+})
+
+test('a liveness read that fails withdraws no question asked with ask', async () => {
+  for (const psFails of ['reject', 'exit', 'empty'] as const) {
+    const { dollar, files } = fakeDollar({ alive: ['501'], psFails })
+    await writeSession(dollar, 'kept', { role: 'orchestrator', name: 'Orch: kept', pid: '502' })
+    openAsked(files, 'q-kept', 'kept')
+    const before = askedOf(files, 'q-kept')
+    await readSessions(dollar)
+    expect(askedOf(files, 'q-kept')).toEqual(before)
+  }
+})
+
 test('a row idle past the stale bound with no pid is removed, and its sender keeps its open entries', async () => {
   const { dollar, files } = fakeDollar({ alive: ['501'] })
   const idle = new Date(Date.now() - 2 * 3600000).toISOString()

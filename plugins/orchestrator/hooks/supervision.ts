@@ -848,24 +848,29 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
 }
 
 // The entries a session left open and no session end closed (a killed host, a tab closed with no
-// clean end, an end past its bound): every open entry of this machine whose sender's row this read
-// has just judged dead and removed is withdrawn, on the read every reader makes — the sender
-// `co round` prints as « sender gone » — or, its sender having learnt a successor, moved to that
-// successor, as the sender's own end would have done. Only a row removed here is judged: a
-// session not yet measured (a successor an entry was moved to) has no row and is not gone. An
-// entry naming no session, or from another machine, is not judged. A sweep that fails is one log
-// line and the read goes on.
+// clean end, an end past its bound): every open entry of this machine, of the relay or asked with
+// `ask`, whose sender's row this read has just judged dead and removed is withdrawn, on the read
+// every reader makes — the sender `co round` prints as « sender gone » — or, its sender having
+// learnt a successor, moved to that successor, as the sender's own end would have done. Only a row
+// removed here is judged: a session not yet measured (a successor an entry was moved to) has no
+// row and is not gone. An entry naming no session, or from another machine, is not judged. A sweep
+// that fails is one log line and the read goes on.
 async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, removed: ReadonlyMap<string, LearntSuccessor | null>): Promise<void> {
   try {
     const senders = new Set<string>()
-    for (const { entry } of await readRound($)) {
+    const asked: Asked[] = []
+    const round = await readRound($, (text) => {
+      const entry = parseAsked(text)
+      if (entry) asked.push(entry)
+    })
+    for (const entry of [...round.map(read => read.entry), ...asked.map(askedAsEntry)]) {
       if (entry.status === 'open' && entry.session !== '' && !entry.origin && removed.has(sessionKey(entry.session))) senders.add(entry.session)
     }
     for (const sessionId of senders) {
       const successor = removed.get(sessionKey(sessionId)) ?? null
       const settled = successor
         ? await moveToSuccessor($, sessionId, successor)
-        : await withdrawStale($, sessionId, null, SESSION_ENDED)
+        : await withdrawEnded($, sessionId)
       await tellSettled($, settled, Date.now() + RELAY_BOUND_MS)
     }
   } catch (err) {
@@ -2281,6 +2286,14 @@ async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   }
 }
 
+// What a session that ended, or died, with no successor left open: its entries of the relay and its
+// questions asked with `ask`, each withdrawn by it. Answers those the coordinator here was shown.
+async function withdrawEnded($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string): Promise<Settled[]> {
+  const settled = await withdrawStale($, sessionId, null, SESSION_ENDED)
+  const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
+  return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
+}
+
 // The questions asked with `ask` withdrawn by their asker that the coordinator here was shown,
 // as the settled notices tell them: each closed by its asker, why.
 async function shownAsked($: Host<'env' | 'fs'>, withdrawn: readonly Asked[], why: string): Promise<Settled[]> {
@@ -2697,10 +2710,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ? moveToSuccessor($, sessionId, successor)
         : named
         ? moveToSuccessor($, sessionId, named, true)
-        : withdrawStale($, sessionId, null, SESSION_ENDED).then(async settled => {
-          const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
-          return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
-        }), bound)
+        : withdrawEnded($, sessionId), bound)
       if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${bound} ms`)
       else await tellSettled($, done, until)
     } catch (err) {

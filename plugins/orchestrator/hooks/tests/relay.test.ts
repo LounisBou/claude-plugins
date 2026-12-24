@@ -765,6 +765,22 @@ test('a session resumed under the same id has the questions its end withdrew ope
   expect(read('q-done')).toEqual(done)
 })
 
+// The same for a session killed with no end: the read of the store that removes its row withdraws its question
+// as its end would have, and the start of the same id opens it again, the question it was.
+test('a session killed with no end, then resumed under the same id, has the question the store\'s read withdrew open again', async () => {
+  const chains = mounted()
+  const fx = fake()
+  const { mine, theirs, read } = withAsked(fx)
+  // The machine's listing no longer holds the pid of its row.
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'ps' ? { exitCode: 0, stdout: '  777 S ttys001\n', stderr: '' } : run(argv, init))
+  await readSessions(fx.dollar)
+  expect([read('q-mine').status, read('q-mine').answer?.text]).toEqual(['withdrawn', "the sender's session ended"])
+  await drive(chains, 'session.start', fx.dollar, { cwd: '/w' })
+  expect([read('q-mine').id, read('q-mine').status, read('q-mine').answer, read('q-mine').ask, read('q-mine').sender]).toEqual(['q-mine', 'open', null, mine.ask, mine.sender])
+  expect(read('q-theirs')).toEqual(theirs)
+})
+
 test('a question answered or withdrawn by another hand is not reopened by a start of its session', async () => {
   const chains = mounted()
   const fx = fake()
