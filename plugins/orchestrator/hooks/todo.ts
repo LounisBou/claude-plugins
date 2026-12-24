@@ -201,12 +201,11 @@ function parseSeen(text: string): string | null {
 }
 
 // The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
-function messageOfRequest(item: TodoItem | null, set: { words: string; said_at: string; from: string; images?: readonly string[] }, now: Date): string {
-  const closing = item?.fast ? 'His voie rapide: it holds no done, closed only on his ending words.' : `close it with todo done ${item?.id} and its outcome.`
-  const head = item === null ? 'A request of the operator, for you' : `To-do ${item.id}, recorded in your list`
+function messageOfRequest(item: TodoItem, set: { words: string; said_at: string; from: string; images?: readonly string[] }, now: Date): string {
+  const closing = item.fast ? 'His voie rapide: it holds no done, closed only on his ending words.' : `close it with todo done ${item.id} and its outcome.`
   const images = todoImagesLine(set)
-  return `${head}, carried by ${set.from} at ${now.toISOString().slice(0, 19)}Z: « ${set.words} » (he said it at ${set.said_at}).${images ? ` His ${images}.` : ''}`
-    + (item === null ? '' : ` Read your list with todo list; ${closing}`)
+  return `To-do ${item.id}, recorded in your list, carried by ${set.from} at ${now.toISOString().slice(0, 19)}Z: « ${set.words} » (he said it at ${set.said_at}).${images ? ` His ${images}.` : ''}`
+    + ` Read your list with todo list; ${closing}`
 }
 
 async function add($: Held, me: { name: string; role: string }, e: Record<string, unknown>, now: Date): Promise<Answer> {
