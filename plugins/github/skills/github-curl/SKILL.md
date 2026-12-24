@@ -30,13 +30,11 @@ PR=$(python3 "$GH" pr-get --format pr-number)
 python3 "$GH" pr-threads "$PR" --format thread-summary
 ```
 
-Every subcommand, formatter and exit code is listed in
-`${CLAUDE_PLUGIN_ROOT}/engine/REFERENCE.md`. Its tables give the CLI arguments
-(`<pr>`, `--body-file P`); its "Calling" section describes the tool's JSON form,
-which this route does not use.
+Subcommands, formatters and exit codes: `${CLAUDE_PLUGIN_ROOT}/engine/REFERENCE.md`.
+Its tables give the CLI arguments (`<pr>`, `--body-file P`); its "Calling" section is the
+tool's JSON form, not this route's.
 
-Text bodies always travel by file: write the body to a file and pass
-`--body-file`, never the text as an argument. Before writing a text, read its rules
+A text body travels by file (`--body-file`), never as an argument. Before writing a text, read its rules
 in `${CLAUDE_PLUGIN_ROOT}/engine/writing/`: `commits.md` for a commit message,
 `pull-requests.md` for a pull request title or description (and `security-updates.md`
 when it fixes advisories), `comments.md` for a comment, review or reply, each with

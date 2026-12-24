@@ -261,6 +261,21 @@ test('a rejected process.run surfaces as isError, not a skipped hook', async ($,
   expect(out.isError).toBe(true)
 })
 
+test('ci-cost is a read: the tool hands its arguments to the engine and prints its figures as they are', async ($, on) => {
+  const runs: GhRun[] = []
+  const writes: Write[] = []
+  await stubMod(on, runs, writes, { exitCode: 0, stdout: '{"runs": 12, "truncated": false}\n', stderr: '' })
+  await startSession($)
+
+  expect(READS.has('ci-cost')).toBe(true)
+  const out = await $.tool.call({ tool: 'mcp__github__gh', command: 'ci-cost', args: { days: 14, workflow: 'CI' }, repo: 'acme/thing' })
+  expect(out.isError).toBeUndefined()
+  expect(String(out.result).trim()).toBe('{"runs": 12, "truncated": false}')
+  const asked = runs.find((run) => run.command === 'ci-cost')
+  expect(asked?.args).toEqual({ days: 14, workflow: 'CI' })
+  expect(asked?.repo).toBe('acme/thing')
+})
+
 test('auth-check names the folder the module runs from, after what the engine printed', async ($, on) => {
   const runs: GhRun[] = []
   await stubMod(on, runs, [], { exitCode: 0, stdout: '{"login": "someone"}\n', stderr: '' })
