@@ -174,6 +174,9 @@ async function launchReviewer($: ImplementHost): Promise<string> {
   return `Reviewer launched headless (no iTerm launcher here); its report goes to ${log}. Its review record is the ready gate's.`
 }
 
+// The review command, typed by him or asked by the session through the Skill tool.
+const REVIEW_COMMAND = 'implement:review'
+
 // Whether this session loaded the method's kernel: the skills point at it until it is.
 const METHOD_SKILL = 'method:lifecycle'
 const method = { isLoaded: false }
@@ -216,7 +219,7 @@ export function register(on: On<ImplementHost> & OnStream<ImplementHost>): void 
     }).catch(async ($, e, next) => next(e))
   }
 
-  on('command.run', { command: 'implement:review' }, async ($) => ({ text: await launchReviewer($) }))
+  on('command.run', { command: REVIEW_COMMAND }, async ($) => ({ text: await launchReviewer($) }))
     .catch(async ($, e, next) => next(e))
 
   // The preflight ahead of the skill's text, and what the skill arms.
@@ -225,6 +228,9 @@ export function register(on: On<ImplementHost> & OnStream<ImplementHost>): void 
       method.isLoaded = true
       return next(e)
     }
+    // The review asked by the session itself (the Skill tool) is launched as his typed command is: the command's file,
+    // which says the module is not loaded, sent a session back to him for each pull request of its batch (2026-12-24).
+    if (String(e.skill ?? '') === REVIEW_COMMAND) return { text: await launchReviewer($) }
     const skill = skillOf(String(e.skill ?? ''))
     if (skill === null) return next(e)
     await writeGuard($, armedBy(await readGuard($), skill))
