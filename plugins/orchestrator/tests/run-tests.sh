@@ -3601,6 +3601,12 @@ m.await_host = refused"
 m.home_answers = lambda socket: (calls.append(1), len(calls) > 1 and real(socket))[1]"
   check "a first launch that finds the server started meanwhile adds its window, and asks no tab" \
     "0|no-tab|Review: second⏎Review: late" "$(AG_STUB="$ag_late" ag_spawn --title 'Review: late')|$(ag_bar)"
+  # Any other death of the start leaves no second window: the agent may already run in window 0
+  # of a server no tab shows, so that server is ended and the agent opens once, as a tab.
+  check "a start that dies once its server is up ends it, and the agent opens as a tab, never as a second window" \
+    "0|a tab of the app|ended" \
+    "$(AG_STUB="$ag_late
+m.make_home = lambda *a: m.die(\"spawn: the home server answered '' for window 0's tty\")" ag_spawn --title 'Review: twice')|$(ag_gone ended)"
   # A tmux that fails blocks no launch from a plain tab: the agent opens as a tab, as before.
   agsrv kill-server 2>/dev/null
   check "a server tmux refuses to start leaves the agent a tab of the app's, and says so" \
@@ -3625,11 +3631,17 @@ m.home_answers = lambda socket: (calls.append(1), len(calls) > 1 and real(socket
   check "the close of the agents' tab is refused while an agent runs in its server, which keeps its windows" \
     "1|1|Review: e⏎Review: f⏎Review: i" \
     "$(ag_tab bash "$AGENT" close --tty /dev/ttys962 >/dev/null 2>"$WORK/ag.err"; echo $?)|$(grep -c "refused: /dev/ttys962 is the tab that shows the agents' server $AGSRV2, and its close ends the 1 agent(s) running there (.*): close each agent by its own tty, or pass --end-agents to end them all; nothing was closed" "$WORK/ag.err")|$(AGNOW=$AGSRV2 ag_bar)"
-  check "--end-agents passes it, and a tab that shows no agents' server is none" "True False" \
+  check "--end-agents passes it, a tab that shows no agents' server is none, and neither is one whose process table cannot be read" "True False False" \
     "$(ag_tab "$py" -c "
 import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as m
-print(m.refuse_agents_tab('/dev/ttys962', True), m.refuse_agents_tab('/dev/ttys900', False))" 2>&1)"
+first = (m.refuse_agents_tab('/dev/ttys962', True), m.refuse_agents_tab('/dev/ttys900', False))
+def unread(tty, strict=False):
+    if strict:
+        raise OSError('ps: no such tty')
+    return []
+m.ps_rows = unread
+print(*first, m.refuse_agents_tab('/dev/ttys962', False))" 2>&1)"
   # The watcher of such a server cannot tell its last agent's end from its tab's close: it
   # writes neither as the cause.
   : > "$AUDSTATE/close.log"

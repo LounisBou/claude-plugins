@@ -4083,14 +4083,17 @@ def drop_ended_agents(own):
 def start_agents_home(socket, title, cwd, command, tab_title, place):
     """Start the agents' server `socket` with `command` in window 0 and open the one tab that
     shows it, titled `tab_title` whatever window is looked at: the tty of window 0. None when
-    another launch of the same session started the server meanwhile, which the caller adds a
-    window to; "" when the server or its tab could not be made, said, and the caller opens a tab
-    as before. A tmux that fails blocks no launch."""
+    another launch of the same session started the server meanwhile (tmux refuses a session that
+    exists), which the caller adds a window to; "" when the server or its tab could not be made,
+    said, the server ended, and the caller opens a tab as before. A tmux that fails blocks no
+    launch."""
     try:
         tty = quietly(lambda: make_home(socket, title, cwd, command, "spawn"))
     except Unread as exc:
-        if home_answers(socket):
+        if "duplicate session" in str(exc) and home_answers(socket):
             return None
+        # A start that died after its new-session left the agent in window 0, shown by no tab.
+        kill_home(socket)
         print("spawn: the agents' server %s could not be started (%s): this agent opens as a "
               "tab" % (socket, exc), file=sys.stderr)
         return ""
@@ -5042,11 +5045,15 @@ def cmd_home_watch(args):
                "launcher command ended it)", args.tty)
 
 
-def home_of_tab(tty, strict=False, prefix=HOME_SOCKET_PREFIX):
+def home_of_tab(tty, strict=False):
     """The home server whose client runs on the tab `tty`, or "": read from the client's own
     command line, which names its server with -L. With `strict`, a process table that cannot be
-    read raises rather than reading as no server. `prefix`: the servers looked for, the homes
-    or the agents' servers."""
+    read raises rather than reading as no server."""
+    return server_of_tab(tty, strict, HOME_SOCKET_PREFIX)
+
+
+def server_of_tab(tty, strict, prefix):
+    """`home_of_tab` for the servers named with `prefix`: the homes, or the agents' servers."""
     for _, command in ps_rows(tty, strict):
         words = command.split()
         if not words or os.path.basename(words[0]) != os.path.basename(TMUX_BIN):
@@ -5060,12 +5067,13 @@ def home_of_tab(tty, strict=False, prefix=HOME_SOCKET_PREFIX):
 def refuse_agents_tab(tty, end_agents):
     """Refuse the close of the tab that shows an agents' server while a host runs in one of its
     windows: the tab's close ends the server and every agent in it, as a home tab's would, and
-    `--end-agents` says that is meant. True when `tty` is such a tab. Fails closed: a process
-    table or a pane list that cannot be read refuses."""
+    `--end-agents` says that is meant. True when `tty` is such a tab, read as a home tab is: a
+    process table that cannot be read shows none. Once it is one, its close fails closed: a pane
+    list or a process table that cannot be read refuses."""
+    socket = server_of_tab(tty, False, AGENTS_SOCKET_PREFIX)
+    if not socket or end_agents:
+        return bool(socket)
     try:
-        socket = home_of_tab(tty, strict=True, prefix=AGENTS_SOCKET_PREFIX)
-        if not socket or end_agents:
-            return bool(socket)
         panes, _ = home_panes(socket)
         live = None if panes is None else [t for _, t in panes if host_clis_on(t, strict=True)]
     except Exception as exc:
