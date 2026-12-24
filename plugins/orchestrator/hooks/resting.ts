@@ -42,7 +42,7 @@ export const REST_MS = 10 * 60_000
 export const RESTING_TICK_MS = 5 * 60_000
 /** How long one rests before a supervising session closes it: its own module did not end it. */
 export const CLOSE_MS = 3 * REST_MS
-/** A session in a turn of its own, or a reading that failed, is read again this soon. */
+/** A session in a turn of its own, a reading that failed, or one whose line waits for its holder's rest, is read again this soon. */
 export const RESTING_RETRY_MS = 60_000
 
 /** A launched session that is not working: since when, what its wait file says, and the live orchestrator whose chain names it. */
@@ -267,7 +267,8 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
   if (await standingDown($, self, () => sessionNameOf($, self))) return RESTING_TICK_MS
   const store = await storeOf($)
   const me = parseSessionRow(await readOr($, `${store}/${sessionKey(self)}`))
-  if (me?.pid && await hostBusy($, me.pid)) return RESTING_RETRY_MS
+  // A holder in a turn closes all the same: only a line that is a prompt of the module's waits for its rest.
+  const busy = Boolean(me?.pid && await hostBusy($, me.pid))
   // A session of no role is read what it launched, and nothing else of the machine.
   const mineOnly = me !== null && me.role === null
   const closedLines: string[] = [...unsaid.get(self) ?? []]
@@ -290,6 +291,10 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
       if (one.orchestrator !== null) await leaveNews($, self, line)
     }
     if (closedLines.length === 0) return RESTING_TICK_MS
+    if (busy) {
+      unsaid.set(self, closedLines)
+      return RESTING_RETRY_MS
+    }
     const taken: unknown = await $.prompt.submit({ text: closedLines.join('\n') })
     if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the line: ${String(taken.drop)}`)
   } catch (err) {
