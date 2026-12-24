@@ -168,7 +168,8 @@ async function launchReviewer($: ImplementHost): Promise<string> {
     if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. It sends this session its verdict and its report when its turn ends, then closes: nothing to wait for or poll here.`
     return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
   }
-  const log = `${top.out}/.git/implement-review.log`
+  // The checkout's own git directory: in a worktree `.git` is a file, and a log under it is never written.
+  const log = `${(await git($, ['rev-parse', '--absolute-git-dir'])).out}/implement-review.log`
   const started = await $.process.run(headlessArgv(prompt, log, title), { cwd: top.out, timeoutMs: 10_000 })
   if (started.exitCode !== 0) return `The headless reviewer did not start (exit ${started.exitCode}): ${lastLine(started.stderr) || 'no output'}.`
   return `Reviewer launched headless (no iTerm launcher here); its report goes to ${log}. Its review record is the ready gate's.`
