@@ -2,7 +2,7 @@
 // The launched sessions that are not working, over a faked $: the store's rows, wait files, chains and host records of
 // one orchestrator's tick, what it closes, and what a launched session's own rest ends.
 import { expect, test } from 'claude-code/testing'
-import { CLOSE_MS, endOwn, ownRest, REST_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick, restSince, sentToEnded } from '../resting.ts'
+import { CLOSE_MS, endOwn, ownRest, REST_MS, RESTING_RETRY_MS, RESTING_TICK_MS, register as registerResting, restingSessions, restingTick, restSince, sentToEnded } from '../resting.ts'
 import { ENDED_KEPT_MS, keepEnded } from '../ended-rest.ts'
 import { deliveredPass, HOLD_MS, register as registerDelivered } from '../delivered.ts'
 import { atRestPastCache } from '../supervision.ts'
@@ -935,6 +935,35 @@ test('a session of no role closes the session it launched that is still at rest 
   // Said with its next prompt, with how its session is taken back: no prompt of the module's wakes it.
   expect(prompts).toEqual([])
   for (const part of ['Fix: mine (session s-mine) rested 720 min and is closed', `until ${new Date(LONG_AGO + 3600_000).toISOString()} the launcher's \`spawn --resume s-mine --dir "/w/clone" --title "Fix: mine"\``]) expect(news('s-me')).toContain(part)
+})
+
+/*
+ * Seen 2026-12-24: « Fable: onglet Réponses », launched by a session of no role, was still open 31 min into its rest. Its
+ * holder's turns ran one into the next on the messages queued for it: its host record read `busy` for an hour, and a
+ * reading by a holder in a turn read nothing. Mutation: `if (me?.pid && await hostBusy($, me.pid)) return RESTING_RETRY_MS`
+ * put back at the head of restingTick: nothing is closed.
+ */
+test('a holder in a turn still closes the session it launched that is at rest past the bound, its line left for its next prompt', async () => {
+  const { dollar, files, prompts, closes, news } = launchedWorld()
+  files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Fable: plugins', status: 'busy', statusUpdatedAt: NOW - 3600_000, cwd: '/w' }))
+  expect(await restingTick(dollar, NOW)).toBe(RESTING_TICK_MS)
+  expect(closes.map(argv => argv.slice(3))).toEqual([['--tty', '/dev/ttys002', '--expect-title', 'Fix: mine']])
+  expect(prompts).toEqual([])
+  expect(news('s-me')).toContain('Fix: mine (session s-mine) rested 720 min and is closed')
+})
+
+// The line of a merged close is a prompt of the module's: a holder in a turn takes none, so it is kept and said once it rests.
+test('the line of a merged close made while its orchestrator is in a turn is kept, and said at the first reading that finds it at rest', async () => {
+  const { dollar, files, prompts, closed } = delivered([{ pr: 17, state: 'MERGED', sha: HEAD }], [17])
+  const mine = (status: string) => files.set(`${SESSIONS}/501.json`, JSON.stringify({ sessionId: 's-me', name: 'Orch: billing', status, statusUpdatedAt: NOW, cwd: '/w/clone' }))
+  mine('busy')
+  expect(await restingTick(dollar, NOW)).toBe(RESTING_RETRY_MS)
+  expect(closed()).toContain('/dev/ttys002')
+  expect(prompts).toEqual([])
+  mine('idle')
+  files.delete(`${DATA}/store/sessions/s-mine`)
+  expect(await restingTick(dollar, NOW + 60_000)).toBe(RESTING_TICK_MS)
+  expect(prompts.at(-1)).toContain('was done on a merged pull request and is closed')
 })
 
 test('a session at rest short of the close bound is not closed by the one that holds it, nor one that waits on something', async () => {
