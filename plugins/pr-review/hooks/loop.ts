@@ -436,9 +436,8 @@ async function plannedPasses($: Host<'tool' | 'process'>, top: { dir: string } |
 async function verdictFor($: Host<'env' | 'process'>, exit: string, repo: string, pr: number, line: string): Promise<string | null> {
   if (!await isOrchestrated($)) return null
   const outcome = verdict(exit)
-  const headRun = await git($, ['rev-parse', 'HEAD'])
-  const head = String(headRun.stdout ?? '').trim()
-  if (!outcome || headRun.exitCode !== 0 || head === '') return null
+  const head = await headOf($, loop.dir)
+  if (!outcome || head === undefined) return null
   const blocking = [...new Set((passFindings(loop.reports) ?? []).filter(isBlocking).map((f) => f.file))]
   return verdictLine({ repo, pr, head, verdict: `review ${outcome.result} (${exit})`, blocking, report: reportPathOf(line.replace(/^record:/, 'report:')) })
 }

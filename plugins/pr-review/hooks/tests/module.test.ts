@@ -1696,12 +1696,14 @@ test('the block request overrides a reviewer prompt that allows prose « no find
 const spawnedEnv = (on: TestOn, value: string) => on('env.get', (_$, e) => ({ value: e.name === 'ORCHESTRATOR_SPAWNED' ? value : undefined }))
 
 test('in a session the orchestrator spawned, the loop ends on the verdict line naming the record', async ($, on) => {
-  const stubs: Stubs = { records: [], prCalls: 0 }
+  const stubs: Stubs = { records: [], prCalls: 0, cwds: [] }
   wireRecord(on, stubs)
   spawnedEnv(on, '1')
   const out = await cleanLoop($)
   const last = String(out.result).split('\n').at(-1)
   expect(last).toBe(`claude-review#12 ${REVIEWED_HEAD.slice(0, 7)} — review pass (clean) — blocking: none — report: ${WRITTEN}`)
+  // The head it names is read in the checkout the loop started in, as the record's.
+  expect(stubs.cwds!.filter((c) => c.startsWith('rev-parse HEAD @ ')).map((c) => c.split(' @ ')[1])).toEqual(['/clone/repo', '/clone/repo'])
 })
 
 test('the verdict line names the files of the blocking findings left', async ($, on) => {
