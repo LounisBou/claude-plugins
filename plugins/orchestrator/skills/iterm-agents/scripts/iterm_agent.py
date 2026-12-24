@@ -469,7 +469,8 @@ def trust_refusal(what, dir_, timeout):
     # What the record says now, read again: a refusal that claimed « does not hold the
     # directory » of a directory it held sent its reader after the wrong cause.
     held = directory_is_trusted(dir_) if os.path.isdir(dir_) else None
-    says = ("holds the directory and its main checkout, so the host asks for another reason: "
+    says = ("holds the directory, its main checkout for a linked worktree, so the host asks for "
+            "another reason: "
             "open the directory once yourself and read its dialog" if held
             else "does not hold the directory, or its main checkout for a linked worktree; pass "
             "--trust for a checkout you prepared, or open the directory once yourself")
@@ -6914,8 +6915,8 @@ def screen_clause(screen, knob="ORCHESTRATOR_MODE_TIMEOUT"):
 
 
 def trust_paths(path):
-    """The directories the host must trust to open `path` without asking: `path` itself and,
-    for a linked git worktree, its main checkout, which is the one the host asks about. Seen
+    """The directories a trust is recorded under for `path`: `path` itself and, for a linked git
+    worktree, its main checkout, which is the one the host asks about and the last here. Seen
     2026-12-24: of twelve review worktrees whose own path the record held, the two the host
     stopped on its trust dialog were the two whose main checkout it did not hold."""
     real = os.path.realpath(path)
@@ -6942,12 +6943,14 @@ def directory_is_trusted(path):
     except Exception:
         return None  # unknown: the record is not readable, so do not claim either way
     projects = data.get("projects") or {}
-    # A linked worktree is trusted with its main checkout (trust_paths).
-    for held in [projects.get(os.path.realpath(path)) or projects.get(path)] + [
-            projects.get(other) for other in trust_paths(path)[1:]]:
-        if held is None or not held.get("hasTrustDialogAccepted"):
-            return False
-    return True
+    # The host keeps a linked worktree's record under its main checkout's path and reads its
+    # trust there alone (trust_paths): the worktree's own path decides nothing. Seen 2026-12-24:
+    # three worktrees a session made beside main checkouts the record held were refused a
+    # reviewer because their own path was not in it.
+    paths = trust_paths(path)
+    held = projects.get(paths[-1]) if len(paths) > 1 else (
+        projects.get(os.path.realpath(path)) or projects.get(path))
+    return bool(held and held.get("hasTrustDialogAccepted"))
 
 
 # The copy of the record kept beside it before a change, replaced by each change.
