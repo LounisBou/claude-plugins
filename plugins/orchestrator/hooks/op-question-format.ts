@@ -42,6 +42,8 @@ export interface OpQuestion {
    */
   readonly answer: { readonly text: string; readonly at: string; readonly from: 'message' | 'text'; readonly head?: number } | null
   readonly withdrawn: { readonly reason: string; readonly at: string } | null
+  /** On an open question: what its session has said since he typed it, written at each step of the turn, `head` as an answer's. */
+  readonly said?: { readonly text: string; readonly at: string; readonly head?: number }
 }
 
 /** The month file a question typed at `at` lives in. */
@@ -129,7 +131,10 @@ export function parseOpQuestion(line: string): OpQuestion | undefined {
     : isRecord(taken) && isText(taken['reason']) && isInstant(taken['at']) ? { reason: taken['reason'], at: taken['at'] } : undefined
   if (answer === undefined || withdrawn === undefined) return undefined
   if ((status === 'answered') !== (answer !== null) || (status === 'withdrawn') !== (withdrawn !== null)) return undefined
-  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn }
+  const told = read['said']
+  const said = status === 'open' && isRecord(told) && isText(told['text']) && isInstant(told['at'])
+    ? { text: told['text'], at: told['at'], ...(isHead(told['head'], told['text']) ? { head: told['head'] } : {}) } : undefined
+  return { v: OPQ_VERSION, id, at, words, excerpt, session, name, role, orchestration, machine, opened_at: opened, status, answer, withdrawn, ...(said === undefined ? {} : { said }) }
 }
 
 /**

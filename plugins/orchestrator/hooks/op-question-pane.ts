@@ -153,12 +153,14 @@ function draw($: Held, e: Parameters<Held['ui']['resolve']>[0], thread: Thread, 
   const block = (entry: OpQuestion): Piece => {
     const isEnded = thread.ended.has(entry.id)
     const open = entry.status === 'open' && !isEnded
-    const state = ' · unanswered'
+    // An open question reads what its session has said so far, as an answer in the making.
+    const told = entry.answer ?? entry.said
+    const state = entry.said === undefined ? ' · unanswered' : ' · réponse en cours'
     const closed = ' · session fermée sans réponse'
-    const answer = listedTables(entry.answer?.text.trim() ?? '')
+    const answer = listedTables(told?.text.trim() ?? '')
     const unfenced = answer.replace(/^```.*$/gm, '')
     // Folded, the step that answers, not the lines the turn said on its way to it.
-    const first = listedTables(entry.answer?.text.slice(entry.answer.head ?? 0).trim() ?? '').replace(/^```.*$/gm, '')
+    const first = listedTables(told?.text.slice(told.head ?? 0).trim() ?? '').replace(/^```.*$/gm, '')
     const short = shortAnswer(first, unfenced)
     const isCut = short.join('\n') !== linesOf(unfenced).join('\n')
     const isUnfolded = isCut && memory.unfolded.has(entry.id)

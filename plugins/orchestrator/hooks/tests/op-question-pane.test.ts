@@ -127,6 +127,22 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(await draw()).not.toContain('the end')
 })
 
+test('an open question shows what its session has said so far, as an answer in the making, and is still counted unanswered', async () => {
+  const files = new Map<string, string>()
+  const { dollar } = world(files)
+  const here = await machineOf(dollar)
+  files.set(MONTH, lines(
+    question('oq-s-1', { machine: here, said: { text: 'Je réponds en fin de tour.', at: '2026-12-03T12:01:00.000Z' } }),
+    question('oq-s-2', { machine: here, at: '2026-12-03T12:10:00.000Z' }),
+  ))
+  files.set(`${ROOT}/store/sessions/s-me`, '{}')
+  const drawn = JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
+  expect(drawn).toContain('Je réponds en fin de tour.')
+  expect(drawn).toContain('réponse en cours')
+  expect(drawn).toContain(' · unanswered')
+  expect(drawn).toContain('Unanswered (2)')
+})
+
 test('folded, an answer of several steps shows the step that answers, not the lines said on the way; unfolded, the whole', async () => {
   const [way, reply, wait] = ['Le contrôle tourne sur ses quatre PR.', '**Renfort** : oui.\nUn agent est lancé.\nIl rend une PR.\nJe la relis.', 'J\'attends sa PR.']
   const text = [way, reply, wait].join('\n\n')
