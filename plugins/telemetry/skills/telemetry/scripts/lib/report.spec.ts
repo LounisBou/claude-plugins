@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { compactionLine, driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
+import { CI_RUNS_READ, ciLine, compactionLine, driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
 
 const WEEK = '2026-11-08'
 const NOW = Date.parse('2026-11-14T12:00:00Z')
@@ -1242,5 +1242,33 @@ test('a night that is not green says how many of its jobs failed and how many ne
     const out = lines(config, { gh })
     assert.equal(out[out.findIndex(l => l.startsWith('6 ')) + 1], '  last scheduled CI on main: acme/tool failure on 2026-11-13 (2 jobs failed, 2 got no runner), red since 2026-11-13')
     assert.equal(asked.filter(a => a[1] === 'view').length, 1)
+  })
+})
+
+test('the line of a repository\'s CI gives its runs, those of pull requests, those cancelled, the median duration and the runs again at one head', () => {
+  const run = (event: string, conclusion: string, minutes: number, headSha: string, workflowName = 'CI') => ({ workflowName, event, conclusion, startedAt: '2026-11-10T10:00:00Z', updatedAt: new Date(Date.parse('2026-11-10T10:00:00Z') + minutes * 60_000).toISOString(), headSha })
+  const listed = [
+    run('pull_request', 'success', 10, 'a'), run('pull_request', 'success', 2, 'a'), run('pull_request', 'cancelled', 1, 'a'),
+    run('pull_request', 'failure', 20, 'b'), run('pull_request', 'success', 30, 'a', 'Harness'), run('push', 'success', 12, 'a'),
+  ]
+  const asked: string[][] = []
+  const gh: Gh = args => {
+    asked.push([...args])
+    return { status: 0, stdout: JSON.stringify(listed), stderr: '' }
+  }
+  assert.equal(ciLine(gh, 'acme/app', '2026-11-08'), '6 runs, 5 of pull requests, 1 cancelled, median 12.0 min, 2 again at one head')
+  assert.deepEqual(asked[0], ['run', 'list', '-R', 'acme/app', '--created', '>=2026-11-08', '--json', 'workflowName,event,conclusion,startedAt,updatedAt,headSha', '--limit', String(CI_RUNS_READ)])
+  // A listing at gh's limit holds the newest only, and says so; an empty one, a failed one and a malformed one say what they are.
+  const full: Gh = () => ({ status: 0, stdout: JSON.stringify(Array.from({ length: CI_RUNS_READ }, () => run('push', 'success', 5, 'a'))), stderr: '' })
+  assert.match(ciLine(full, 'acme/app', '2026-11-08'), /^the newest 1000 runs, 0 of pull requests, 0 cancelled, median 5\.0 min, 0 again at one head$/)
+  assert.equal(ciLine(() => ({ status: 0, stdout: '[]', stderr: '' }), 'acme/app', '2026-11-08'), 'no run')
+  assert.equal(ciLine(() => ({ status: 1, stdout: '', stderr: 'denied\nmore' }), 'acme/app', '2026-11-08'), 'n/a — gh run list failed: denied')
+  assert.equal(ciLine(() => ({ status: 0, stdout: '{}', stderr: '' }), 'acme/app', '2026-11-08'), 'n/a — gh answered something else than a list')
+})
+
+test('the report has a line of CI for each repository the week\'s sessions worked in, the tool\'s included', () => {
+  scratch({ events: [ev('2026-11-10T11:00:00Z', 'session_end', S(1), { project: 'acme/app', cost_usd: 1 })] }, config => {
+    const out = lines(config, { gh: ghFor({ runs: { 'acme/tool': '[]' } }) })
+    assert.deepEqual(out.filter(line => line.startsWith('CI of ')), ['CI of acme/app: n/a — gh run list failed: no access to acme/app', 'CI of acme/tool: no run'])
   })
 })

@@ -605,6 +605,49 @@ function lastNight(gh: Gh, repo: string): string {
   return `${said}${notGreen(gh, repo, last)}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
 }
 
+/** The runs of a repository read for its line of the week: gh lists a thousand at most. */
+export const CI_RUNS_READ = 1000
+
+/**
+ * What a repository's CI ran since `start`, in figures with no threshold: its runs, those of pull requests, those
+ * cancelled, the median duration of those that finished, and the pull request runs past the first of a workflow at one
+ * head (started again with no new commit: a label, a reopening, an undraft). A listing that reaches gh's limit says it
+ * holds the newest only. The detail is the github tool's `ci-cost`.
+ */
+export function ciLine(gh: Gh, repo: string, start: string): string {
+  const r = gh(['run', 'list', '-R', repo, '--created', `>=${start}`, '--json', 'workflowName,event,conclusion,startedAt,updatedAt,headSha', '--limit', String(CI_RUNS_READ)])
+  if (r.status !== 0) return NA(`gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`)
+  let listed: unknown
+  try {
+    listed = JSON.parse(r.stdout)
+  } catch {
+    return NA('gh answered no JSON')
+  }
+  if (!Array.isArray(listed)) return NA('gh answered something else than a list')
+  const runs = listed.map(record)
+  if (runs.length === 0) return 'no run'
+  const ofPulls = runs.filter(x => text(x['event'])?.startsWith('pull_request') === true)
+  const minutes = runs
+    .filter(x => x['conclusion'] === 'success' || x['conclusion'] === 'failure')
+    .map(x => (Date.parse(text(x['updatedAt']) ?? '') - Date.parse(text(x['startedAt']) ?? '')) / 60_000)
+    .filter(m => Number.isFinite(m) && m >= 0)
+  const heads = new Set<string>()
+  let again = 0
+  for (const x of ofPulls) {
+    const key = `${text(x['workflowName']) ?? ''}\n${text(x['headSha']) ?? ''}`
+    if (heads.has(key)) again++
+    else heads.add(key)
+  }
+  const middle = median(minutes)
+  return [
+    `${runs.length >= CI_RUNS_READ ? `the newest ${runs.length} runs` : `${runs.length} runs`}`,
+    `${ofPulls.length} of pull requests`,
+    `${runs.filter(x => x['conclusion'] === 'cancelled').length} cancelled`,
+    middle === undefined ? 'none finished' : `median ${middle.toFixed(1)} min`,
+    `${again} again at one head`,
+  ].join(', ')
+}
+
 /** The JSON a script of the checkout printed, or why there is none. A script that fails with figures still prints them: only a missing or unparsable answer is n/a. */
 function checkJson(input: ReportInput, script: string): Record<string, unknown> | string {
   const r = input.check(input.cwd, script)
@@ -982,6 +1025,8 @@ export function report(input: ReportInput): string[] {
   numbered.splice(6, 0, `  last scheduled CI on main: ${night}`)
   out.push('', ...numbered)
   out.push('', ...driftLines(openers, rows, day => inWindow(day), input.now), compactionLine(turns, session => sessions.get(session)?.role ?? 'other'))
+  // The repositories the week's sessions worked in, the tool's included: what their CI ran.
+  out.push('', ...[...spelt.values()].sort().map(repo => `CI of ${repo}: ${ciLine(input.gh, repo, start)}`))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out
