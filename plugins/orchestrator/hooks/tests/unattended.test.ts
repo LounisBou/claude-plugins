@@ -225,6 +225,9 @@ test('the turn end says both lines, publishes the kind of each pull request, and
   const pending = await declare(waitsOnly.dollar, { kind: 'done' })
   expect(pending.isError).toBe(true)
   expect(pending.result).toContain('Not done: Attend ton geste : acme/app#9 (Ready)')
+  // What the refusal tells to do is what the wait takes: no blocks, which name them is refused.
+  expect(pending.result).toContain('declare an operator wait without blocks')
+  expect((await declare(waitsOnly.dollar, { kind: 'operator', blocks: 'acme/app#9' })).isError).toBe(true)
   expect(pending.result).not.toContain('acme/app#8')
   expect((await declare(waitsOnly.dollar, { kind: 'operator' })).isError).toBe(undefined)
   // The same with one pull request in anomaly: the refusal names it alone.

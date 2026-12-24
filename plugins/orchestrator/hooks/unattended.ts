@@ -353,9 +353,10 @@ export function waitingOnMerge(list: readonly Unattended[]): Unattended[] {
 }
 
 // The refusal of a done while pull requests wait on the operator's merge: merge them where the repository is in
-// auto-merge (the session's own merge, done before it ends), else name them in an operator wait, which needs no `ask`.
+// auto-merge (the session's own merge, done before it ends), else declare an operator wait, which needs no `ask` and no
+// blocks: the module names them in it (wait.ts, MERGES_ONLY).
 export function mergeRefusal(line: string): string {
-  return `Not done: ${line}. Merge each one in a repository in auto-merge; otherwise declare an operator wait whose blocks name them (no \`ask\` is needed for it).`
+  return `Not done: ${line}. Merge each one in a repository in auto-merge; otherwise declare an operator wait without blocks, which the module fills with them (no \`ask\` is needed for it).`
 }
 
 // What the declared wait asks before it takes a done or a deferred: the refusal while a pull request
