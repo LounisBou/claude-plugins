@@ -255,7 +255,6 @@ tests/e2e-data-root.sh              the two roots end to end under scratch direc
 tests/e2e-host.sh                    the live host the pane's test starts
 tests/deck-e2e.ts                    the deck built once from this machine's real state, read-only
 tests/usage-rule.ts                  the deck's usage rule run under node, for the suite to hold to routing.py cost
-tests/row-rule.ts                    the module's row writer run under node, for the suite to hold the launcher's row_write to it
 tests/pull-shell.ts                  the coordinator's ssh reads and writes run by a real login shell (zsh, bash, sh), for the suite to hold the remote command to them
 tests/pane-e2e.sh                    the coordinator's pane answered from the keyboard in a live host, under tmux
 tests/tmux-e2e.sh                    agents as windows of a home session, driven by the launcher on live hosts, under tmux

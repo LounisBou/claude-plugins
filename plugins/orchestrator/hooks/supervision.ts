@@ -683,9 +683,7 @@ async function changeEntry($: Host<'clock' | 'fs' | 'process'>, path: string, ch
 // carries one (the measure handler passes the reading's own time). The
 // measure handler is the only writer of a key: a same-key race is last-writer-wins,
 // at most one measure of freshness. The relay writes its own file (writeWait).
-// The row is written atomically (writeAtomic), its temporary file named and its line
-// spelled as the launcher's row_write does (iterm_agent.py): a reader never meets a
-// row caught mid-write.
+// The row is written atomically (writeAtomic): a reader never meets a row caught mid-write.
 export async function writeSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, patch: Partial<SessionRow>): Promise<void> {
   await onOwnRow(async () => {
     const path = `${await storeOf($)}/${sessionKey(id)}`
