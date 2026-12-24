@@ -132,7 +132,7 @@ test('a session no live orchestrator holds, still at rest past the bound, is clo
   expect(armed).toEqual([RESTING_TICK_MS])
 })
 
-// « Work: x » resumed by the operator himself (`claude --resume`): the launcher made no chain entry for it. Mutation: `&& !one.chained`
+// « Work: x » resumed by the operator himself, with the host's own resume: the launcher made no chain entry for it. Mutation: `&& !one.chained`
 // removed from restingTick: both are closed.
 test('a session named like a worker that no chain names is the operator\'s own: no reading closes it', async () => {
   const { dollar, files, closed } = world()
