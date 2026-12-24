@@ -160,7 +160,7 @@ The file keeps its other keys, compares names in any case, is written whole unde
 | `checks-status` | `pr-checks` | `{"result": SUCCESS\|FAILURE\|PENDING\|NONE, "failed_checks": [...]}`, the verdict `pr-gate` gives as `ci.result` |
 | `open-threads` | `pr-threads` | unresolved threads |
 | `resolved-threads` | `pr-threads` | resolved threads |
-| `resolve-status` | `thread-resolve` | `resolved` or `unresolved` |
+| `resolve-status` | `thread-resolve` | `resolved` |
 | `login` | `auth-check`, any list response | the login, or empty |
 | `pending-review-summary` | `review-pending` | `none`, or `id`, `node_id`, `state`, `comments N` and a `path | line | commit_id` table |
 | `comment-bodies` | `repo-review-comments`, `pr-comments` | the bodies only, separated by `---` |
