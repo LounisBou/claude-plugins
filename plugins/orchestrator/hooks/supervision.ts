@@ -780,20 +780,9 @@ export async function readSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   return (await readStore($)).rows
 }
 
-// The same read, with what the pane traces beside the rows: each file it left out, by its key,
-// with the reason (`dropped`), and the process table it judged them by (`alive`, null when that
+// The same read, with the process table it judged the rows by beside them (`alive`, null when that
 // read failed, and no table at all when no row named a pid and none was read).
-export type StoreRead = { rows: Record<string, SessionRow>; dropped: Map<string, string>; alive: ProcessTable | null | undefined }
-
-// Why a row the read met is no live row: empty, caught mid-write, or stale by the rule above.
-function droppedReason(text: string, row: SessionRow | null, alive: StoreRead['alive']): string {
-  if (text === '') return 'empty'
-  if (!row) return 'unreadable'
-  if (!row.pid) return 'stale, no pid and no measure for an hour'
-  const listed = alive instanceof Map && alive.has(String(row.pid))
-  const where = row.tty ? ` on ${row.tty}` : ''
-  return listed ? `stale pid ${row.pid}: exiting, or no longer${where}` : `stale pid ${row.pid}: not running${where}`
-}
+export type StoreRead = { rows: Record<string, SessionRow>; alive: ProcessTable | null | undefined }
 
 async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<StoreRead> {
   const dir = `${await storeOf($)}/sessions`
@@ -801,7 +790,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   try {
     entries = await $.fs.list(dir)
   } catch {
-    return { rows: {}, dropped: new Map(), alive: undefined }   // no store yet: nothing was ever written
+    return { rows: {}, alive: undefined }   // no store yet: nothing was ever written
   }
   const read: [string, string, SessionRow | null][] = []
   // A temporary file is a row write in flight (writeAtomic): no second row, and removed only once
@@ -817,7 +806,6 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   const argv = livePidsArgv(read.map(([, , row]) => String(row?.pid ?? '')))
   const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : undefined
   const rows: Record<string, SessionRow> = {}
-  const dropped = new Map<string, string>()
   const dead: string[] = []
   // Each row judged dead, with the successor its session learnt: read before the sweep removes it.
   const gone = new Map<string, LearntSuccessor | null>()
@@ -827,7 +815,6 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
       rows[`sessions/${name}`] = row
       continue
     }
-    dropped.set(`sessions/${name}`, droppedReason(text, row, alive))
     if (text === '' || row) {
       // A row with no pid removed for idleness alone is not known dead: its sender may live on,
       // and keeps the successor it learnt for its own later end.
@@ -844,7 +831,7 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   const removed = [...stale, ...(alive !== null ? dead : [])]
   if (removed.length > 0) await $.process.run(removeArgv(...removed), { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => undefined)
   if (alive !== null && gone.size > 0) await sweepGoneSenders($, gone)
-  return { rows, dropped, alive }
+  return { rows, alive }
 }
 
 // The entries a session left open and no session end closed (a killed host, a tab closed with no
