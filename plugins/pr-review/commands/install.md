@@ -5,10 +5,10 @@ disable-model-invocation: true
 ---
 
 Before running it, tell the user in one line: if no GitHub login is found, a browser
-page opens on GitHub; the one-time code is on the clipboard, to paste there and approve.
+page opens on GitHub; the one-time code is printed, to enter there and approve.
 
-Run `${CLAUDE_PLUGIN_ROOT}/install.sh` with a timeout of 600000 ms (the login waits on
-the user), and report its output to the user verbatim.
+Run `${CLAUDE_PLUGIN_ROOT}/install.sh` with a timeout of 600000 ms, and report its output to
+the user verbatim.
 
 When `GH_TOKEN` is not set, the script runs the github plugin's installer, which
 installs `gh` when it is missing and signs in; the token stays in `gh`'s credential
