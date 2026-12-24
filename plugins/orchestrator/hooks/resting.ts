@@ -420,12 +420,13 @@ export async function sentToEnded($: Host<'plugin' | 'env' | 'fs' | 'process' | 
   // A recipient is spelled by its name, with its reference when two sessions carry it.
   const name = to.replace(/ \[[^\]]+\]$/, '').trim()
   if (!refused || name === '') return null
-  const one = await endedNamed($, name, now)
+  const self = await $.session.id()
+  const one = await endedNamed($, name, now, self)
   if (one === null) return null
   await logLine($, 'resting', `a message sent to ${one.name} (session ${one.session}), which ${one.how} at rest: its sender is told how it is taken back`)
   // Another session's, while that session lives; rows that cannot be read leave it that session's.
   const holder = one.holder
-  const held = holder !== null && holder.session !== await $.session.id()
+  const held = holder !== null && holder.session !== self
     && await liveRows($, now).then(rows => rows.some(([session]) => `sessions/${session}` === sessionKey(holder.session)), () => true)
   return endedAnswer(one, now, held)
 }

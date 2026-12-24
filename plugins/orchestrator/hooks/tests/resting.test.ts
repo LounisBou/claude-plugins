@@ -1328,6 +1328,25 @@ test('a send that was delivered, one to another name, one refused by a guard and
   expect(failed.context).toHaveLength(1)
 })
 
+/*
+ * Seen 2026-12-24: two repositories each had a reviewer named « Review: legacy-geosecure-migratio ». A name is one
+ * repository's: its sender is answered about the session it held, whichever ended last. Mutation: `own.length > 0 ? own :
+ * named` turned into `named` in endedNamed: the holder of the first is answered about the other's.
+ */
+test('of two sessions of one name ended at rest, a sender is answered about the one it held', async () => {
+  const { dollar, files } = await endedWorld()
+  files.set(`${DATA}/store/ended-rest/s-twin`, `${JSON.stringify({
+    session: 's-twin', name: 'Work: mine', how: 'ended itself', cwd: '/w/other', holds: 'its tree clean and pushed', since: NOW, at: new Date(NOW + 30_000).toISOString(),
+    holder: { session: 's-other', name: 'Orch: payments' },
+  })}\n`)
+  expect(await sentToEnded(dollar, 'Work: mine', NOBODY, NOW + 60_000)).toContain('spawn --resume s-mine --dir "/w/clone"')
+  dollar.session.id = async () => 's-other'
+  expect(await sentToEnded(dollar, 'Work: mine', NOBODY, NOW + 60_000)).toContain('spawn --resume s-twin --dir "/w/other"')
+  // One that held neither is answered about the last that ended.
+  dollar.session.id = async () => 's-third'
+  expect(await sentToEnded(dollar, 'Work: mine', NOBODY, NOW + 60_000)).toContain('Work: mine (session s-twin)')
+})
+
 // It would be resumed under the sender, in the sender's chain, and no longer under the session that holds its work.
 test('a sender that did not hold the session is told who did, and no command', async () => {
   const made = await endedWorld()
