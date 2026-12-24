@@ -276,6 +276,11 @@ test('the work an answer asks carries who takes it or what it waits on; its aske
   const own = await asked(m)
   const mine = await settle(m.asker, request(own, { work: 'write the runbook' }), AT)
   expect(mine.result).toContain('The work it asks is not recorded')
+  // A to-do written whose message did not reach its asker is recorded, and said so.
+  const deaf = machine({ refuse: 'no such session' })
+  const unsent = await settle(deaf.coordinator, request(await asked(deaf), { text: 'B, and port it', work: 'port the fix to next' }), AT)
+  expect(unsent.result).toContain('Recorded as to-do 1 in the list of')
+  expect(unsent.result).not.toContain('is not recorded')
   expect(mine.result).toContain('who takes it')
   expect(entryOf(m, own).status).toBe('answered')
   expect(m.files.get(todoPath(MODULE, ASKER))).not.toContain('write the runbook')
