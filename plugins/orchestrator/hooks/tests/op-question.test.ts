@@ -350,9 +350,9 @@ test('a question he types is kept by the module, the session told nothing, and t
   expect(stored(files).length).toBe(1)
 })
 
-test('a question he types over a running turn is answered by what the turn says from there on; a turn he interrupts withdraws it', async () => {
+test('a question he types over a running turn is answered by what the turn says from there on', async () => {
   forgetOpQuestions()
-  const { dollar, files, logs } = world({ name: 'Orch: billing' })
+  const { dollar, files } = world({ name: 'Orch: billing' })
   const m = await started(dollar)
   await m.began(dollar)
   await m.step(dollar, 'Je lance les tests.')
@@ -360,12 +360,43 @@ test('a question he types over a running turn is answered by what the turn says 
   await m.step(dollar, 'Je ne le suis pas : la suite tourne.')
   await m.ended(dollar, { reason: 'answer', answer: 'fin' })
   expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Je ne le suis pas : la suite tourne.' } })
-  await m.typed(dollar, 'et maintenant ?')
+})
+
+test('a question he types is never withdrawn by a turn\'s end: a turn cut after lines said on the way hands it on, and the turn that answers records the whole', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs } = world({ name: null })
+  const m = await started(dollar)
+  // His questions over a running turn, each met by a line said on the way; then a message the host cuts the turn for.
   await m.began(dollar)
-  await m.step(dollar, 'Je regarde.')
-  await m.ended(dollar, { reason: 'aborted', answer: 'coupé' })
-  expect(stored(files)[1]).toMatchObject({ status: 'withdrawn', withdrawn: { reason: 'the turn ended without an answer (aborted)' } })
-  expect(logs.some(line => line.includes(`${stored(files)[1]!.id} withdrawn`))).toBe(true)
+  await m.step(dollar, 'Je regarde comment cette PR a été ouverte.')
+  await m.typed(dollar, 'comment on peut faire pour que ça ne soit plus possible ?')
+  await m.step(dollar, 'Je réponds à votre question en fin de tour.')
+  await m.typed(dollar, 'qu\'est-ce qui ouvre les onglets de review là ?')
+  await m.typed(dollar, 'tu peux ouvrir d\'autres agents pour t\'aider')
+  await m.ended(dollar, { reason: 'aborted' })
+  expect(stored(files)).toMatchObject([{ status: 'open', withdrawn: null }, { status: 'open', withdrawn: null }])
+  expect(logs.some(line => line.includes(`${stored(files)[0]!.id} handed to the next turn, ${stored(files)[1]!.id} handed to the next turn`))).toBe(true)
+  // The turn started again is cut too, then one answers: each question holds what was said since he typed it.
+  await m.began(dollar)
+  await m.step(dollar, 'Je lis le journal.')
+  await m.ended(dollar, { reason: 'aborted' })
+  await m.began(dollar)
+  await m.step(dollar, 'Les deux onglets ont été ouverts par la commande.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)).toMatchObject([
+    { status: 'answered', answer: { text: 'Je réponds à votre question en fin de tour.\n\nJe lis le journal.\n\nLes deux onglets ont été ouverts par la commande.' } },
+    { status: 'answered', answer: { text: 'Je lis le journal.\n\nLes deux onglets ont été ouverts par la commande.' } },
+  ])
+  // Typed after the turn's last word: that turn ends on an answer that is not its own, and the next one answers it.
+  await m.began(dollar)
+  await m.step(dollar, 'Terminé.')
+  await m.typed(dollar, 'et la suite ?')
+  await m.ended(dollar, { reason: 'answer', answer: 'Terminé.' })
+  expect(stored(files)[2]).toMatchObject({ status: 'open', withdrawn: null })
+  await m.began(dollar)
+  await m.step(dollar, 'La suite est la relecture.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[2]).toMatchObject({ status: 'answered', answer: { text: 'La suite est la relecture.' } })
 })
 
 test('a question whose turn the host cuts before a word, for the message he sends next, is answered by the turn started again', async () => {

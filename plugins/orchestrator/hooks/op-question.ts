@@ -32,9 +32,10 @@ export const questionPrompt = (id: string, words: string): string =>
 
 /**
  * A question and the month file that holds it. `from`: the steps of the running turn already said when he typed it,
- * which are no part of its answer. `typed`: kept from a message he typed, not from his command.
+ * which are no part of its answer. `typed`: kept from a message he typed, not from his command. `heard`: what the turns
+ * that ended without answering it said since he typed it, the head of its answer.
  */
-type Asked = { readonly id: string; readonly path: string; readonly from?: number; readonly typed?: true }
+type Asked = { readonly id: string; readonly path: string; readonly from?: number; readonly typed?: true; readonly heard?: readonly string[] }
 
 /** The questions handed to the session that no turn took yet, by session. */
 const asked = new Map<string, Asked[]>()
@@ -202,11 +203,12 @@ export function turnStarted(sessionId: string): void {
 
 /**
  * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at), else its
- * final text; none when it was interrupted. A question kept from a message he typed is then withdrawn when the turn
- * had spoken since, where his command's stays open: he interrupted the turn himself, and types again. A turn cut before
- * it said a word since his question hands it to the next one: the host cuts and starts the turn again when he sends a
- * second message right after the first (his question of 2026-12-24T13:06:40Z, withdrawn two seconds later as the URL
- * he sent next restarted the turn that then answered it). A turn whose start was not heard owes what waited for one.
+ * final text; none when it was interrupted, and his command's question then stays open. A question kept from a message
+ * he typed is never withdrawn by a turn's end: a turn that ends with no answer to it hands it to the next one with what
+ * was said since, and the turn that answers records the whole. The host cuts the running turn and starts another when
+ * he sends a message it cannot hand to that turn: six of his twelve questions of 2026-12-24 were withdrawn that way,
+ * five of them at 13:22:22Z after lines said on the way, and the turn started next answered them a minute later, to no
+ * question. A turn whose start was not heard owes what waited for one.
  */
 export async function answerFromTurn($: Held, e: { readonly reason?: string; readonly answer?: string }): Promise<void> {
   const sessionId = await $.session.id()
@@ -218,20 +220,17 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   said.delete(sessionId)
   pending.delete(sessionId)
   if (owed.length === 0) return
-  const textFor = (one: Asked): string => (steps.length > 0 ? steps.slice(one.from ?? 0).join('\n\n') : e.answer ?? '')
   const at = (await nowOf($)).toISOString()
   const left: string[] = []
   for (const one of owed) {
-    const whole = textFor(one)
+    const since = [...(one.heard ?? []), ...steps.slice(one.from ?? 0)]
+    const whole = (since.length > 0 || steps.length > 0 ? since : [e.answer ?? '']).join('\n\n')
     try {
       if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
-      else if (one.typed && e.reason !== 'answer' && steps.length <= (one.from ?? 0)) {
+      else if (one.typed) {
         left.push(`${one.id} handed to the next turn`)
-        upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true }])
-      } else {
-        left.push(`${one.id} ${one.typed ? 'withdrawn' : 'left open'}`)
-        if (one.typed) await close($, one, entry => ({ ...entry, status: 'withdrawn', withdrawn: { reason: `the turn ended without an answer (${e.reason ?? 'no reason'})`, at } }))
-      }
+        upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true, heard: since }])
+      } else left.push(`${one.id} left open`)
     } catch (err) {
       await logLine($, 'op-question', `answer of ${one.id} not recorded: ${messageOf(err)}`)
     }
