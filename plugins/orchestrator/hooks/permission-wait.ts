@@ -207,10 +207,8 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
       if (!signal.aborted) void push($, memory, dialog, `${self.name} waits on a permission dialog: ${dialogWhat(dialog)}`).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))
       // Its row waits on them too, so its orchestrator's pane and the coordinator's show the worker's name and the command.
       if (!signal.aborted) void hold($, memory, dialog, self.name, self.pid).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))
-      let due = true
       $.clock.after(NOTICE_TTL_MS, () => {
-        if (!due || !memory.open.includes(dialog)) return
-        due = false
+        if (!memory.open.includes(dialog)) return
         // Reminded, forgotten: a call whose end the module missed holds no later request of the same arguments.
         memory.open = memory.open.filter(d => d !== dialog)
         void tell($, memory, dialog, bound, true).catch(err => logLine($, 'supervision', `permission: ${messageOf(err)}`))

@@ -3746,9 +3746,6 @@ class TmuxTerminal(Terminal):
                 break
         return anchor, ({e["tab_id"] for e in entries if gone(e)} if len(kept) != len(entries) else None)
 
-    def chain_anchor(self, own):
-        return self.chain_state(own)[0]
-
     def create(self, command, title, place, chain, made):
         # Named with -n: unnamed, tmux renames the window after the program it runs, which
         # reads the host's version number. -d: the operator's window stays the current one.
