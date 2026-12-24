@@ -294,7 +294,13 @@ already makes, with each other one the dispatch record entrusts to it, and write
 ⏹ when all are merged or closed, and moves a delivery between ⧖ and ✓ by the
 `Ready` label of its open ones.
 
-Outside a home session a worker is an iTerm2 tab, and the orchestrator's tab
+A session in no home session (one with no role, in a plain tab) gets one tmux server for
+the agents it launches, shown by a single tab right of its own, « Agents: <its name> »: the
+first agent starts it in window 0 and each later one is a window after it, under the same tab
+bar. The launching session stays in its own tab. The server and its tab end with its last agent,
+and closing the tab ends every agent in it; they outlive the session that launched them.
+
+From a plain shell, or on a machine with no tmux, a worker is an iTerm2 tab, and the orchestrator's tab
 sits immediately left of its implementer's tab. `--right-of self` resolves the calling session's own tty from the process tree.
 `--left-of <tty>` covers the mirror case, and `move` repairs the layout after
 the fact.
