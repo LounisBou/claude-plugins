@@ -13,7 +13,8 @@ import { ROUND_DIR } from '../core/orchestration.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary } from '../core/store-io.ts'
 import { checkoutWork, closeAgent, closeFacts, cwdOf, workText, writeCost, type ToClose } from './close-agent.ts'
-import { keepClosed, RESUMABLE_MS } from './closed-delivery.ts'
+import { keepClosed } from './closed-delivery.ts'
+import { endedAnswer, endedNamed, forgetEnded, keepEnded, resumeText } from './ended-rest.ts'
 import { beatReload, newsPath, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
@@ -233,10 +234,6 @@ async function leaveNews($: Held, session: string, line: string): Promise<void> 
   if (!held.includes(line)) await writeAtomic($, path, [...held, line].join('\n'))
 }
 
-// How a session closed at rest is taken back, as its line says it: the launcher resumes a conversation that spoke within the hour.
-const resumeText = (one: Resting, cwd: string | undefined): string =>
-  `until ${new Date(one.since + RESUMABLE_MS).toISOString()} the launcher's \`spawn --resume ${one.session} --dir "${cwd ?? '<its checkout>'}" --title "${one.name}"\` takes it back, past that a fresh agent`
-
 // The rests a close was refused for, each logged once.
 const refused = new Set<string>()
 
@@ -250,7 +247,11 @@ async function closeRested($: Held, one: Resting, now: number): Promise<string |
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
   const done = facts.kind === 'close' ? await closeAgent($, target) : { closed: false, why: facts.why }
-  if (done.closed) return `[module] ${one.name} (session ${one.session}) rested ${Math.floor((now - one.since) / 60_000)} min and is closed; ${resumeText(one, cwd)}.${done.why === null ? '' : ` (${done.why})`}`
+  if (done.closed) {
+    const ended = { session: one.session, name: one.name, how: 'was closed' as const, cwd: cwd ?? null, holds: 'its tree clean and pushed', since: one.since, at: new Date(now).toISOString(), holder: one.orchestrator }
+    await keepEnded($, ended).catch((err: unknown) => logLine($, 'resting', `${one.name} closed at rest, its record not kept: ${messageOf(err)}`))
+    return `[module] ${one.name} (session ${one.session}) rested ${Math.floor((now - one.since) / 60_000)} min and is closed; ${resumeText(ended)}.${done.why === null ? '' : ` (${done.why})`}`
+  }
   const mark = `${one.session} ${one.since}`
   if (!refused.has(mark)) await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) at rest past the bound not closed: ${done.why ?? 'no reason given'}`)
   refused.add(mark)
@@ -336,18 +337,21 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<bool
       return cost === undefined ? null : writeCost($, cost, one.session)
     })().catch((err: unknown) => `its cost not recorded: ${messageOf(err)}`)
     const cwd = await cwdOf($, one.session)
-    const work = holder === null || cwd === undefined ? null : await checkoutWork($, cwd)
+    const work = cwd === undefined ? null : await checkoutWork($, cwd)
     // What came in while the cost and the checkout were read is a turn: its end reads the rest anew.
     const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(one.session)}`))
     if (!me?.pid || await hostBusy($, me.pid)) return false
+    const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
+    // Kept for whoever writes to it next: the line below is read once.
+    const ended = { session: one.session, name: one.name, how: 'ended itself' as const, cwd: cwd ?? null, holds, since: one.since, at: new Date(now).toISOString(), holder }
+    await keepEnded($, ended).catch((err: unknown) => logLine($, 'resting', `${one.name} ends itself at rest, its record not kept: ${messageOf(err)}`))
     if (holder !== null) {
       const status = one.waiting === null ? 'no status line' : `${one.waiting}${one.blocks === null || one.blocks === one.waiting ? '' : `: ${one.blocks.slice(0, 200)}`}`
-      const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
       // A delivery recorded stands as one closed on it does (closed-delivery.ts): its pull request is attended while it is resumed.
       const delivery = one.delivered ?? one.lapsed
       const orchestration = orchestrationOf(holder.name)
       if (delivery !== null && orchestration !== null) await keepClosed($, { session: one.session, agent: one.name, orchestration, ...delivery, at: new Date(now).toISOString() })
-      await leaveNews($, holder.session, `[module] ${one.name} (session ${one.session}) rested ${rested} min with nothing of its own running (${status}) and ended itself, ${holds}; ${resumeText(one, cwd)}.${unwritten === null ? '' : ` (${unwritten})`}`)
+      await leaveNews($, holder.session, `[module] ${one.name} (session ${one.session}) rested ${rested} min with nothing of its own running (${status}) and ended itself, ${holds}; ${resumeText(ended)}.${unwritten === null ? '' : ` (${unwritten})`}`)
     }
   } catch (err) {
     await logLine($, 'resting', `${one.name} on ${one.tty} (session ${one.session}) at rest does not end itself, its line not left: ${messageOf(err)}`)
@@ -389,6 +393,33 @@ async function armLaunched($: Ending, own: Own): Promise<void> {
   } catch (err) {
     await logLine($, 'resting', `own rest not armed: ${messageOf(err)}`)
   }
+}
+
+// The lines a tool's answer already carries for the model.
+const contextOf = (out: object): string[] => {
+  const context = (out as { context?: unknown }).context
+  return Array.isArray(context) ? context.filter((line): line is string => typeof line === 'string') : []
+}
+
+/**
+ * What completes a send's answer: the send was not delivered (the tool's `success: false`, or an error) and its recipient
+ * names a session that ended at rest. Null otherwise. Logged, each: how often a session ended at rest is written to.
+ */
+export async function sentToEnded($: Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>, to: string, out: unknown, now: number): Promise<string | null> {
+  if (typeof out !== 'object' || out === null) return null
+  const answer = out as { result?: unknown; isError?: unknown }
+  const refused = answer.isError === true || (typeof answer.result === 'object' && answer.result !== null && (answer.result as { success?: unknown }).success === false)
+  // A recipient is spelled by its name, with its reference when two sessions carry it.
+  const name = to.replace(/ \[[^\]]+\]$/, '').trim()
+  if (!refused || name === '') return null
+  const one = await endedNamed($, name, now)
+  if (one === null) return null
+  await logLine($, 'resting', `a message sent to ${one.name} (session ${one.session}), which ${one.how} at rest: its sender is told how it is taken back`)
+  // Another session's, while that session lives; rows that cannot be read leave it that session's.
+  const holder = one.holder
+  const held = holder !== null && holder.session !== await $.session.id()
+    && await liveRows($, now).then(rows => rows.some(([session]) => `sessions/${session}` === sessionKey(holder.session)), () => true)
+  return endedAnswer(one, now, held)
 }
 
 /** The one timer armed, and the session it was armed for. */
@@ -453,7 +484,7 @@ async function armSupervisor($: Beating, memory: Arming): Promise<void> {
   }
 }
 
-export function register(on: On<Beating>): void {
+export function register(on: On<Beating>, now: () => number = Date.now): void {
   const memory: Arming = { armed: null }
   const own: Own = { inFlight: null, armed: null }
   // What the stop lists still running is the turn's: a turn that starts forgets the last one's.
@@ -471,7 +502,32 @@ export function register(on: On<Beating>): void {
     await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
+  /*
+   * A message sent to a name nobody carries: when a session of that name ended at rest, the host's answer is completed with
+   * what happened to it and how it is taken back. The answer itself is the host's, untouched.
+   */
+  on('tool.call', { tool: 'SendMessage' }, async ($, e, next) => {
+    const out = await next(e)
+    if (e.agentId) return out
+    try {
+      const said = await sentToEnded($, String(e['to'] ?? ''), out, now())
+      if (said !== null && typeof out === 'object' && out !== null) return { ...out, context: [...contextOf(out), said] }
+    } catch (err) {
+      await logLine($, 'resting', `a send to a session ended at rest not completed: ${messageOf(err)}`)
+    }
+    return out
+  }).catch(async ($, e, next) => {
+    await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
+    return next(e)
+  })
   on('session.start', {}, async ($, e, next) => {
+    // A session that ended at rest and runs again: its record is no more.
+    try {
+      const sessionId = await $.session.id()
+      if (await forgetEnded($, sessionId)) await logLine($, 'resting', `session ${sessionId} ended at rest is taken back`)
+    } catch (err) {
+      await logLine($, 'resting', `the record of a rest ended not removed: ${messageOf(err)}`)
+    }
     await armSupervisor($, memory)
     await armLaunched($, own)
     return next(e)
