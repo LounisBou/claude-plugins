@@ -777,6 +777,43 @@ check_status "pr-get with no resolvable branch exits 1" 1 \
 out=$(sh -c "cd '$WORK/norepo' && env GH_FIXTURES='$F2' GH_TOKEN=x GH_REPO=acme/thing python3 '$GHDIR/gh.py' pr-get" 2>&1)
 check "unresolvable branch has no traceback" "0" "$(printf '%s' "$out" | grep -cE 'Traceback|^[A-Za-z]*Error:')"
 
+# A detached HEAD has no branch either: git names none, and the commands say so, as outside a checkout.
+DETACHED="$WORK/detached"; git init -q -b main "$DETACHED"
+git -C "$DETACHED" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+git -C "$DETACHED" checkout -q --detach
+detached() { sh -c "cd '$DETACHED' && env GH_FIXTURES='$F2' GH_TOKEN=x GH_REPO=acme/thing python3 '$GHDIR/gh.py' \"\$@\"" sh "$@" 2>&1; }
+check "pr-get on a detached HEAD asks for the branch" "error: cannot determine the branch; pass --branch" "$(detached pr-get)"
+check "pr-create on a detached HEAD asks for the head" "error: cannot determine the head branch; pass --head" \
+  "$(detached pr-create --title 'fix: one')"
+
+# A connection that fails is one error line and the exit code of an API failure, never a traceback.
+unreached() {
+  env GH_FIXTURES="$F2" GH_TOKEN=x GH_REPO=acme/thing python3 -c "
+import sys, urllib.error
+sys.path.insert(0, sys.argv[1])
+import gh
+from ghlib import http
+def call(*a, **kw):
+    raise urllib.error.URLError('[Errno 8] nodename nor servname provided, or not known')
+http._call = call
+sys.exit(gh.main(sys.argv[2:]))
+" "$GHDIR" "$@"
+}
+check "a command GitHub cannot be reached for says so in one line and exits 3" \
+  "error: GitHub could not be reached: [Errno 8] nodename nor servname provided, or not known|3" \
+  "$(out=$(unreached pr-status 7 2>&1); echo "$out|$?")"
+check "the light CI GitHub cannot be reached for says so in one line and exits 1" \
+  "error: cannot read acme/thing#12: <urlopen error [Errno 8] nodename nor servname provided, or not known>|1" \
+  "$(out=$(env GH_TOKEN=x python3 -c "
+import sys, urllib.error
+sys.path.insert(0, sys.argv[1])
+import light_ci
+def rest(*a, **kw):
+    raise urllib.error.URLError('[Errno 8] nodename nor servname provided, or not known')
+light_ci.http.rest = rest
+sys.exit(light_ci.main(['run', '--pr', '12', '--repo', 'acme/thing']))
+" "$GHDIR" 2>&1); echo "$out|$?")"
+
 printf '%s' '{"number":7,"state":"closed","merged":true}' > "$F2/GET_repos_acme_thing_pulls_7.json"
 check "pr-status reports merged" "merged" "$(gh pr-status 7 --format pr-merge-status)"
 

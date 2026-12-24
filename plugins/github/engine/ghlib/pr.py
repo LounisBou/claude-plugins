@@ -17,7 +17,7 @@ from . import attribution, bodies, cache, errors, fmt, forge, http, meta, relate
 
 def _current_branch():
     return subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False
+        ["git", "branch", "--show-current"], capture_output=True, text=True, check=False
     ).stdout.strip()
 
 
