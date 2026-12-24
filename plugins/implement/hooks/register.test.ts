@@ -282,8 +282,9 @@ const LAUNCHER = '/cache/orchestrator/0.60.0/skills/iterm-agents/scripts/iterm-a
 
 // A machine: its system, its install record, whether the launcher exists, what it answers.
 function machine(on: TestOn, m: { system: string; record?: string; launcher?: boolean; spawn?: { exitCode: number; stdout: string; stderr: string }; branch?: string }) {
-  const runs: string[][] & { launcherTimeout?: number | undefined } = []
+  const runs: string[][] & { launcherTimeout?: number | undefined; launcherEnv?: Record<string, string> | undefined } = []
   const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '' } })
+  on('session.id', () => ({ value: 'session-1' }))
   on('env.get', (_$, e) => ({ value: { HOME: '/home/op' }[e.name] }))
   on('fs.read', (_$, e) => (e.path === '/home/op/.claude/plugins/installed_plugins.json' && m.record !== undefined ? { value: m.record } : { deny: 'ENOENT' }))
   on('fs.exists', (_$, e) => ({ value: m.launcher === true && e.path === LAUNCHER }))
@@ -294,6 +295,7 @@ function machine(on: TestOn, m: { system: string; record?: string; launcher?: bo
     if (args === 'git rev-parse --show-toplevel') return ok('/work')
     if (args === 'uname -s') return ok(m.system)
     if (e.argv[0] === LAUNCHER) runs.launcherTimeout = e.init?.timeoutMs
+    if (e.argv[0] === LAUNCHER) runs.launcherEnv = e.init?.env
     if (e.argv[0] === LAUNCHER) return { value: m.spawn ?? { exitCode: 0, stdout: 'spawned\n/dev/ttys004', stderr: '' } }
     return ok()
   })
@@ -309,6 +311,9 @@ test('on macOS with the orchestrator, the reviewer opens in iTerm through its la
   expect(spawn.slice(0, 6)).toEqual([LAUNCHER, 'spawn', '--dir', '/work', '--title', 'Review: demo'])
   expect(spawn[7]).toContain('mcp__orchestrator__review')
   expect(spawn.slice(-2)).toEqual(['--keep-tool', 'mcp__orchestrator__review'])
+  // No orchestrator names its model: it runs on the asking session's, which the launcher finds by this id.
+  expect(spawn).toContain('--inherit-model')
+  expect(runs.launcherEnv).toEqual({ CLAUDE_CODE_SESSION_ID: 'session-1' })
   expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
 })
 
