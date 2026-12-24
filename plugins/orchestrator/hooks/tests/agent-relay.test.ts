@@ -599,6 +599,31 @@ test('the orchestrator comes from the chain, never from the text', async () => {
   expect(lone.logged.some(l => l.includes('relay: no orchestrator found for Agent: belt-p3'))).toBe(true)
 })
 
+// Seen 2026-12-24: the review sessions of geonative-api#2106, launched by a session of no role, 13 turn ends that waited
+// on their own readers, each tried up to five times: 53 lines « no orchestrator found », four « the turn end is not sent ».
+test('a session a live session that is no orchestrator launched sends nothing, and no try follows', async () => {
+  const chains = mounted()
+  const launched = (role: string | null, name: string) => {
+    const fx = fake({ chain: false, name: 'Review: awaiting-communication-st' })
+    fx.files.set(`${STATE}/store/sessions/s-asker`, JSON.stringify({
+      role, name, tty: '/dev/ttys012', chain_owner: 'ASKER-TAB', repo: null,
+      context_percent: 5, context_tokens: 50000, window: 1000000, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
+    }) + '\n')
+    fx.files.set(`${STATE}/chains/ttys012.jsonl`, JSON.stringify({ tab_id: 'tab-r', tty: '/dev/ttys005', owner: 'ASKER-TAB' }) + '\n')
+    return fx
+  }
+  const fx = launched(null, 'Migration PTI')
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('The readers still run.\nstatus: blocked — the four readers'))
+  expect(fx.sent).toEqual([])
+  expect(fx.logged.filter(l => l.includes('no orchestrator found') || l.includes('try 1 of'))).toEqual([])
+  expect(fx.logged.some(l => l.includes('relay: Review: awaiting-communication-st sends nothing: Migration PTI launched it, which is no orchestrator'))).toBe(true)
+  // The chain names its tty under another tab's owner (a tty is recycled): nobody known launched it, and the reason is tried again.
+  const recycled = launched(null, 'Migration PTI')
+  recycled.files.set(`${STATE}/chains/ttys012.jsonl`, JSON.stringify({ tab_id: 'tab-r', tty: '/dev/ttys005', owner: 'ANOTHER-TAB' }) + '\n')
+  await drive(chains, 'turn.complete', recycled.dollar, turnEnd('The readers still run.\nstatus: blocked — the four readers'))
+  expect(recycled.logged.some(l => l.includes('relay: no orchestrator found for Review: awaiting-communication-st'))).toBe(true)
+})
+
 // A chain outlives its owner's tab: an orchestrator relaunched without a successor's hand-over
 // leaves its agents in a chain nobody live owns. The relay then goes to the orchestrator the
 // launch recorded, by its name without its reference, and the log says which path it took.

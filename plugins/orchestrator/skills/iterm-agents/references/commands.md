@@ -69,8 +69,8 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # the predecessor's gate: it carries one only if the option is given. `rotate` forwards it.
     # --keep-tool <name> / --drop-tool <name>: the session's tools are CHOSEN too (§65). Every
     # launched session is started with `--disallowedTools` naming the tools no session has
-    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; a `Work:` title also loses the four
-    # only an orchestrator calls (mcp__orchestrator__review, supervision, settle,
+    # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; a `Work:` title also loses the three
+    # only an orchestrator calls (mcp__orchestrator__review, supervision,
     # declare_wait) and what an implementer never calls (AskUserQuestion, mcp__cloudflare,
     # mcp__bugs-bot, mcp__pr-review); an `Orch:` title also loses the
     # servers it never calls (mcp__cloudflare, mcp__bugs-bot, mcp__norms, mcp__implement, mcp__pr-review)

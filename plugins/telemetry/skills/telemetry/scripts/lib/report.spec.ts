@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { CI_RUNS_READ, ciLine, compactionLine, driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
+import { CI_EVENT_PAGES, CI_RUNS_READ, CI_WORKFLOWS, ciLines, compactionLine, driftLines, parseOptions, report, type Check, type Gh, type ReportInput } from './report.ts'
 
 const WEEK = '2026-11-08'
 const NOW = Date.parse('2026-11-14T12:00:00Z')
@@ -1245,25 +1245,94 @@ test('a night that is not green says how many of its jobs failed and how many ne
   })
 })
 
-test('the line of a repository\'s CI gives its runs, those of pull requests, those cancelled, the median duration and the runs again at one head', () => {
-  const run = (event: string, conclusion: string, minutes: number, headSha: string, workflowName = 'CI') => ({ workflowName, event, conclusion, startedAt: '2026-11-10T10:00:00Z', updatedAt: new Date(Date.parse('2026-11-10T10:00:00Z') + minutes * 60_000).toISOString(), headSha })
-  const listed = [
-    run('pull_request', 'success', 10, 'a'), run('pull_request', 'success', 2, 'a'), run('pull_request', 'cancelled', 1, 'a'),
-    run('pull_request', 'failure', 20, 'b'), run('pull_request', 'success', 30, 'a', 'Harness'), run('push', 'success', 12, 'a'),
-  ]
-  const asked: string[][] = []
-  const gh: Gh = args => {
+/** A run as `gh run list` gives it: created `at` (hh:mm:ss of 2026-11-10), lasting `minutes`. */
+const ciRun = (event: string, conclusion: string, minutes: number, headSha: string, workflowName = 'CI', at = '10:00:00', headBranch = `b-${headSha}`): Record<string, unknown> =>
+  ({ workflowName, event, conclusion, createdAt: `2026-11-10T${at}Z`, startedAt: `2026-11-10T${at}Z`, updatedAt: new Date(Date.parse(`2026-11-10T${at}Z`) + minutes * 60_000).toISOString(), headSha, headBranch })
+/** Stands in for gh over one repository: its runs by `--created` span, its pull requests, its pages of issue events; `asked` keeps each call. */
+function ciGh(answers: { runs: (created: string) => unknown; pulls?: unknown; events?: (page: number) => unknown }, asked: string[][] = []): Gh {
+  return args => {
     asked.push([...args])
-    return { status: 0, stdout: JSON.stringify(listed), stderr: '' }
+    const answer = args[0] === 'run' ? answers.runs(args[args.indexOf('--created') + 1] ?? '') : args[0] === 'pr' ? answers.pulls : answers.events?.(Number(/page=(\d+)$/.exec(args[1] ?? '')?.[1]))
+    return answer === undefined ? { status: 1, stdout: '', stderr: 'denied\nmore' } : { status: 0, stdout: JSON.stringify(answer), stderr: '' }
   }
-  assert.equal(ciLine(gh, 'acme/app', '2026-11-08'), '6 runs, 5 of pull requests, 1 cancelled, median 12.0 min, 2 again at one head')
-  assert.deepEqual(asked[0], ['run', 'list', '-R', 'acme/app', '--created', '>=2026-11-08', '--json', 'workflowName,event,conclusion,startedAt,updatedAt,headSha', '--limit', String(CI_RUNS_READ)])
-  // A listing at gh's limit holds the newest only, and says so; an empty one, a failed one and a malformed one say what they are.
-  const full: Gh = () => ({ status: 0, stdout: JSON.stringify(Array.from({ length: CI_RUNS_READ }, () => run('push', 'success', 5, 'a'))), stderr: '' })
-  assert.match(ciLine(full, 'acme/app', '2026-11-08'), /^the newest 1000 runs, 0 of pull requests, 0 cancelled, median 5\.0 min, 0 again at one head$/)
-  assert.equal(ciLine(() => ({ status: 0, stdout: '[]', stderr: '' }), 'acme/app', '2026-11-08'), 'no run')
-  assert.equal(ciLine(() => ({ status: 1, stdout: '', stderr: 'denied\nmore' }), 'acme/app', '2026-11-08'), 'n/a — gh run list failed: denied')
-  assert.equal(ciLine(() => ({ status: 0, stdout: '{}', stderr: '' }), 'acme/app', '2026-11-08'), 'n/a — gh answered something else than a list')
+}
+const ciEvent = (at: string, pr: number, event: string, label?: string): Record<string, unknown> => ({ at: `2026-11-10T${at}Z`, pr, event, label: label ?? null })
+const ciPull = (number: number, headRefName: string, at = '09:00:00'): Record<string, unknown> => ({ number, headRefName, createdAt: `2026-11-10T${at}Z` })
+
+test('the lines of a repository\'s CI give its totals, then each workflow, the heaviest first, with what started its runs again at one head', () => {
+  const listed = [
+    // Head a of pull request 1: its push, then a Ready put over a Not Ready (two events, a run each), then a run nothing explains.
+    ciRun('pull_request', 'success', 10, 'a'), ciRun('pull_request', 'success', 2, 'a', 'CI', '10:20:01'), ciRun('pull_request', 'cancelled', 1, 'a', 'CI', '10:20:02'), ciRun('pull_request', 'success', 4, 'a', 'CI', '11:00:00'),
+    // Head b of pull request 2: skipped as a draft, run on leaving it.
+    ciRun('pull_request', 'skipped', 0, 'b', 'CI', '10:05:00'), ciRun('pull_request', 'failure', 20, 'b', 'CI', '10:30:02'),
+    // The other workflow runs on a label put, not on one taken off.
+    ciRun('pull_request', 'success', 30, 'a', 'Harness'), ciRun('pull_request', 'success', 5, 'a', 'Harness', '10:20:01'), ciRun('push', 'success', 12, 'a'),
+  ]
+  const events = [ciEvent('10:30:00', 2, 'ready_for_review'), ciEvent('10:20:00', 1, 'unlabeled', 'Not Ready'), ciEvent('10:20:00', 1, 'labeled', 'Ready'), ciEvent('10:20:00', 9, 'labeled', 'Ready')]
+  const asked: string[][] = []
+  const gh = ciGh({ runs: () => listed, pulls: [ciPull(1, 'b-a'), ciPull(2, 'b-b')], events: () => ({ n: events.length, oldest: '2026-11-10T10:20:00Z', kept: events }) }, asked)
+  assert.deepEqual(ciLines(gh, 'acme/app', '2026-11-08', '2026-11-14'), [
+    '9 runs, 8 of pull requests, 1 cancelled, median 10.0 min, 5 again at one head',
+    '  CI: 7 runs, 49 min; 4 again at one head, 27 min: 2 by a label, 3 min (Not Ready 1, Ready 1); 1 leaving draft, 20 min; 1 other, 4 min',
+    '  Harness: 2 runs, 35 min; 1 again at one head, 5 min: 1 by a label, 5 min (Ready 1)',
+  ])
+  assert.deepEqual(asked.map(a => a.slice(0, 2).join(' ')), ['run list', 'pr list', 'api repos/acme/app/issues/events?per_page=100&page=1'])
+  assert.deepEqual(asked[0]?.slice(2, 6), ['-R', 'acme/app', '--created', '2026-11-08..2026-11-14'])
+})
+
+test('a run again at one head is a label\'s only when no other event of its pull request explains it', () => {
+  // Pull request 3 opens at a head pull request 1 already ran, a label put the same second: the workflow ran on the opening.
+  const listed = [ciRun('pull_request', 'success', 10, 'a', 'CI', '10:00:00', 'main-to-prod'), ciRun('pull_request', 'success', 8, 'a', 'CI', '12:00:01', 'back-merge')]
+  const gh = ciGh({ runs: () => listed, pulls: [ciPull(1, 'main-to-prod'), ciPull(3, 'back-merge', '12:00:00')], events: () => ({ n: 1, oldest: '2026-11-10T12:00:00Z', kept: [ciEvent('12:00:00', 3, 'labeled', 'Not Ready')] }) })
+  assert.deepEqual(ciLines(gh, 'acme/app', '2026-11-08', '2026-11-14').slice(1), ['  CI: 2 runs, 18 min; 1 again at one head, 8 min: 1 opened, 8 min'])
+  // A workflow that runs on leaving draft and on closing (GeoSecureBeltFirmware#130): Ready put, draft left, merged 20 s later.
+  // The run of the closing is the closing's, not the label's that stands 29 s before it.
+  const merged = [ciRun('pull_request_target', 'success', 1, 'c', 'Docs', '16:01:46'), ciRun('pull_request_target', 'success', 1, 'c', 'Docs', '16:02:05')]
+  const sequence = [ciEvent('16:02:00', 5, 'closed'), ciEvent('16:01:40', 5, 'ready_for_review'), ciEvent('16:01:37', 5, 'unlabeled', 'Not Ready'), ciEvent('16:01:36', 5, 'labeled', 'Ready')]
+  const docs = ciGh({ runs: () => merged, pulls: [ciPull(5, 'b-c')], events: () => ({ n: 4, oldest: '2026-11-10T16:01:36Z', kept: sequence }) })
+  assert.deepEqual(ciLines(docs, 'acme/app', '2026-11-08', '2026-11-14').slice(1), ['  Docs: 2 runs, 2 min; 1 again at one head, 1 min: 1 closing, 1 min'])
+  // Ready put and the merge two seconds later, both just before the run: the workflow shows it runs on a label (head e), so the run is the label's.
+  const label = [ciRun('pull_request', 'success', 9, 'd'), ciRun('pull_request', 'success', 1, 'd', 'CI', '11:00:03'), ciRun('pull_request', 'success', 9, 'e', 'CI', '10:10:00'), ciRun('pull_request', 'success', 1, 'e', 'CI', '10:40:01')]
+  const quick = [ciEvent('11:00:02', 6, 'closed'), ciEvent('11:00:00', 6, 'labeled', 'Ready'), ciEvent('10:40:00', 7, 'labeled', 'Ready')]
+  const flips = ciGh({ runs: () => label, pulls: [ciPull(6, 'b-d'), ciPull(7, 'b-e')], events: () => ({ n: 3, oldest: '2026-11-10T10:40:00Z', kept: quick }) })
+  assert.deepEqual(ciLines(flips, 'acme/app', '2026-11-08', '2026-11-14').slice(1), ['  CI: 4 runs, 20 min; 2 again at one head, 2 min: 2 by a label, 2 min (Ready 2)'])
+})
+
+test('a repository with no run again at one head has its events left unread, and one whose events cannot be read says so', () => {
+  const asked: string[][] = []
+  assert.deepEqual(ciLines(ciGh({ runs: () => [ciRun('pull_request', 'success', 10, 'a'), ciRun('push', 'success', 12, 'a')] }, asked), 'acme/app', '2026-11-08', '2026-11-14'),
+    ['2 runs, 1 of pull requests, 0 cancelled, median 11.0 min, 0 again at one head', '  CI: 2 runs, 22 min'])
+  assert.equal(asked.length, 1)
+  const twice = [ciRun('pull_request', 'success', 10, 'a'), ciRun('pull_request', 'success', 2, 'a', 'CI', '10:20:01')]
+  assert.deepEqual(ciLines(ciGh({ runs: () => twice, pulls: [ciPull(1, 'b-a')] }), 'acme/app', '2026-11-08', '2026-11-14').slice(1),
+    ['  CI: 2 runs, 12 min; 1 again at one head, 2 min: n/a — what started them, gh api failed: denied'])
+  assert.deepEqual(ciLines(ciGh({ runs: () => twice }), 'acme/app', '2026-11-08', '2026-11-14').slice(1),
+    ['  CI: 2 runs, 12 min; 1 again at one head, 2 min: n/a — what started them, gh pr list acme/app failed: denied'])
+})
+
+test('the events of a busy repository are read a page at a time back to the week, and say how far when the pages run out', () => {
+  const twice = [ciRun('pull_request', 'success', 10, 'a'), ciRun('pull_request', 'success', 2, 'a', 'CI', '10:20:01')]
+  const pages: number[] = []
+  const paged = (oldest: (page: number) => string): Gh => ciGh({ runs: () => twice, pulls: [ciPull(1, 'b-a')], events: page => { pages.push(page); return { n: 100, oldest: oldest(page), kept: page === 2 ? [ciEvent('10:20:00', 1, 'labeled', 'Ready')] : [] } } })
+  assert.deepEqual(ciLines(paged(page => (page < 3 ? '2026-11-10T10:00:00Z' : '2026-11-01T00:00:00Z')), 'acme/app', '2026-11-08', '2026-11-14').slice(1), ['  CI: 2 runs, 12 min; 1 again at one head, 2 min: 1 by a label, 2 min (Ready 1)'])
+  assert.deepEqual(pages, [1, 2, 3])
+  pages.length = 0
+  assert.equal(ciLines(paged(() => '2026-11-10T10:00:00Z'), 'acme/app', '2026-11-08', '2026-11-14').at(-1), '  the events of its pull requests are read back to 2026-11-10: an older run counts as other')
+  assert.equal(pages.length, CI_EVENT_PAGES)
+})
+
+test('a week of more runs than gh lists at once is read a day at a time, and only its lightest workflows go unlisted', () => {
+  const spans: string[] = []
+  const full = Array.from({ length: CI_RUNS_READ }, () => ciRun('push', 'success', 5, 'a'))
+  const daily = ciGh({ runs: created => { spans.push(created); return created.includes('..') ? full : created === '2026-11-10' ? full : [ciRun('push', 'success', 5, 'a', `W${created.slice(-2)}`)] } })
+  const out = ciLines(daily, 'acme/app', '2026-11-08', '2026-11-14')
+  assert.equal(out[0], `${CI_RUNS_READ + 6} runs (a day holds more than the ${CI_RUNS_READ} gh lists: its newest), 0 of pull requests, 0 cancelled, median 5.0 min, 0 again at one head`)
+  assert.deepEqual(spans, ['2026-11-08..2026-11-14', '2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14'])
+  assert.deepEqual([out[1], out.length, out.at(-1)], ['  CI: 1000 runs, 5000 min', CI_WORKFLOWS + 2, `  ${7 - CI_WORKFLOWS} lighter workflows not listed`])
+  // An empty listing, a failed one and a malformed one say what they are.
+  assert.deepEqual(ciLines(ciGh({ runs: () => [] }), 'acme/app', '2026-11-08', '2026-11-14'), ['no run'])
+  assert.deepEqual(ciLines(ciGh({ runs: () => undefined }), 'acme/app', '2026-11-08', '2026-11-14'), ['n/a — gh run list failed: denied'])
+  assert.deepEqual(ciLines(ciGh({ runs: () => ({}) }), 'acme/app', '2026-11-08', '2026-11-14'), ['n/a — gh answered something else than a list'])
 })
 
 test('the report has a line of CI for each repository the week\'s sessions worked in, the tool\'s included', () => {

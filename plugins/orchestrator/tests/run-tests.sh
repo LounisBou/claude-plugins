@@ -16489,36 +16489,36 @@ leanset() { perl -ne 'print "$1\n" if / --disallowedTools (.*?) --(?:strict-mcp-
 leansettings() { sed -n "s/.* --settings '\([^']*\)'.*/\1/p"; }
 LEANBASE="Artifact SendFeedback Workflow ScheduleWakeup ReportFindings"
 # The tools only an orchestrator calls: an implementer agent is never given them, nor what an
-# implementer never calls.
-LEANFOUR="mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait"
+# implementer never calls. `settle` is not removed: a session of no role closes with it what it asked with `ask`.
+LEANTHREE="mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__declare_wait"
 LEANIMPL="AskUserQuestion mcp__cloudflare mcp__bugs-bot mcp__pr-review"
-LEANAGENT="$LEANFOUR $LEANIMPL"
+LEANAGENT="$LEANTHREE $LEANIMPL"
 # The servers an orchestrator never calls: its agents run them.
 LEANSERVERS="mcp__cloudflare mcp__bugs-bot mcp__norms mcp__implement"
 LEANORCH="$LEANSERVERS mcp__pr-review ReadNotifications"
 # A coordinator and an auditor lose those servers and the review tools too.
 LEANWATCH="$LEANSERVERS mcp__pr-review mcp__orchestrator__review mcp__github__light_ci mcp__github__record"
-check "an agent loses the five unused tools and the four only an orchestrator calls" "$LEANBASE $LEANAGENT" \
+check "an agent loses the five unused tools and the three only an orchestrator calls" "$LEANBASE $LEANAGENT" \
   "$(leanl --title 'Agent: x' | leanset)"
-check "an orchestrator loses the five and the four servers it never calls, and keeps the four" "$LEANBASE $LEANORCH" \
+check "an orchestrator loses the five and the four servers it never calls, and keeps the three" "$LEANBASE $LEANORCH" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leanset)"
-check "a title of no role is read as an agent's: it loses all thirteen" "$LEANBASE $LEANAGENT" \
+check "a title of no role is read as an agent's: it loses all twelve, and keeps settle for the questions it asks" "$LEANBASE $LEANAGENT" \
   "$(leanl --title-free --title probe | leanset)"
-check "an auditor loses the five and the review tools, and keeps the four only an orchestrator calls" "$LEANBASE $LEANWATCH" \
+check "an auditor loses the five and the review tools, and keeps the three only an orchestrator calls" "$LEANBASE $LEANWATCH" \
   "$(audl --auditor --title 'Audit: tm' | leanset)"
-check "no role but an agent loses the four only an orchestrator calls: orchestrator, successor, coordinator, auditor" "0|0|0|0" \
+check "no role but an agent loses the three only an orchestrator calls: orchestrator, successor, coordinator, auditor" "0|0|0|0" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leanset | grep -c 'declare_wait')|$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leanset | grep -c 'declare_wait')|$(crdl --coordinator-successor --title 'Coord: ops' | leanset | grep -c 'declare_wait')|$(audl --auditor --title 'Audit: tm' | leanset | grep -c 'declare_wait')"
-check "--keep-tool brings one of the four back to an agent" "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait $LEANIMPL" \
+check "--keep-tool brings one of the three back to an agent" "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__declare_wait $LEANIMPL" \
   "$(leanl --title 'Agent: x' --keep-tool mcp__orchestrator__review | leanset)"
 # Seen 2026-12-01: on a head its orchestrator pushed itself, a review session could record no verdict.
 check "a review session keeps the review tool, an implementer named after one does not" \
-  "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__settle mcp__orchestrator__declare_wait $LEANIMPL|$LEANBASE $LEANAGENT" \
+  "$LEANBASE mcp__orchestrator__supervision mcp__orchestrator__declare_wait $LEANIMPL|$LEANBASE $LEANAGENT" \
   "$(leanl --title 'Agent: review 235 r1' | leanset)|$(leanl --title 'Agent: reviewrecord' | leanset)"
-check "the coordinator's successor keeps the four and loses the review tools" "$LEANBASE $LEANWATCH" \
+check "the coordinator's successor keeps the three and loses the review tools" "$LEANBASE $LEANWATCH" \
   "$(crdl --coordinator-successor --title 'Coord: ops' | leanset)"
-check "a successor keeps the four and loses the four servers, as an orchestrator does" "$LEANBASE $LEANORCH" \
+check "a successor keeps the three and loses the four servers, as an orchestrator does" "$LEANBASE $LEANORCH" \
   "$(succ "$PSTAB" --successor | sed -n 's/^launch=//p' | leanset)"
-check "a woken orchestrator and an opened one keep the four and lose the four servers" "$LEANBASE $LEANORCH|$LEANBASE $LEANORCH" \
+check "a woken orchestrator and an opened one keep the three and lose the four servers" "$LEANBASE $LEANORCH|$LEANBASE $LEANORCH" \
   "$(crdl --wake --title 'Orch: alpha' --model a-model --effort high | leanset)|$(opn 'Coord: ops' --open --title 'Orch: sync logs' | sed -n 's/^launch=//p' | leanset)"
 check "the removed set is the dry run's too, and Artifact is never switched off by the host's own setting" "1|0" \
   "$(orchv lean --title 'Orch: x' --successor --no-remote-control | grep -c '^tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__cloudflare,mcp__bugs-bot,mcp__norms,mcp__implement,mcp__pr-review,ReadNotifications$')|$(leanl --title 'Agent: x' | grep -c enableArtifact)"

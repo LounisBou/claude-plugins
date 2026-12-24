@@ -6,10 +6,14 @@
 // are owed a close, kept here for the module's tick (ledger.ts prWake), which closes each one the
 // way it closes an agent at Ready, once its host is idle (never mid-turn) and its pin clean. The
 // next round of a pull request is a fresh session on a fresh brief, so the closed one is never needed again.
-import { parseSessionRow, REFERENCED, storeOf } from './supervision.ts'
+// A review session another session than an orchestrator launched (implement's /implement:review) has no orchestrator's
+// tick to close it, and nobody to tell: its verdict is kept for the session that launched it (askerOf), handed to it with
+// the review's report when the turn that recorded it ends, and the review session then ends itself (handOver).
+import { CHAINS_DIR, chainTtyOf, parseChain } from '../core/chain-entries.ts'
+import { isStale, livePids, livePidsArgv, parseSessionRow, REFERENCED, sessionKey, storeOf, type SessionRow } from './supervision.ts'
 import { briefOfLaunch, newestLaunch } from './row-owner.ts'
 import { messageOf, type FsEntry, type Host } from './host.ts'
-import { logLine, stateDir } from './module-io.ts'
+import { CHILD_CWD, dataDir, logLine, stateDir } from './module-io.ts'
 import { isRound, readingOf, type Reading, type Round } from './review-reading.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process'>
@@ -105,4 +109,84 @@ export async function oweRound($: Held, input: { session: string; pr: number; ro
     await logLine($, 'review', `the review session of ${input.pr} not found: ${messageOf(err)}`).catch(() => undefined)
     return null
   }
+}
+
+// ---- a review session launched by a session that is no orchestrator ----
+
+/** The session that asked for a review: the one that launched its review session. */
+export type Asker = { session: string; name: string }
+
+/** A verdict kept for the session that asked: its line, the tool's answer (the record and the gate), the findings kept. */
+export type Handing = { asker: Asker; head: string; said: string; kept: readonly string[] }
+
+/** A report past this many characters is cut, and the cut is said. */
+export const REPORT_CAP = 8000
+
+// The verdicts kept, by review session: held in memory as the closes owed are, for the turn that recorded them.
+const handing = new Map<string, Handing>()
+
+/** The verdict the review session `session` recorded is kept for the session that asked, until its turn ends. */
+export const keepVerdict = (session: string, kept: Handing): void => void handing.set(session, kept)
+
+/** The verdict kept for the review session, if any. */
+export const keptVerdict = (session: string): Handing | undefined => handing.get(session)
+
+/**
+ * The live session that launched the session `session`: a chain names the session's tty, and the chain's own tty and the
+ * entry's owner are those of that session's row (a tty is recycled and a chain outlives its sessions, so the owner is
+ * read too); of several, the chain written last. Null when none did, and when the one that did is an orchestrator: an
+ * orchestration tells and closes its own.
+ */
+export async function askerOf($: Held, session: string, now: number = Date.now()): Promise<Asker | null> {
+  const store = await storeOf($)
+  const tty = parseSessionRow(await readOf($, `${store}/${sessionKey(session)}`))?.tty
+  if (!tty) return null
+  const rows: [string, SessionRow][] = []
+  for (const entry of await listOf($, `${store}/sessions`)) {
+    if (entry.kind !== 'file' || entry.name.includes('.tmp-')) continue
+    const row = parseSessionRow(await readOf($, `${store}/sessions/${entry.name}`))
+    if (row?.tty && row.chain_owner) rows.push([entry.name, row])
+  }
+  const argv = livePidsArgv(rows.map(([, row]) => String(row.pid ?? '')))
+  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : null
+  const live = rows.filter(([, row]) => !isStale(row, now, alive))
+  const dir = `${await dataDir($)}/${CHAINS_DIR}`
+  let found: { at: number; session: string; row: SessionRow } | null = null
+  for (const chain of await listOf($, dir)) {
+    const owner = chain.kind === 'file' ? chainTtyOf(chain.name) : undefined
+    const at = chain.mtimeMs ?? 0
+    if (owner === undefined || (found !== null && at < found.at)) continue
+    const owners = parseChain(await readOf($, `${dir}/${chain.name}`)).filter(entry => entry.tty === tty && entry.owner !== '').map(entry => entry.owner)
+    const holder = live.find(([, row]) => row.tty === owner && owners.includes(row.chain_owner ?? ''))
+    if (holder !== undefined) found = { at, session: holder[0], row: holder[1] }
+  }
+  if (found === null || found.row.role === 'orchestrator' || !found.row.name) return null
+  return { session: found.session, name: found.row.name.replace(REFERENCED, '').trim() }
+}
+
+/** What the session that asked is told: the verdict's line, the tool's answer, then the review's report, else the findings kept. */
+export function handedText(kept: Handing, report: string): string {
+  const said = report.trim()
+  const cut = said.length > REPORT_CAP ? `${said.slice(0, REPORT_CAP)}\n[cut at ${REPORT_CAP} of ${said.length} characters]` : said
+  return [kept.head, kept.said, ...(cut === '' ? kept.kept : ['', cut])].join('\n')
+}
+
+/**
+ * The end of the review session's turn: the verdict it recorded in it is handed to the session that asked, with the turn's
+ * answer, its report; once that session holds it, the review session ends itself (the host's own exit, run once it is idle),
+ * unless the operator interrupted the turn. One not delivered is left open, as before, and the log says why. What was done.
+ */
+export async function handOver($: Held & Host<'session' | 'command'>, session: string, report: string, aborted: boolean): Promise<'none' | 'handed' | 'undelivered'> {
+  const kept = handing.get(session)
+  if (kept === undefined) return 'none'
+  handing.delete(session)
+  const sent = await $.session.send({ to: { sessionId: kept.asker.session }, text: handedText(kept, report) })
+    .catch((err: unknown) => ({ isDelivered: false as const, reason: messageOf(err) }))
+  if (!sent.isDelivered) {
+    await logLine($, 'review', `verdict not handed to ${kept.asker.name} (session ${kept.asker.session}): ${sent.reason}; this review session stays open`)
+    return 'undelivered'
+  }
+  await logLine($, 'review', `verdict handed to ${kept.asker.name} (session ${kept.asker.session})${aborted ? '; the turn was interrupted, this review session stays open' : '; this review session ends'}`)
+  if (!aborted) $.command.run({ command: 'exit' }).catch((err: unknown) => logLine($, 'review', `exit after the verdict failed: ${messageOf(err)}`))
+  return 'handed'
 }
