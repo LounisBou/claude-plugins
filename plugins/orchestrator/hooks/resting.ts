@@ -344,7 +344,7 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<bool
     const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
     // Kept for whoever writes to it next: the line below is read once.
     const ended = { session: one.session, name: one.name, how: 'ended itself' as const, cwd: cwd ?? null, holds, since: one.since, at: new Date(now).toISOString(), holder }
-    await keepEnded($, ended)
+    await keepEnded($, ended).catch((err: unknown) => logLine($, 'resting', `${one.name} ends itself at rest, its record not kept: ${messageOf(err)}`))
     if (holder !== null) {
       const status = one.waiting === null ? 'no status line' : `${one.waiting}${one.blocks === null || one.blocks === one.waiting ? '' : `: ${one.blocks.slice(0, 200)}`}`
       // A delivery recorded stands as one closed on it does (closed-delivery.ts): its pull request is attended while it is resumed.
@@ -415,7 +415,11 @@ export async function sentToEnded($: Host<'plugin' | 'env' | 'fs' | 'process' | 
   const one = await endedNamed($, name, now)
   if (one === null) return null
   await logLine($, 'resting', `a message sent to ${one.name} (session ${one.session}), which ${one.how} at rest: its sender is told how it is taken back`)
-  return endedAnswer(one, await $.session.id())
+  // Another session's, while that session lives; rows that cannot be read leave it that session's.
+  const holder = one.holder
+  const held = holder !== null && holder.session !== await $.session.id()
+    && await liveRows($, now).then(rows => rows.some(([session]) => `sessions/${session}` === sessionKey(holder.session)), () => true)
+  return endedAnswer(one, now, held)
 }
 
 /** The one timer armed, and the session it was armed for. */

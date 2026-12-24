@@ -81,16 +81,19 @@ export async function endedNamed($: Host<'env' | 'fs'>, name: string, now: numbe
   return named.reduce<EndedRest | null>((last, one) => (last === null || one.at > last.at ? one : last), null)
 }
 
-/** How a session ended at rest is taken back until `since + RESUMABLE_MS`, as its line and a send's answer say it. */
+/** How a session ended at rest is taken back until `since + RESUMABLE_MS`, as its line says it. */
 export const resumeText = (one: Pick<EndedRest, 'session' | 'name' | 'cwd' | 'since'>): string =>
   `until ${new Date(one.since + RESUMABLE_MS).toISOString()} the launcher's \`spawn --resume ${one.session} --dir "${one.cwd ?? '<its checkout>'}" --title "${one.name}"\` takes it back, past that a fresh agent`
 
 /**
- * What a send to a name nobody carries is completed with: what happened to the session of that name and, for the session
- * that held it or when none did, how it is taken back with the message; another sender is told who holds it.
+ * What a send to a name nobody carries is completed with, at `now`: what happened to the session of that name, then the
+ * one thing to do. While the launcher still resumes it (`since + RESUMABLE_MS`), the command that takes it back with the
+ * message; past that, a fresh agent and its checkout. A sender that did not hold it, while the session that did lives
+ * (`held`), is told who holds it and no command: resumed by that sender it would pass under it in the chain.
  */
-export function endedAnswer(one: EndedRest, sender: string): string {
+export function endedAnswer(one: EndedRest, now: number, held: boolean): string {
   const head = `[module] ${one.name} (session ${one.session}) ${one.how} at rest at ${one.at}, ${one.holds}`
-  if (one.holder !== null && one.holder.session !== sender) return `${head}; ${one.holder.name} held it and takes it back.`
-  return `${head}; ${resumeText(one)}: give it this message with \`--prompt\`, or put it in the brief of the fresh agent, whose checkout is ${one.cwd ?? 'unread'}.`
+  if (held && one.holder !== null) return `${head}; ${one.holder.name} holds it and takes it back.`
+  if (now > one.since + RESUMABLE_MS) return `${head}; past the hour its conversation is resumed in: a fresh agent, in its checkout ${one.cwd ?? '(unread)'}, with this message in its brief.`
+  return `${head}; the launcher's \`spawn --resume ${one.session} --dir "${one.cwd ?? '<its checkout>'}" --title "${one.name}" --prompt "<this message>"\` takes it back.`
 }
