@@ -79,7 +79,8 @@ permission rule can tell a read from a write by the script it names.
 Calls follow the session's permission rules. A `deny` rule refuses. A read runs
 unless a rule asks. A write is asked unless a rule or the mode allows it: the
 dialog offers « Allow for this session », which covers that one command on
-that one account and zone until the session ends. It is never offered for
+that one account and zone until the session ends (the whole account for `block-countries`,
+`allow-only-countries`, `challenge` and `rate-limit`, which name a target, not a zone). It is never offered for
 `dns-delete`, `restore`, `purge-all`, `under-attack`, `worker-delete` or
 `unpublish`, nor where an explicit rule asks. A command the mod does not list
 as a read is a write. Where nobody can answer (`claude -p`), a write is
@@ -224,9 +225,9 @@ outside the account: a public resolver, and each host itself.
 
 ## Backups and restore
 
-Before every zone write the engine saves what the write touches (the records
+Before every zone write but a cache purge the engine saves what the write touches (the records
 of the names, the whole ruleset entrypoint, the settings or access rules, a Worker script's content, a zone's routes) to `backup_dir/<account>/<zone>/<UTC timestamp>-<kind>.json`, and the
-write's output ends with `backup: <path>`. A backup that cannot be written
+write's output carries `backup: <path>`. A backup that cannot be written
 stops the write. `backups` lists them; `restore <path>` brings those names
 back to the saved records, after saving the current ones. A backup replays only
 where it was taken: the file must lie under `backup_dir`, at the
