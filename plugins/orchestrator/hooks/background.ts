@@ -215,7 +215,7 @@ async function ownPid($: Held): Promise<string | null> {
 }
 
 // The host's record of a live process, as far as the twin check reads it.
-export type Seen = { pid: string; id: string; name: string | null; kind: string; status: string; since: number; job: string | null; parked: string | null }
+export type Seen = { pid: string; id: string; name: string | null; kind: string; status: string; since: number; job: string | null; parked: string | null; cwd: string | null }
 
 export function seenOf(text: string): Seen | null {
   try {
@@ -228,23 +228,26 @@ export function seenOf(text: string): Seen | null {
       pid: String(f['pid']), id: f['sessionId'], name: name === '' ? null : name, kind: String(f['kind'] ?? ''), status: String(f['status'] ?? ''),
       since: typeof f['statusUpdatedAt'] === 'number' ? f['statusUpdatedAt'] : 0,
       job: typeof f['jobId'] === 'string' ? f['jobId'] : null, parked: typeof f['parkedJobId'] === 'string' ? f['parkedJobId'] : null,
+      cwd: typeof f['cwd'] === 'string' && f['cwd'] !== '' ? f['cwd'] : null,
     }
   } catch {
     return null
   }
 }
 
-// The records, other than the session's own, that run its conversation twice: one name or one session id
-// beside it. A terminal parked on a background job (`parkedJobId` is that job's id) and the job are one
-// conversation, never a twin (measured 2026-12-15: after the move the terminal is a viewer of the job).
-// A process that carries the session's id with another process carrying it too cannot tell which is its own:
-// all of them are named.
+// The records, other than the session's own, that run its conversation twice: one session id beside it, or one name
+// in its directory (a conversation lives in one directory; two sessions named alike in two are two conversations, as
+// the reviewers of one branch name in two repositories; a directory not read is taken as the same). A terminal parked
+// on a background job (`parkedJobId` is that job's id) and the job are one conversation, never a twin (measured
+// 2026-12-15: after the move the terminal is a viewer of the job). A process that carries the session's id with
+// another process carrying it too cannot tell which is its own: all of them are named.
 export function twinsOf(records: readonly Seen[], ownId: string): { own: Seen | null; twins: Seen[] } {
   const same = records.filter(r => r.id === ownId)
   if (same.length !== 1) return { own: null, twins: same.length > 1 ? same : [] }
   const own = same[0]!
   const pair = (r: Seen): boolean => (own.job !== null && r.parked === own.job) || (r.job !== null && own.parked === r.job)
-  return { own, twins: records.filter(r => r !== own && own.name !== null && r.name === own.name && !pair(r)) }
+  const beside = (r: Seen): boolean => r.cwd === null || own.cwd === null || r.cwd === own.cwd
+  return { own, twins: records.filter(r => r !== own && own.name !== null && r.name === own.name && beside(r) && !pair(r)) }
 }
 
 const parisTime = (ms: number): string => new Date(ms).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
