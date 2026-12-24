@@ -147,6 +147,13 @@ it. `/github:doctor` then confirms everything is ready.
   (`conditions.ci.check`), so GitHub refuses a merge until it is green; a check the ruleset
   already requires stays when it is rewritten. Apply `ci` only once the workflow's job of that
   name runs on the default branch: a required check no job reports blocks every pull request.
+- **`ci-cost`** (a read of the tool, `{"days", "workflow", "sample"}`) — what a repository's CI costs,
+  in figures with no threshold, the same on every repository: per workflow its runs by event and
+  conclusion, their median and p90 duration, wall minutes, what was cancelled, runs per pull request
+  branch and runs past the first at one head (`same_head`: started again with no new commit); what a
+  green run of the heaviest workflow is billed, whole and by event; and the workflow files a label
+  event starts, each file it could not read named. A span of more than 1 000 runs is read in halves,
+  and `truncated` says when runs were left unread.
 - **`/github:install`, `/github:doctor`** — set up `gh` and its sign-in
   (install only), run the dependency diagnostic and name its exit code with no
   model turn; where mods do not load, the markdown commands run the same

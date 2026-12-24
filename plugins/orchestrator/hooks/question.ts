@@ -850,12 +850,17 @@ export async function stopDue($: Held, now: Date = new Date()): Promise<string |
   return null
 }
 
-/** A turn of the session ended with no stop standing: one kept to ask about is asked of nobody. */
+/**
+ * A turn of the session ended with no stop standing: one kept to ask about is asked of nobody, and one asked whose
+ * question is closed is kept no longer, so the next stop is asked on its own (his answer may have reached a module
+ * that a reload had emptied of the stop, which then never marked it ended).
+ */
 export async function stopLifted($: Held): Promise<void> {
   stopTimer = null
   const path = await stopPath($)
   const kept = await keptStop($, path)
-  if (kept !== null && 'due' in kept) await keepStop($, path, null)
+  if (kept === null) return
+  if ('due' in kept || !(await readAsked($)).some(entry => entry.id === kept.asked && entry.status === 'open')) await keepStop($, path, null)
 }
 
 /** His words reached the session's own tab: the question of its stop, if one is open, leaves the pane, and nothing is kept. */
@@ -1174,7 +1179,7 @@ export function register(on: On<Held>): void {
     // A stop on his order is asked back to him once he has left the exchange; one that stands no longer is asked of nobody.
     try {
       if (wait?.kind === 'stopped') await stopDeclared($, wait.blocks, DECLARATIONS.spokeAt())
-      else if (stopTimer !== null && DECLARATIONS.standing()?.kind !== 'stopped') await stopLifted($)
+      else if (DECLARATIONS.standing()?.kind !== 'stopped') await stopLifted($)
     } catch (err) {
       await logLine($, 'question', `stop: ${messageOf(err)}`)
     }

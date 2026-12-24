@@ -2,10 +2,10 @@
 
 ## Calling
 
-The mod's `mcp__github__gh` tool runs this CLI: each `command` is a subcommand
-below, and the `args` object holds the subcommand's arguments.
+The mod's `mcp__github__gh` tool runs this CLI: `command` is a subcommand
+below, `args` its arguments.
 
-- Positional arguments go by their documented name: `pr-checks` → `{"pr": 12}`,
+- Positionals go by their documented name: `pr-checks` → `{"pr": 12}`,
   `file-at-ref` → `{"path": "a.txt", "ref": "HEAD"}`. Variadic positionals
   (`label...`, `user...`, `term...`, `file...`) take an array.
 - Other keys are the subcommand's `--flag`s, spelled whole: `{"branch": "x"}` → `--branch x`,
@@ -23,13 +23,13 @@ below, and the `args` object holds the subcommand's arguments.
 | Subcommand | Arguments | Description |
 |---|---|---|
 | `pr-get` | `[--branch B \| --pr N]` | The PR of a branch (default: the current one) or number `N`, as a list of one (`pr-lines`; `--json`: the list). An unknown number exits 4 |
-| `pr-list` | | Open PRs, a line each (`pr-lines`); `--json`: the full list |
+| `pr-list` | | Open PRs, a line each (`pr-lines`); `--json`: the list |
 | `pr-panel` | `[--reconcile]` | The open PRs, newest first (at most 100), for the `/prs` pane, in one GraphQL query: `[{"number", "title", "url", "draft", "comments", "ci", "failed"}]`, `ci` (`SUCCESS`, `FAILURE`, `PENDING`, `?`) from the head's status check rollup, not the gate's reading. `--reconcile`: the reconciler's, `{"viewer", "rows", "rate"}` |
-| `pr-status` | `<pr>` | Five lines (`pr-summary`): state, mergeable, head, labels, checks. `--json` or a `--format`: the full pull request |
+| `pr-status` | `<pr>` | Five lines (`pr-summary`): state, mergeable, head, labels, checks. `--json` or a `--format`: the full PR |
 | `pr-checks` | `<pr>` | Verdict, counts, failed and skipped names (`checks-summary`); `--json`: commit status and check runs |
 | `pr-gate` | `<pr> [--head-only]` | `{"repo", "pr", "state", "draft", "head", "labels", "commits", "changed", "mergeable", "mergeable_state" (`null` while computed), "mine", "ci": {"result", "failed", "running", "skipped", "total", "checks"}, "attribution" (AI commits)}`, what the ready guard decides on. `--head-only`: the first six fields |
 | `pr-fingerprint` | `<pr> <head> [--count K] [--merges]` | `{"head", "commits", "fingerprint"}` of the PR's K (default: all) commits ending at that head, by first parents, no merge; `--merges` adds `diff` (the PR's diff and its file modes), alone at a merge |
-| `pr-diff` | `<pr>` | Unified diff as plain text |
+| `pr-diff` | `<pr>` | Unified diff, as text |
 | `pr-files` | `<pr>` | Totals, a line per changed path (`files-summary`); `--json`: with the patches, paginated |
 | `pr-commits` | `<pr>` | A line per commit (`commits-summary`); `--json`: the commits, paginated |
 | `file-at-ref` | `<path> <ref>` | A file's contents at a ref |
@@ -44,8 +44,7 @@ the default branch) or, with `ci.unstarted`, none starts on this head (nothing a
 and `link`. `gh run rerun` of a
 draft-time run skips its jobs again: push a new commit.
 
-`file-at-ref` returns `content` and `binary`: a file not valid UTF-8 has `binary` true and
-`content` in base64.
+`file-at-ref` returns `content` and `binary`: true, with `content` in base64, for a file not valid UTF-8.
 
 GitHub refuses a `pr-merge --sha <sha>` whose head moved. The tool takes
 a prefix of it (7 hex or more); without one it pins the head the gate checked.
@@ -61,15 +60,15 @@ asynchronous merge endpoint, same method and `--sha`, and waits for the merge at
 | `pr-comments` | `<pr>` | A line per inline review comment (`review-comments`); `--json`: the comments, paginated |
 | `pr-issue-comments` | `<pr>` | General PR comments as a table (`issue-comments-summary`); `--json`: the comments, paginated |
 | `pr-reviews` | `<pr>` | A line per review (`reviews-summary`); `--json`: the review bodies, paginated |
-| `thread-reply` | `<thread_id> --body-file P` | Reply inside a review thread |
+| `thread-reply` | `<thread_id> --body-file P` | Reply in a review thread |
 | `pr-comment` | `<pr> --body-file P` | Post a general PR comment |
 | `comment-edit` | `<comment_id> --body-file P` | Edit a comment |
 | `comment-delete` | `<comment_id>` | Delete a comment |
 | `thread-resolve` | `<thread_id>` | Resolve a review thread |
-| `comment-resolve` | `<node_id>` | Minimise any minimizable node (issue comment, review body, commit comment) |
+| `comment-resolve` | `<node_id>` | Minimise a node (issue comment, review body, commit comment) |
 | `comment-unresolve` | `<node_id>` | Restore a minimised node |
 | `comment-resolved` | `<node_id>` | Whether a node is minimised |
-| `comments-resolved-batch` | `<json_file>` | The same check for a JSON array of node ids |
+| `comments-resolved-batch` | `<json_file>` | The same for a JSON array of node ids |
 
 ### Reviews
 
@@ -77,7 +76,7 @@ asynchronous merge endpoint, same method and `--sha`, and waits for the merge at
 |---|---|---|
 | `review-submit` | `<pr> --event COMMENT\|APPROVE\|REQUEST_CHANGES [--body-file P] [--comments-file P]` | Submit a review |
 
-`--comments-file` holds a JSON array of `{path, line, side, body}` objects.
+`--comments-file` holds a JSON array of `{path, line, side, body}`.
 `APPROVE` may carry no body; the other two events need a body or inline comments.
 
 ### Pending reviews
@@ -91,7 +90,7 @@ A PENDING review stays invisible until its owner submits it, on GitHub: the tool
 | `review-pending` | `<pr> [--author LOGIN]` | The PENDING review of a user (default: the token's) with its comments |
 | `repo-review-comments` | `[--author LOGIN] [--limit N]` | The newest review comments of the repository (one page, default 30), filtered on a login, a line each (`review-comments`); `--json`: the comments |
 
-`--comments-file` holds a non-empty JSON array of `{path, line, body}` objects; `side` and
+`--comments-file` holds a non-empty JSON array of `{path, line, body}`; `side` and
 `start_side` default to `RIGHT`, a range adds `start_line` (below `line`). `commit_id` is the
 head; the request carries no `event`, which keeps the review pending.
 
@@ -114,17 +113,18 @@ head; the request carries no `event`, which keeps the review pending.
 | Subcommand | Arguments | Description |
 |---|---|---|
 | `issue-view` | `<number>` | One issue: header, body, link (`issue-detail`) |
-| `issue-list` | `[--state open\|closed\|all]` | Issues in the repository, a line each (`issue-lines`) |
-| `issue-search` | `<term>...` | Search within this repository, a line each (`issue-lines`); `--json`: the search object |
+| `issue-list` | `[--state open\|closed\|all]` | Issues, a line each (`issue-lines`) |
+| `issue-search` | `<term>...` | Search this repository, a line each (`issue-lines`); `--json`: the search object |
 | `pr-linked-issues` | `<pr>` | Issues the PR closes |
 
 ### Assets and auth
 
 | Subcommand | Arguments | Description |
 |---|---|---|
-| `image-upload` | `<file>... [--branch pr-assets] [--title T]...` | Store one or more images, return their URLs and markdown |
+| `image-upload` | `<file>... [--branch pr-assets] [--title T]...` | Store images, return their URLs and markdown |
 | `auth-check` | | Verify the token |
 | `api-get` | `[--path P] [--paginate] [--max-age S] [--reserve N]` | Cached REST reads |
+| `ci-cost` | `[--days N] [--workflow W] [--sample N]` | CI's figures over N days (7; 30 at most): per workflow, runs, minutes, runs per PR branch and again at one head; a green run's bill; workflows a label starts. `truncated`: runs unread |
 
 ### The forge's protection
 
@@ -167,7 +167,7 @@ The file keeps its other keys, compares names in any case, is written whole unde
 
 ## Image upload
 
-`image-upload` stores each file on a branch (`pr-assets` by default) through the Contents API:
+`image-upload` stores each file on its branch through the Contents API:
 a PNG, JPEG, GIF or WebP by its first bytes, named by its SHA-256, so a second upload writes
 nothing and reports `reused`.
 
