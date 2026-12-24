@@ -9166,9 +9166,12 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
         if notice is not None:
             if answer is not None or unread or (now - notice >= SUCCESSION_NOTICE
                                                 and state.get("busy", 0) > notice):
-                print("%s: he answered « succession engagée »%s: three minutes from his "
-                      "input again" % (SUCCESSION_VERB, " with « patiente »" if answer
-                                       and HOLD_WORD.match(answer) else ""), file=sys.stderr)
+                print("%s: %s: three minutes from his input again" % (
+                    SUCCESSION_VERB, "his answer to « succession engagée » cannot be read, its "
+                    "transcript is unreadable" if answer is None and unread
+                    else "he answered « succession engagée »%s" % (
+                        " with « patiente »" if answer and HOLD_WORD.match(answer) else "")),
+                    file=sys.stderr)
                 notice = state["notice"] = None
                 if clear is not None:
                     clear()

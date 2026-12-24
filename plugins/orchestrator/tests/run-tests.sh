@@ -8320,7 +8320,8 @@ for call in range(int(os.environ.get('CALLS', '1'))):
 print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-')
       + ('|reshown=%d first=%s last=%s' % (len(reshown), reshown[0] if reshown else '-', reshown[-1] if reshown else '-') if refresh else '')
       + ('|lefts=%s' % ','.join(r.split(':')[1] for r in reshown) if os.environ.get('REFRESH_ALL') else '')
-      + ('|cleared=%s' % cleared if clear else ''))"; }
+      + ('|cleared=%s' % cleared if clear else '')
+      + ('|answered=%d' % err.getvalue().count('he answered') if os.environ.get('SAID') else ''))"; }
 NOANSWER="takeover: no answer 60s after « succession engagée »"
 check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
   "$NOANSWER|notices=[150]|busy=-" "$(sched_sim '-30@human@une question')"
@@ -8365,6 +8366,9 @@ check "his box busy past the minute of a notice starts the three minutes again: 
 check "a « vas-y » later than the notice's minute is no answer to it: three minutes again" \
   "$NOANSWER|notices=[176]|busy=-" "$(STATE=notice=-70 sched_sim '-500@human@x,-5@human@vas-y')"
 NOTREAD="exit=3(its transcript cannot be read, so his last input there is not known)|notices=[]|busy=-"
+check "a notice whose answer cannot be read, its transcript unreadable, is not said answered; an answer read is" \
+  "answered=0|answered=1" \
+  "$(SAID=1 STATE=notice=-10 MISSING=1 END=100 sched_sim '' | grep -o 'answered=.*')|$(SAID=1 sched_sim '-500@human@x,20@human@patiente' | grep -o 'answered=.*')"
 check "no transcript found, one that cannot be read, or an input of his with no time: no notice, refused, window 0 kept" \
   "exit=3(no transcript of it was found, so his last input there is not known)|notices=[]|busy=-|$NOTREAD|$NOTREAD" \
   "$(NOTR=1 sched_sim '')|$(MISSING=1 END=100 sched_sim '')|$(END=100 sched_sim '-50@nostamp@x')"
