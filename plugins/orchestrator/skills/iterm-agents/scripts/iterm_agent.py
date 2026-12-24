@@ -2660,7 +2660,10 @@ async def chain_anchor(app, own_tty, owner=None):
     if not windows:
         return None
     live = {t.tab_id: t for w in windows for t in w.tabs}
-    entries = chain_read(own_tty)
+    # A window of a tmux server is no tab of the app's: its entry is not this reading's to judge
+    # (the agents of a session in no home session, which its next launch drops once their
+    # server is gone).
+    entries = [e for e in chain_read(own_tty) if not e["tab_id"].startswith("tmux:")]
     kept = [e for e in chain_owned(entries, owner) if e["tab_id"] in live]
     if len(kept) != len(entries):
         chain_drop(own_tty, {e["tab_id"] for e in entries} - {e["tab_id"] for e in kept})
@@ -3848,7 +3851,8 @@ class TmuxTerminal(Terminal):
         mine = chain_owned(entries, owner)
 
         def gone(entry):
-            return (entry in mine and entry["tab_id"].startswith("tmux:")
+            # A window of another server is not in this listing, and may well be open there.
+            return (entry in mine and entry["tab_id"].startswith("tmux:%s:" % self.socket)
                     and entry["tab_id"] not in live)
         kept = [e for e in entries if not gone(e)] if panes else entries
         anchor = None
@@ -4030,7 +4034,14 @@ class AgentsHome(TmuxTerminal):
 
     def survives(self, stable_id):
         # The close of the last window ends the server: nothing answers, and nothing survives.
-        return home_answers(self.server) and super().survives(stable_id)
+        try:
+            return home_answers(self.server) and quietly(
+                lambda: TmuxTerminal.survives(self, stable_id))
+        except Unread as exc:
+            # A server that was ending when it was asked.
+            if home_answers(self.server):
+                die("close: %s" % exc)
+            return False
 
     def owner(self, own):
         if own not in self._owners:
@@ -4049,6 +4060,55 @@ class AgentsHome(TmuxTerminal):
         made["terminal"] = self
         return super().create(command, title, Place("anywhere", "", place.side, False), chain,
                               made)
+
+
+def drop_ended_agents(own):
+    """Take off the chain of `own` the entries naming a window of an agents' server that no
+    longer answers: its windows ended with it, and a server started again under the same name
+    counts its windows from the same id. One that answers keeps its entries, whichever session
+    id of this tab it was started under."""
+    answers, gone = {}, set()
+    for entry in chain_read(own):
+        found = re.match(r"tmux:(?:.*/)?(%s[0-9A-Za-z]+):@\d+$" % AGENTS_SOCKET_PREFIX,
+                         entry["tab_id"])
+        if not found:
+            continue
+        if found.group(1) not in answers:
+            answers[found.group(1)] = home_answers(found.group(1))
+        if not answers[found.group(1)]:
+            gone.add(entry["tab_id"])
+    chain_drop(own, gone)
+
+
+def start_agents_home(socket, title, cwd, command, tab_title, place):
+    """Start the agents' server `socket` with `command` in window 0 and open the one tab that
+    shows it, titled `tab_title` whatever window is looked at: the tty of window 0. None when
+    another launch of the same session started the server meanwhile, which the caller adds a
+    window to; "" when the server or its tab could not be made, said, and the caller opens a tab
+    as before. A tmux that fails blocks no launch."""
+    try:
+        tty = quietly(lambda: make_home(socket, title, cwd, command, "spawn"))
+    except Unread as exc:
+        if home_answers(socket):
+            return None
+        print("spawn: the agents' server %s could not be started (%s): this agent opens as a "
+              "tab" % (socket, exc), file=sys.stderr)
+        return ""
+    try:
+        # home.conf titles the tab after the pane looked at: this tab is the server's.
+        quietly(lambda: tmux_out(["-L", socket, "set-option", "-g", "set-titles-string",
+                                  tab_title.replace("#", "##")], "spawn"))
+        tab_tty, _ = quietly(lambda: open_home_tab(socket, tab_title, place.anchor, "spawn",
+                                                   place))
+    except Unread as exc:
+        # The tab's own failure ended the server already; the title's did not.
+        kill_home(socket)
+        print("spawn: the tab of the agents' server %s could not be opened (%s): the server "
+              "was ended and this agent opens as a tab" % (socket, exc), file=sys.stderr)
+        return ""
+    print("spawn: agents' server %s, window 0 on %s, shown in the tab on %s"
+          % (socket, tty, tab_tty), file=sys.stderr)
+    return tty
 
 
 def agents_tab_title(own):
@@ -4973,22 +5033,51 @@ def cmd_home_watch(args):
     if os.path.exists(marker):
         os.remove(marker)
         return
+    if args.socket.startswith(AGENTS_SOCKET_PREFIX):
+        # Such a server ends with its last agent too, and nothing left tells which it was.
+        trace_home(args.socket, "server", "last-agent-or-tab (its last agent ended, or its tab "
+                   "closed; no launcher command ended it)", args.tty)
+        return
     trace_home(args.socket, "server", "tab-closed (its last tab of this machine closed; no "
                "launcher command ended it)", args.tty)
 
 
-def home_of_tab(tty, strict=False):
+def home_of_tab(tty, strict=False, prefix=HOME_SOCKET_PREFIX):
     """The home server whose client runs on the tab `tty`, or "": read from the client's own
     command line, which names its server with -L. With `strict`, a process table that cannot be
-    read raises rather than reading as no server."""
+    read raises rather than reading as no server. `prefix`: the servers looked for, the homes
+    or the agents' servers."""
     for _, command in ps_rows(tty, strict):
         words = command.split()
         if not words or os.path.basename(words[0]) != os.path.basename(TMUX_BIN):
             continue
         for i, word in enumerate(words[:-1]):
-            if word == "-L" and words[i + 1].startswith(HOME_SOCKET_PREFIX):
+            if word == "-L" and words[i + 1].startswith(prefix):
                 return words[i + 1]
     return ""
+
+
+def refuse_agents_tab(tty, end_agents):
+    """Refuse the close of the tab that shows an agents' server while a host runs in one of its
+    windows: the tab's close ends the server and every agent in it, as a home tab's would, and
+    `--end-agents` says that is meant. True when `tty` is such a tab. Fails closed: a process
+    table or a pane list that cannot be read refuses."""
+    try:
+        socket = home_of_tab(tty, strict=True, prefix=AGENTS_SOCKET_PREFIX)
+        if not socket or end_agents:
+            return bool(socket)
+        panes, _ = home_panes(socket)
+        live = None if panes is None else [t for _, t in panes if host_clis_on(t, strict=True)]
+    except Exception as exc:
+        die("close: refused: whether %s shows an agents' server with an agent running cannot be "
+            "read (%s): nothing was closed" % (tty, str(exc) or type(exc).__name__))
+    if live is None or live:
+        die("close: refused: %s is the tab that shows the agents' server %s, and its close ends "
+            "%s: close each agent by its own tty, or pass --end-agents to end them all; nothing "
+            "was closed" % (tty, socket, "the %d agent(s) running there (%s)"
+                            % (len(live), " ".join(live)) if live else
+                            "its agents, which could not be listed"))
+    return True
 
 
 def home_client_of_pane(tty):
@@ -7438,6 +7527,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     if outside_home and effect == "append" and not inside and not home:
         agents = agents_socket()
         first_agent = bool(agents) and (DRY_RUN or not home_answers(agents))
+        if agents and own and not DRY_RUN:
+            drop_ended_agents(own)
         if agents and not first_agent:
             term = AgentsHome(agents)
     if auditor_successor:
@@ -7699,6 +7790,15 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             # on its one line, the replacement named by its tty or, before one is known, by the
             # name it was given.
             made["creating"] = title
+        started = ""
+        if first_agent and not DRY_RUN:
+            started = start_agents_home(agents, title, args.dir, command, agents_tab_title(own),
+                                        place)
+            if started is None:
+                term = AgentsHome(agents)
+        if isinstance(term, AgentsHome) and (args.left_of or (args.right_of or "self") != "self"):
+            print("spawn: a window of the agents' server goes after its last window; the new "
+                  "session is placed beside none.", file=sys.stderr)
         if home:
             # The host runs in window 0 and the tab shows the server: what is verified is window
             # 0's tty, and a refusal ends the server with the tab.
@@ -7723,23 +7823,15 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         elif inside:
             new_tty, inside_line = open_audit_window(inside, after, title, args.dir, command, made)
             tab_id = ""
-        elif first_agent:
-            # Window 0 of the agents' server, and the one tab that shows it: a refusal ends the
-            # server with the tab, as a home's.
-            new_tty = make_home(agents, title, args.dir, command, "spawn")
-            tab_tty, shown = open_home_tab(agents, agents_tab_title(own), place.anchor, "spawn",
-                                           place)
-            made.update(shown)
+        elif started:
+            # Window 0 of the agents' server, an agent like the next ones: a refusal closes that
+            # window alone, and the server ends by itself when it was the last.
             term = AgentsHome(agents)
-            tab_id = term.identity(new_tty)[1]
-            if own:
-                # The windows of this session's earlier server ended with it, and a new server
-                # counts its windows from the same id.
-                chain_drop(own, {e["tab_id"] for e in chain_read(own)
-                                 if e["tab_id"].startswith("tmux:%s:" % term.socket)})
-            made.update(home=agents, tty=new_tty, tab_tty=tab_tty)
-            print("spawn: agents' server %s, window 0 on %s, shown in the tab on %s"
-                  % (agents, new_tty, tab_tty), file=sys.stderr)
+            new_tty, pane = started, term.lookup(started)
+            made.update(terminal=term, tty=new_tty)
+            if pane is not None:
+                made.update(window=pane.window, tab_id=term.stable_id(pane.window))
+            tab_id = made.get("tab_id", "")
         else:
             # The stable id is written into the chain only once the session is verified running:
             # a spawn that dies unverified must leave the chain as it found it, and a successor
@@ -9523,6 +9615,7 @@ def cmd_close(args):
     else:
         args.tty = pane_tab_tty(args.tty)
         socket, listed, host_tty = close_host_tty(args.tty)
+    agents_tab = not socket and refuse_agents_tab(args.tty, args.end_agents)
     flying, watched_name = close_watch(host_tty, args.expect)
     own = self_tty() or ""
     # A successor closing its predecessor's tab, named by their flight or by their shared role:
@@ -9612,7 +9705,7 @@ def cmd_close(args):
         if note:
             print(note, file=sys.stderr)
     else:
-        if args.end_agents:
+        if args.end_agents and not agents_tab:
             print("close: %s is no home tab: --end-agents was ignored" % args.tty,
                   file=sys.stderr)
         CLOSE_PROVED = lambda: succession_closed(flying, cancelled)
