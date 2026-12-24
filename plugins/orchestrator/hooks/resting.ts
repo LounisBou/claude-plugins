@@ -302,13 +302,21 @@ export async function restingTick($: Held, now: number = Date.now()): Promise<nu
 
 // ---- a launched session's own rest ----
 
-type Ending = Held & Host<'command'>
+type Ending = Held & Host<'command' | 'state'>
+
+// What this session's last stop listed still running, kept in the session's state: a reload of the module starts its
+// own variables over, and a session is reloaded at its turn's end as often as not (seen 2026-12-24: a session reloaded
+// right after its turn's end, nothing of its own running, stayed open past its ten minutes).
+const IN_FLIGHT = { plugin: 'orchestrator', key: 'restInFlight' } as const
+
+/** What the state holds of the last stop: the list it gave, null for none known. */
+export const inFlightOf = (value: unknown): readonly string[] | null => (Array.isArray(value) && value.every(one => typeof one === 'string') ? value : null)
 
 /**
  * What this session's own rest asks at `now`: `ends`, launched and at rest REST_MS with nothing of its own running (`inFlight`,
  * what its last stop listed still running) and no question between it and the operator; `busy`, in a turn, whose end
- * reads again; else `kept`, read again later. A stop that listed nothing known (null: the module reloaded since, or the
- * turn was interrupted) keeps it until the next turn's end says. A wait's date holds nothing by itself: with nothing
+ * reads again; else `kept`, read again later. A stop that listed nothing known (null: no stop seen since the session
+ * started, or the turn was interrupted) keeps it until the next turn's end says. A wait's date holds nothing by itself: with nothing
  * running, what it waits for is another session's to bring.
  */
 export async function ownRest($: Reads & Host<'session'>, inFlight: readonly string[] | null, now: number): Promise<{ kind: 'ends'; one: Resting } | { kind: 'busy' | 'kept' }> {
@@ -363,8 +371,8 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<bool
   return true
 }
 
-/** A launched session's own reading: what its last stop listed still running, and the one timer armed. */
-type Own = { inFlight: readonly string[] | null; armed: object | null }
+/** A launched session's own reading: the one timer armed. */
+type Own = { armed: object | null }
 
 // One timer: a reading that keeps the session arms the next, a turn's end arms it anew.
 function armOwn($: Ending, own: Own): void {
@@ -375,7 +383,7 @@ function armOwn($: Ending, own: Own): void {
     own.armed = null
     try {
       const now = Date.now()
-      const due = await ownRest($, own.inFlight, now)
+      const due = await ownRest($, inFlightOf((await $.state.get(IN_FLIGHT))?.value), now)
       if (due.kind === 'kept' || (due.kind === 'ends' && !await endOwn($, due.one, now))) armOwn($, own)
     } catch (err) {
       await logLine($, 'resting', `own rest not read: ${messageOf(err)}`)
@@ -484,19 +492,19 @@ async function armSupervisor($: Beating, memory: Arming): Promise<void> {
   }
 }
 
-export function register(on: On<Beating>, now: () => number = Date.now): void {
+export function register(on: On<Beating & Host<'state'>>, now: () => number = Date.now): void {
   const memory: Arming = { armed: null }
-  const own: Own = { inFlight: null, armed: null }
+  const own: Own = { armed: null }
   // What the stop lists still running is the turn's: a turn that starts forgets the last one's.
-  on('turn.start', {}, async (_$, e, next) => {
-    if (!e.agentId) own.inFlight = null
+  on('turn.start', {}, async ($, e, next) => {
+    if (!e.agentId) await $.state.set(IN_FLIGHT, null)
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
     return next(e)
   })
-  on('classic.Stop', {}, async (_$, e, next) => {
-    own.inFlight = hostTasks(e.background_tasks, e.session_crons)
+  on('classic.Stop', {}, async ($, e, next) => {
+    await $.state.set(IN_FLIGHT, hostTasks(e.background_tasks, e.session_crons))
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'resting', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)

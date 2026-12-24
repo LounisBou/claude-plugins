@@ -236,6 +236,8 @@ function fake(over: { name?: string; role?: SessionRow['role']; coordinator?: st
       },
     },
     command: { run: async () => undefined },
+    // The session's state, which the resting module keeps its last stop in: no case here reads it.
+    state: { get: async () => undefined, set: async () => undefined },
     prompt: { submit: async () => undefined },
     settings: { read: async () => ({}) },
     // The coordinator's round wake is armed on the clock, and a round write redraws the pane.
