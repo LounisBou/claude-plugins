@@ -100,6 +100,8 @@ test('an answer is shown as its first three lines, 240 characters at most, then 
   expect(shortAnswer('one\n\ntwo\n  \nthree\nfour\n\nfive')).toEqual(['one', 'two', 'three', '… (+2 lignes)'])
   expect(shortAnswer('a'.repeat(200) + '\n' + 'b'.repeat(100) + '\nc')).toEqual(['a'.repeat(200), 'b'.repeat(40), '… (+1 ligne)'])
   expect(shortAnswer('a'.repeat(500))).toEqual(['a'.repeat(240), '…'])
+  // The step to read first of a longer answer: what is left counts the whole answer's lines.
+  expect(shortAnswer('two\nthree', 'one\n\ntwo\nthree\n\nfour')).toEqual(['two', 'three', '… (+2 lignes)'])
 })
 
 test('a cut answer has a button that unfolds it whole, then folds it back; a short one has none', async () => {
@@ -123,6 +125,30 @@ test('a cut answer has a button that unfolds it whole, then folds it back; a sho
   expect(buttons.map(one => one.label)).toEqual(['▾ Replier'])
   buttons[0]!.onPress()
   expect(await draw()).not.toContain('the end')
+})
+
+test('folded, an answer of several steps shows the step that answers, not the lines said on the way; unfolded, the whole', async () => {
+  const [way, reply, wait] = ['Le contrôle tourne sur ses quatre PR.', '**Renfort** : oui.\nUn agent est lancé.\nIl rend une PR.\nJe la relis.', 'J\'attends sa PR.']
+  const text = [way, reply, wait].join('\n\n')
+  const { dollar } = world(new Map([[MONTH, lines(question('oq-h-1', { status: 'answered', answer: { text, at: '2026-12-03T12:31:00.000Z', from: 'message', head: way.length + 2 } }))]]))
+  let buttons: { label: string; onPress: () => void }[] = []
+  const resolve = dollar.ui.resolve
+  dollar.ui.resolve = (e => ({ ...resolve(e), Button: (props: { label: string; onPress: () => void }) => { buttons.push(props); return null } })) as typeof resolve
+  const draw = async () => {
+    buttons = []
+    return JSON.stringify(await drawThread(dollar, { requestId: PANE_ID }))
+  }
+  const folded = await draw()
+  expect(folded).toContain('Renfort : oui.')
+  expect(folded).toContain('Il rend une PR.')
+  expect(folded).not.toContain('Le contrôle tourne')
+  // The lines left are those of the whole answer: the way to it, the fourth line of the step, the wait.
+  expect(buttons.map(one => one.label)).toEqual(['▸ Déplier … (+3 lignes)'])
+  buttons[0]!.onPress()
+  const whole = await draw()
+  expect(whole.indexOf('Le contrôle tourne')).toBeGreaterThan(-1)
+  expect(whole.indexOf('Le contrôle tourne')).toBeLessThan(whole.indexOf('Renfort'))
+  buttons[0]!.onPress()
 })
 
 // The window of the module's own as drawn: its box of the rows shown, the content moved in it, and its track's thumb.

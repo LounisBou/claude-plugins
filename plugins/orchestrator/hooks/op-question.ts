@@ -14,7 +14,7 @@ import { typedByOperator } from './models-guard.ts'
 import { machineOf, sessionNameOf } from './supervision.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { fieldsOf, messageOf, type Host, type On, type OnStream, type StreamEvents, type StreamNext } from './host.ts'
-import { keptWords, monthFile, opQuestionId, orchestrationFor, withChanged, withQuestion, OPQ_VERSION, type OpQuestion } from './op-question-format.ts'
+import { headOf, keptWords, monthFile, opQuestionId, orchestrationFor, withChanged, withQuestion, OPQ_VERSION, STEP_JOINT, type OpQuestion } from './op-question-format.ts'
 
 type Held = Host<'plugin' | 'env' | 'process' | 'session' | 'fs' | 'clock' | 'command' | 'prompt'>
 
@@ -202,8 +202,8 @@ export function turnStarted(sessionId: string): void {
 }
 
 /**
- * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at), else its
- * final text; none when it was interrupted, and his command's question then stays open. A question kept from a message
+ * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at) with where
+ * the longest begins, else its final text; none when it was interrupted, and his command's question then stays open. A question kept from a message
  * he typed is never withdrawn by a turn's end: a turn that ends with no answer to it hands it to the next one with what
  * was said since, and the turn that answers records the whole. The host cuts the running turn and starts another when
  * he sends a message it cannot hand to that turn: six of his twelve questions of 2026-12-24 were withdrawn that way,
@@ -224,9 +224,10 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   const left: string[] = []
   for (const one of owed) {
     const since = [...(one.heard ?? []), ...steps.slice(one.from ?? 0)]
-    const whole = (since.length > 0 || steps.length > 0 ? since : [e.answer ?? '']).join('\n\n')
+    const whole = (since.length > 0 || steps.length > 0 ? since : [e.answer ?? '']).join(STEP_JOINT)
+    const head = headOf(since)
     try {
-      if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
+      if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message', ...(head > 0 ? { head } : {}) } }))
       else if (one.typed) {
         left.push(`${one.id} handed to the next turn`)
         upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true, heard: since }])
