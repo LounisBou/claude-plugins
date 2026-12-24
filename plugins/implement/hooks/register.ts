@@ -160,7 +160,10 @@ async function launchReviewer($: ImplementHost): Promise<string> {
   // The review tool knows a review session by this name, in iTerm and headless alike.
   const title = reviewerTitle(codenameOf(branch.out))
   if (launcher !== null) {
-    const spawned = await $.process.run(spawnArgv(launcher, { dir: top.out, title, prompt, keepTools: ['mcp__orchestrator__review'] }), { cwd: top.out, timeoutMs: SPAWN_TIMEOUT_MS })
+    // No orchestrator names this reviewer's model and effort: it runs on those of the session that asks for it, which the launcher
+    // reads on that session's transcript (a launch naming neither was refused: « a worker needs --tier or --model »).
+    const spawned = await $.process.run(spawnArgv(launcher, { dir: top.out, title, prompt, inherit: true, keepTools: ['mcp__orchestrator__review'] }),
+      { cwd: top.out, timeoutMs: SPAWN_TIMEOUT_MS, env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
     const tty = lastLine(spawned.stdout)
     if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. Its review record is the ready gate's; nothing more to do here.`
     return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
