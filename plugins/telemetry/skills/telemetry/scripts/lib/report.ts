@@ -605,47 +605,187 @@ function lastNight(gh: Gh, repo: string): string {
   return `${said}${notGreen(gh, repo, last)}, red since ${day(runs[(green === -1 ? runs.length : green) - 1])}${green === -1 ? ` or earlier (no green one in the ${runs.length} listed)` : ''}`
 }
 
-/** The runs of a repository read for its line of the week: gh lists a thousand at most. */
+/** The runs of a repository read for its lines of the week: gh lists a thousand at most for one span of days. */
 export const CI_RUNS_READ = 1000
+/** The workflows a repository's lines of CI detail, the heaviest in minutes first. */
+export const CI_WORKFLOWS = 4
+/** The pages of a repository's issue events read for what started its runs again: a hundred events each, the newest first. */
+export const CI_EVENT_PAGES = 30
+/** A run is started by the pull request event it follows by at most the first, or precedes by the second (both dated to the second). */
+const CI_EVENT_AFTER_MS = 30_000
+const CI_EVENT_BEFORE_MS = 1_000
+/** Events as near a run as its nearest, to this, are told apart by their cause, not by their distance. */
+const CI_EVENT_TIE_MS = 5_000
+/** The labels named for the runs a label started, the most runs first. */
+const CI_LABELS = 3
+const CI_RUN_FIELDS = 'workflowName,event,conclusion,createdAt,startedAt,updatedAt,headSha,headBranch'
+/** What `gh api` keeps of a page of issue events: how many it holds, its oldest, and the events that start a pull request's runs with no new commit. */
+const CI_EVENTS_JQ = '{n: length, oldest: (.[-1].created_at // null), kept: [.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "ready_for_review" or .event == "reopened" or .event == "closed") | {at: .created_at, pr: .issue.number, event, label: (.label.name // null)}]}'
+
+/** One span of a repository's runs as gh lists them, or why there is none. */
+function runsListed(gh: Gh, repo: string, created: string): Record<string, unknown>[] | string {
+  const r = gh(['run', 'list', '-R', repo, '--created', created, '--json', CI_RUN_FIELDS, '--limit', String(CI_RUNS_READ)])
+  if (r.status !== 0) return `gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`
+  try {
+    const listed: unknown = JSON.parse(r.stdout)
+    return Array.isArray(listed) ? listed.map(record) : 'gh answered something else than a list'
+  } catch {
+    return 'gh answered no JSON'
+  }
+}
+
+/** The week's runs: one listing, or a listing a day when the week holds more than one answers. `cut`: a day held more still, its newest are read. */
+function weekRuns(gh: Gh, repo: string, start: string, end: string): { runs: Record<string, unknown>[]; cut: boolean } | string {
+  const whole = runsListed(gh, repo, `${start}..${end}`)
+  if (typeof whole === 'string' || whole.length < CI_RUNS_READ) return typeof whole === 'string' ? whole : { runs: whole, cut: false }
+  const runs: Record<string, unknown>[] = []
+  let cut = false
+  for (let day = start; day <= end; day = addDays(day, 1)) {
+    const listed = runsListed(gh, repo, day)
+    if (typeof listed === 'string') return listed
+    cut ||= listed.length >= CI_RUNS_READ
+    runs.push(...listed)
+  }
+  return { runs, cut }
+}
+
+/** An event of a pull request that starts its runs with no new commit: its opening at a head another one ran, a reopening, leaving draft, its closing, a label put or taken off. */
+interface PullEvent { readonly at: number; readonly pr: number; readonly cause: CiCause; readonly label: string | undefined; readonly off?: boolean }
+/** What starts a run again at one head, in the order a run is given one when several events stand as near: a workflow runs on a label only when it says so. */
+const CI_CAUSES = ['opened', 'reopened', 'leaving draft', 'closing', 'by a label'] as const
+const CI_CAUSE_OF: Readonly<Record<string, CiCause>> = { ready_for_review: 'leaving draft', reopened: 'reopened', closed: 'closing', labeled: 'by a label', unlabeled: 'by a label' }
+type CiCause = typeof CI_CAUSES[number]
+
+/** Those events since `since` (ms), read a page at a time until one is older; `back`: the pages ran out first, the day they reach. */
+function pullEvents(gh: Gh, repo: string, since: number): { events: PullEvent[]; back: string | undefined } | string {
+  const events: PullEvent[] = []
+  for (let page = 1; page <= CI_EVENT_PAGES; page++) {
+    const r = gh(['api', `repos/${repo}/issues/events?per_page=100&page=${page}`, '--jq', CI_EVENTS_JQ])
+    if (r.status !== 0) return `gh api failed: ${r.stderr.trim().split('\n')[0] ?? ''}`
+    let body: Record<string, unknown>
+    try {
+      body = record(JSON.parse(r.stdout))
+    } catch {
+      return 'gh answered no JSON'
+    }
+    for (const kept of Array.isArray(body['kept']) ? body['kept'].map(record) : []) {
+      const [at, pr, event] = [Date.parse(text(kept['at']) ?? ''), num(kept['pr']), text(kept['event'])]
+      const cause = CI_CAUSE_OF[event ?? '']
+      if (!Number.isFinite(at) || pr === undefined || cause === undefined) continue
+      events.push({ at, pr, cause, label: cause === 'by a label' ? text(kept['label']) : undefined, off: event === 'unlabeled' })
+    }
+    const oldest = Date.parse(text(body['oldest']) ?? '')
+    if ((num(body['n']) ?? 0) < 100 || !Number.isFinite(oldest) || oldest < since) return { events, back: undefined }
+    if (page === CI_EVENT_PAGES) return { events, back: dayOf(text(body['oldest'])) }
+  }
+  return { events, back: undefined }
+}
+
+/** The pull requests of each head branch, among those updated since `start`, and the opening of each. */
+function pullsByBranch(gh: Gh, repo: string, start: string): { by: Map<string, number[]>; opened: PullEvent[] } | string {
+  const listed = ghJson(gh, ['pr', 'list', '-R', repo, '--state', 'all', '--search', `updated:>=${start}`, '--json', 'number,headRefName,createdAt'], 1000)
+  if (typeof listed === 'string') return listed
+  const by = new Map<string, number[]>()
+  const opened: PullEvent[] = []
+  for (const pull of listed.map(record)) {
+    const [branch, number, at] = [text(pull['headRefName']), num(pull['number']), Date.parse(text(pull['createdAt']) ?? '')]
+    if (branch === undefined || number === undefined) continue
+    by.set(branch, [...(by.get(branch) ?? []), number])
+    if (Number.isFinite(at)) opened.push({ at, pr: number, cause: 'opened', label: undefined })
+  }
+  return { by, opened }
+}
+
+interface CiRun { readonly workflow: string; readonly pull: boolean; readonly conclusion: string | undefined; readonly created: number; readonly minutes: number | undefined; readonly head: string; readonly branch: string; readonly again: boolean }
+
+const ciMinutes = (runs: readonly CiRun[]): string => `${Math.round(runs.reduce((sum, run) => sum + (run.minutes ?? 0), 0))} min`
 
 /**
- * What a repository's CI ran since `start`, in figures with no threshold: its runs, those of pull requests, those
- * cancelled, the median duration of those that finished, and the pull request runs past the first of a workflow at one
- * head (started again with no new commit: a label, a reopening, an undraft). A listing that reaches gh's limit says it
- * holds the newest only. The detail is the github tool's `ci-cost`.
+ * What a repository's CI ran from `start` to `end`, in figures with no threshold. The first line: its runs, those of pull
+ * requests, those cancelled, the median duration of those that finished, and the pull request runs past the first of a
+ * workflow at one head (started again with no new commit). Then a line a workflow, the heaviest in minutes first: its
+ * runs, its minutes, and its runs again at one head by what started them, read from the pull requests' events: a label
+ * (the labels named, a readiness gate's among them), leaving draft, a reopening, a closing, a pull request opened at a
+ * head another one ran, anything else (a re-run request, an edit). A week of more runs than gh lists at once is read a day at a time.
+ * The bill is the github tool's `ci-cost`.
  */
-export function ciLine(gh: Gh, repo: string, start: string): string {
-  const r = gh(['run', 'list', '-R', repo, '--created', `>=${start}`, '--json', 'workflowName,event,conclusion,startedAt,updatedAt,headSha', '--limit', String(CI_RUNS_READ)])
-  if (r.status !== 0) return NA(`gh run list failed: ${r.stderr.trim().split('\n')[0] ?? ''}`)
-  let listed: unknown
-  try {
-    listed = JSON.parse(r.stdout)
-  } catch {
-    return NA('gh answered no JSON')
-  }
-  if (!Array.isArray(listed)) return NA('gh answered something else than a list')
-  const runs = listed.map(record)
-  if (runs.length === 0) return 'no run'
-  const ofPulls = runs.filter(x => text(x['event'])?.startsWith('pull_request') === true)
-  const minutes = runs
-    .filter(x => x['conclusion'] === 'success' || x['conclusion'] === 'failure')
-    .map(x => (Date.parse(text(x['updatedAt']) ?? '') - Date.parse(text(x['startedAt']) ?? '')) / 60_000)
-    .filter(m => Number.isFinite(m) && m >= 0)
+export function ciLines(gh: Gh, repo: string, start: string, end: string): string[] {
+  const read = weekRuns(gh, repo, start, end)
+  if (typeof read === 'string') return [NA(read)]
+  if (read.runs.length === 0) return ['no run']
+  // A pull request run past the first of its workflow at one head is one again, the oldest read first.
   const heads = new Set<string>()
-  let again = 0
-  for (const x of ofPulls) {
-    const key = `${text(x['workflowName']) ?? ''}\n${text(x['headSha']) ?? ''}`
-    if (heads.has(key)) again++
-    else heads.add(key)
-  }
-  const middle = median(minutes)
-  return [
-    `${runs.length >= CI_RUNS_READ ? `the newest ${runs.length} runs` : `${runs.length} runs`}`,
-    `${ofPulls.length} of pull requests`,
-    `${runs.filter(x => x['conclusion'] === 'cancelled').length} cancelled`,
+  const runs: CiRun[] = read.runs.map(x => ({ x, created: Date.parse(text(x['createdAt']) ?? '') })).sort((a, b) => a.created - b.created).map(({ x, created }) => {
+    const [minutes, conclusion] = [(Date.parse(text(x['updatedAt']) ?? '') - Date.parse(text(x['startedAt']) ?? '')) / 60_000, text(x['conclusion'])]
+    const ended = conclusion === 'success' || conclusion === 'failure' || conclusion === 'cancelled'
+    const [workflow, pull, head] = [text(x['workflowName']) ?? '', text(x['event'])?.startsWith('pull_request') === true, text(x['headSha']) ?? '']
+    const again = pull && heads.has(`${workflow}\n${head}`)
+    if (pull) heads.add(`${workflow}\n${head}`)
+    return { workflow, pull, conclusion, created, minutes: ended && Number.isFinite(minutes) && minutes >= 0 ? minutes : undefined, head, branch: text(x['headBranch']) ?? '', again }
+  })
+  const middle = median(runs.flatMap(x => (x.minutes !== undefined && x.conclusion !== 'cancelled' ? [x.minutes] : [])))
+  const count = runs.filter(x => x.again).length
+  const out = [[
+    `${runs.length} runs${read.cut ? ` (a day holds more than the ${CI_RUNS_READ} gh lists: its newest)` : ''}`,
+    `${runs.filter(x => x.pull).length} of pull requests`,
+    `${runs.filter(x => x.conclusion === 'cancelled').length} cancelled`,
     middle === undefined ? 'none finished' : `median ${middle.toFixed(1)} min`,
-    `${again} again at one head`,
-  ].join(', ')
+    `${count} again at one head`,
+  ].join(', ')]
+  const since = Date.parse(`${start}T00:00:00Z`) - 86_400_000
+  const pulls = count === 0 ? { by: new Map<string, number[]>(), opened: [] } : pullsByBranch(gh, repo, addDays(start, -1))
+  const events = count === 0 ? { events: [], back: undefined } : typeof pulls === 'string' ? pulls : pullEvents(gh, repo, since)
+  const workflows = [...new Set(runs.map(x => x.workflow))].map(name => ({ name, own: runs.filter(x => x.workflow === name) }))
+    .sort((a, b) => b.own.reduce((sum, x) => sum + (x.minutes ?? 0), 0) - a.own.reduce((sum, x) => sum + (x.minutes ?? 0), 0) || a.name.localeCompare(b.name))
+  for (const { name, own } of workflows.slice(0, CI_WORKFLOWS)) {
+    const repeated = own.filter(x => x.again)
+    let line = `  ${name === '' ? 'unnamed workflow' : name}: ${own.length} runs, ${ciMinutes(own)}`
+    if (repeated.length > 0) line += `; ${repeated.length} again at one head, ${ciMinutes(repeated)}: ${typeof events === 'string' || typeof pulls === 'string' ? NA(`what started them, ${typeof events === 'string' ? events : ''}`) : startedBy(own.filter(x => x.pull), pulls.by, [...pulls.opened, ...events.events])}`
+    out.push(line)
+  }
+  if (workflows.length > CI_WORKFLOWS) out.push(`  ${workflows.length - CI_WORKFLOWS} lighter workflows not listed`)
+  if (typeof events !== 'string' && events.back !== undefined) out.push(`  the events of its pull requests are read back to ${events.back}: an older run counts as other`)
+  return out
+}
+
+/**
+ * A workflow's runs again at one head by what started each: an event of its pull request that stands near, one a run
+ * while there are enough, the first run of a head taking its own. Of several as near as the nearest, a cause the workflow
+ * shows it runs on (a run of its own with no other cause near) comes first, then the first cause of CI_CAUSES, then the
+ * nearest, then a label put before one taken off: more workflows run on the first.
+ */
+function startedBy(runs: readonly CiRun[], pulls: ReadonlyMap<string, number[]>, events: readonly PullEvent[]): string {
+  const far = (run: CiRun, e: PullEvent): number => Math.abs(run.created - e.at)
+  const nearOf = (run: CiRun, from: readonly PullEvent[]): PullEvent[] => {
+    const nearest = Math.min(...from.map(e => far(run, e)))
+    return from.filter(e => far(run, e) <= nearest + CI_EVENT_TIE_MS)
+  }
+  const candidates = new Map(runs.map(run => {
+    const numbers = pulls.get(run.branch) ?? []
+    return [run, events.filter(e => numbers.includes(e.pr) && run.created - e.at <= CI_EVENT_AFTER_MS && e.at - run.created <= CI_EVENT_BEFORE_MS)] as const
+  }))
+  const shown = new Set<CiCause>()
+  for (const [run, near] of candidates) {
+    const causes = new Set(nearOf(run, near).map(e => e.cause))
+    if (causes.size === 1) for (const cause of causes) shown.add(cause)
+  }
+  const taken = new Set<PullEvent>()
+  const causes = new Map<string, CiRun[]>()
+  const labels = new Map<string, number>()
+  for (const [run, near] of candidates) {
+    const free = near.some(e => !taken.has(e)) ? near.filter(e => !taken.has(e)) : near
+    const [event] = nearOf(run, free).sort((x, y) => Number(shown.has(y.cause)) - Number(shown.has(x.cause)) || CI_CAUSES.indexOf(x.cause) - CI_CAUSES.indexOf(y.cause)
+      || far(run, x) - far(run, y) || Number(x.off === true) - Number(y.off === true))
+    if (event !== undefined) taken.add(event)
+    if (!run.again) continue
+    const cause = event?.cause ?? 'other'
+    causes.set(cause, [...(causes.get(cause) ?? []), run])
+    if (event?.label !== undefined) labels.set(event.label, (labels.get(event.label) ?? 0) + 1)
+  }
+  const named = [...labels].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
+  const labelled = `${named.slice(0, CI_LABELS).map(([label, n]) => `${label} ${n}`).join(', ')}${named.length > CI_LABELS ? `, ${named.length - CI_LABELS} more` : ''}`
+  return [...causes].sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0]))
+    .map(([cause, own]) => `${own.length} ${cause}, ${ciMinutes(own)}${cause === 'by a label' ? ` (${labelled})` : ''}`).join('; ')
 }
 
 /** The JSON a script of the checkout printed, or why there is none. A script that fails with figures still prints them: only a missing or unparsable answer is n/a. */
@@ -1026,7 +1166,7 @@ export function report(input: ReportInput): string[] {
   out.push('', ...numbered)
   out.push('', ...driftLines(openers, rows, day => inWindow(day), input.now), compactionLine(turns, session => sessions.get(session)?.role ?? 'other'))
   // The repositories the week's sessions worked in, the tool's included: what their CI ran.
-  out.push('', ...[...spelt.values()].sort().map(repo => `CI of ${repo}: ${ciLine(input.gh, repo, start)}`))
+  out.push('', ...[...spelt.values()].sort().flatMap(repo => { const [first, ...rest] = ciLines(input.gh, repo, start, end); return [`CI of ${repo}: ${first ?? ''}`, ...rest] }))
   out.push('', ...checkLines(input))
   if (skipped.n > 0) out[0] += ` (${skipped.n} unreadable event lines or files left out)`
   return out
