@@ -11,13 +11,14 @@
 import type { Host, On, ProcessRunResult } from '../core/host.ts'
 
 // The exit codes of install.sh and of a skill's preflight, the remedy rows
-// commands/doctor.md prints. 13 comes only from a skill's preflight.
+// commands/doctor.md prints. 13 comes only from a skill's preflight, 14 only from install.
 export const REMEDIES: Record<number, string> = {
   0: 'everything satisfied',
   10: 'an upstream plugin is missing or installed but disabled: install it, then enable it in /plugin',
   11: 'a system tool is missing: install the one named above (python3 3.9+, curl, gh)',
   12: 'no GitHub token: run /pr-review:install, which opens the GitHub login in the browser',
   13: 'not a GitHub repository clone: run from one, or check the origin remote',
+  14: 'the GitHub sign-in is started: enter the code printed above in the browser, then run /pr-review:install again',
 }
 
 export function report(run: { exitCode: number; stdout: string; stderr: string }): string {

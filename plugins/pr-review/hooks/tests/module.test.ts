@@ -102,6 +102,12 @@ test('doctor answers with install.sh --check output and the remedy for its exit 
   expect(runs[0]?.argv[2]).toBe('--check')
 })
 
+test('install whose GitHub sign-in is started says to enter the code, no unexpected failure', async ($, on) => {
+  on('process.run', () => ({ value: { ...ok, exitCode: 14, stdout: 'GitHub sign-in started.' } }))
+  const out = await $.command.run({ command: 'pr-review:install', args: '' })
+  expect(out.text).toBe('GitHub sign-in started.\n\nexit 14: the GitHub sign-in is started: enter the code printed above in the browser, then run /pr-review:install again')
+})
+
 test('doctor and install read the project\'s settings: they keep the session\'s directory', async ($, on) => {
   const at: (string | undefined)[] = []
   on('process.run', (_$, e) => {
