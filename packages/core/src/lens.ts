@@ -53,11 +53,6 @@ export function lensSlug(name: string): string | undefined {
   return SLUG.test(slug) ? slug : undefined
 }
 
-/** The description a launcher gives a reader: `lens <lens> <owner/name>#<pr> <base>..<head>`. */
-export function lensDescription(facts: LensFacts): string {
-  return `lens ${lensSlug(facts.lens) ?? 'review'} ${facts.repo}#${facts.pr} ${facts.base}..${facts.head.slice(0, LENS_HEAD_CHARS).toLowerCase()}`
-}
-
 /** The facts a reader's description names, or undefined for a description of another shape. */
 export function parseLensDescription(text: string): LensFacts | undefined {
   const m = DESCRIPTION.exec(text.trim())

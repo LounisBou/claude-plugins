@@ -5,7 +5,7 @@
 // the pull request.
 
 import { DETAIL_MAX, RECORD_VERSION, type Kind } from '../core/pr-record.ts'
-import { PLAN_NEEDS, PLAN_OMITTED, reviewNeed, WAIVABLE, type Planned, type Waivable } from '../core/readiness.ts'
+import { PLAN_NEEDS, PLAN_OMITTED, reviewNeed, WAIVABLE, type Planned } from '../core/readiness.ts'
 import { isRepoName } from './e2e-scope.ts'
 
 export const PLAN_DIR = 'check-plans'
@@ -88,7 +88,6 @@ export function planExcuses(plan: CheckPlan | undefined): Excused {
 }
 
 /* The operator's waiver of a required E2E or norms check rests on his words quoted in `detail` with their date (mcp__github__record). */
-export type { Waivable }
 export const WAIVED = WAIVABLE
 
 /** A check's need as a plan writes it: a required review with its rounds. */

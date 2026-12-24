@@ -121,7 +121,6 @@ export function trialDrawn(repo: string, pr: number, now: number = Date.now()): 
 }
 // The kinds the operator's waiver lifts once the plan requires them.
 export const WAIVABLE = PR_RECORD_CONTRACT.waivable
-export type Waivable = (typeof WAIVABLE)[number]
 
 /** A plan's review need, the rounds a required review runs at most; a one-pass review is one round. */
 export type ReviewNeed = { readonly need: 'required'; readonly max: number }

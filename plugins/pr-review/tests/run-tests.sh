@@ -304,7 +304,6 @@ auth_run() {
     /bin/sh -c "cd '$WORK/repo' && bash \"\$@\"" sh "$@" > "$A/out" 2>&1
   echo $? > "$A/code"
 }
-LOGIN_LINE="gh auth login --hostname github.com --git-protocol https --web --clipboard"
 leaked=0
 leak_check() { grep -q "$FAKE_SECRET" "$A/out" && leaked=$((leaked + 1)); }
 

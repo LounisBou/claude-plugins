@@ -316,8 +316,8 @@ test('an absent, empty or unparseable row file is no row', async () => {
   expect(rows['sessions/empty']).toBeUndefined()
 })
 
-// The row is written the way the launcher writes it (iterm_agent.py row_write): a temporary
-// file beside it, then one rename, so a reader never meets a row caught mid-write.
+// The row is written to a temporary file beside it, then one rename, so a reader never meets a
+// row caught mid-write.
 test('the row is written to a temporary file beside it, then renamed into place', async () => {
   const { dollar, files, ran } = fakeDollar()
   await writeSession(dollar, 's', { role: 'worker', name: 'Agent: one' })

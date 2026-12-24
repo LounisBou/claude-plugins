@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  agentsOf, archiveOf, carriesReady, endedLines, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
+  agentsOf, archiveOf, carriesReady, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
   blockerFallen, defectRowsLine, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
@@ -194,11 +194,6 @@ describe('an unattended pull request', () => {
       'En anomalie : acme/app#7 (sans worker depuis 11:00) ; inconnues pour acme/lib, acme/web (forge illisible)')
   })
 
-  it('ends the lines of the pull requests no longer open, in the repositories the forge answered for', () => {
-    const lines = [line(), line({ pr: 8 }), line({ repo: 'acme/lib', pr: 3 })]
-    const open = new Map([['acme/app', [8]]])
-    assert.deepEqual(endedLines(lines, open).map(l => prKey(l.repo, l.pr)), ['acme/app#7'])
-  })
 
   describe('a ready row nobody is on', () => {
     // A dispatch row, open and ready unless changed; a field changed to undefined is left out.

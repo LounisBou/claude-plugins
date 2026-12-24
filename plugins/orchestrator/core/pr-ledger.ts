@@ -727,7 +727,3 @@ export function readyRowsLine(list: readonly ReadyRow[]): string | null {
   return lines.length === 0 ? null : lines.join('\n')
 }
 
-/** The lines whose pull request is no longer open, in the repositories the forge listed (`open`, by repository). */
-export function endedLines(lines: readonly LedgerLine[], open: ReadonlyMap<string, readonly number[]>): LedgerLine[] {
-  return lines.filter(line => open.has(line.repo) && !(open.get(line.repo) ?? []).includes(line.pr))
-}

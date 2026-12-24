@@ -303,9 +303,6 @@ press() {
   sleep 1
   record "after: $*"
 }
-# The row of the tab bar, its titles in their order with no mark between them.
-BAR='Sessions +Questions( \([0-9]+\))? +Réponses +Décisions( \([0-9]+\))? +Demandes'
-bar_row() { screen | grep -nE "$BAR" | head -1 | cut -d: -f1; }
 # A left click (SGR press then release) on the first cell of `$1` on the screen, or on the row `$2`.
 click() {
   local row col

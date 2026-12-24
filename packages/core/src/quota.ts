@@ -44,10 +44,6 @@ export interface Quota {
   readonly at: string
 }
 
-export function quotaFilePath(state: string, account: string): string {
-  return `${state.replace(/\/+$/, '')}/${QUOTA_DIR}/${account}.json`
-}
-
 type Fields = Record<string, unknown>
 const fields = (value: unknown): Fields | undefined => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : undefined)
 const figure = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
