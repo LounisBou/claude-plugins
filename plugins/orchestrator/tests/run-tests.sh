@@ -3534,6 +3534,7 @@ asked = []
 m.run = lambda fn: None
 m.build_command = lambda *a, **k: 'sleep $AIHMARK'
 m.open_home_tab = lambda socket, title, anchor, what, place=None: (asked.append('%s|%s' % (socket, title)), ('/dev/ttys962', {'terminal': m.NO_TAB}))[1]
+m.ITERM.owner = lambda own: 'S-CALLER'
 code = 0
 with open('$WORK/ag.out', 'w') as out, open('$WORK/ag.err', 'w') as err, \
      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -3551,9 +3552,35 @@ print('%s|%s' % (code, ','.join(asked) or 'no-tab'))
     "0|no-tab|Review: a⏎Review: b|1" \
     "$(ag_spawn --title 'Review: b')|$(ag_bar)|$(grep -cx "$(agsrv display-message -p -t home:1 '#{pane_tty}')" "$WORK/ag.out")"
   AG0=$(agsrv display-message -p -t home:0 '#{pane_tty}')
+  # A session in one of these windows reads its window as tmux:<socket path>:<window id> (its
+  # TMUX and its row), and the module looks up what a session of no role launched by that id.
+  ag_chain() { "$py" -c "
+import json, sys
+print(','.join(e['tab_id'] for e in map(json.loads, open(sys.argv[1])) if e['owner'] == 'S-CALLER'))" "$AUDSTATE/chains/ttys900.jsonl" 2>&1; }
+  check "the launching session's chain names each window as a session inside reads it, by the socket's path" \
+    "$(agsrv list-windows -t home -F 'tmux:#{socket_path}:#{window_id}' | paste -sd, -)" "$(ag_chain)"
+  ag_close() { # <tty> <title>: the close's exit code and whether it said the session closed
+    local said; said=$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$1" --expect-title "$2" 2>/dev/null); printf '%s|%s' "$?" "$(printf '%s\n' "$said" | grep -cx "closed 1 session on $1")"; }
+  ag_up() { agsrv has-session -t home 2>/dev/null && echo up || echo ended; }
+  ag_gone() { # <what to wait for: a bar, or ended>: what is there once it is, or after 5 s
+    local n=0; until [ "$(ag_up)$(ag_bar 2>/dev/null)" = "$1" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done; printf '%s' "$(ag_up)$(ag_bar 2>/dev/null)"; }
   check "any session closes one by its tty, window 0 like the others, the rest kept" \
-    "1|Review: b" \
-    "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$AG0" --expect-title 'Review: a' 2>/dev/null | grep -cx "closed 1 session on $AG0")|$(ag_bar)"
+    "0|1|Review: b" "$(ag_close "$AG0" 'Review: a')|$(ag_bar)"
+  check "an agent launched once window 0 is gone is a window after the last" \
+    "0|no-tab|Review: b⏎Review: c" "$(ag_spawn --title 'Review: c')|$(ag_bar)"
+  # The two ends of a launched session: its process leaves by itself (the module's exit of one
+  # at rest), or a session closes it by its tty (a reviewer at its verdict). Each takes its
+  # window alone, and the last one to go ends the server, which its tab's client ends with.
+  agsrv send-keys -t 'home:Review: b' C-c
+  check "an agent whose process ends by itself takes its window alone" "upReview: c" "$(ag_gone 'upReview: c')"
+  AGC=$(agsrv display-message -p -t 'home:Review: c' '#{pane_tty}')
+  check "the close of the last window is told as any close, and the server ends with it" \
+    "0|1|ended" "$(ag_close "$AGC" 'Review: c')|$(ag_gone ended)"
+  check "the next agent starts the server again, in a tab asked again, and the chain keeps the live windows alone" \
+    "0|$AGSRV|Agents: Coord: c|Review: d|1" \
+    "$(ag_spawn --title 'Review: d')|$(ag_bar)|$(ag_chain | tr ',' '\n' | grep -c .)"
+  agsrv send-keys -t 'home:Review: d' C-c
+  check "and the server ends when the process of its last window ends by itself" "ended" "$(ag_gone ended)"
   agsrv kill-server 2>/dev/null
   ag_dry() { ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" CLAUDE_CONFIG_DIR="$AUDCFG" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME \
     ORCHESTRATOR_PS_TABLE="$WORK/ps-aih.txt" ORCHESTRATOR_TRUST_FILE="$AUDTRUST" "$@" bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --title 'Work: a' --model a-model --effort high 2>&1 | grep '^agents_server=' | nl_join; }

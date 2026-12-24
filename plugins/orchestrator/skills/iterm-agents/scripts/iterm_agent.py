@@ -4022,6 +4022,14 @@ class AgentsHome(TmuxTerminal):
     def __init__(self, server):
         super().__init__(server)
         self._owners = {}
+        # The socket as tmux resolves it, which a session inside reads in TMUX: a window has one
+        # id from inside and from outside, the one the module looks a launched session up by.
+        self.socket = os.path.join(os.path.realpath(os.path.dirname(home_socket_path(server))),
+                                   server)
+
+    def survives(self, stable_id):
+        # The close of the last window ends the server: nothing answers, and nothing survives.
+        return home_answers(self.server) and super().survives(stable_id)
 
     def owner(self, own):
         if own not in self._owners:
@@ -7721,6 +7729,11 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             made.update(shown)
             term = AgentsHome(agents)
             tab_id = term.identity(new_tty)[1]
+            if own:
+                # The windows of this session's earlier server ended with it, and a new server
+                # counts its windows from the same id.
+                chain_drop(own, {e["tab_id"] for e in chain_read(own)
+                                 if e["tab_id"].startswith("tmux:%s:" % term.socket)})
             made.update(home=agents, tty=new_tty, tab_tty=tab_tty)
             print("spawn: agents' server %s, window 0 on %s, shown in the tab on %s"
                   % (agents, new_tty, tab_tty), file=sys.stderr)
