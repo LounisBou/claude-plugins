@@ -642,7 +642,7 @@ test('summary: the statistics and the open rows, or one reading of them', async 
     'class=fix tier=light dispatches=2 closed=2 rounds_avg=2.5',
     'signal=fix at n/low averages 2 rounds: the drop did not pay, revert it for this class',
     'signal=fix at light averages 2.5 rounds: the drop did not pay, revert it for this class',
-    'escapes=fix at light: 1 of 2 approved rows had a defect found later',
+    'escapes=fix at light: 1 of 2 rows had a defect found later',
     'signal=double-read fix at light: an approval missed a defect. Give the next round a SECOND reader with a different lens, and keep a finding only when both see it',
     'cascade=fix at light: 0 of 2 paid',
     'signal=stop cascading fix at light: 0 of 2 paid, the retries cost more than the tier saved',

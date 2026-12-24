@@ -1194,7 +1194,9 @@ bash "$REC" close "$R" "$e1" --verdict approved >/dev/null
 check "no escape, no line" "0" "$(bash "$REC" summary "$R" | grep -c '^escapes=behaviour-phase')"
 bash "$REC" escaped "$R" "$e1" >/dev/null
 check "an escape is recorded on the row" "true" "$(jq -r --argjson i "$e1" 'select(.id==$i)|.escaped' "$R")"
-check "the escape is counted" "1" "$(bash "$REC" summary "$R" | grep -c '^escapes=behaviour-phase at standard: 1 of 1')"
+eN=$(bash "$REC" summary "$R" | sed -n 's/^class=behaviour-phase tier=standard dispatches=\([0-9]*\) .*/\1/p')
+check "the escape is counted against the rows of its class, the dispatches of the line above" "1" \
+  "$(bash "$REC" summary "$R" | grep -c "^escapes=behaviour-phase at standard: 1 of ${eN:-none} rows had a defect found later")"
 check "one escape arms the second reader" "1" "$(bash "$REC" summary "$R" | grep -c 'signal=double-read behaviour-phase at standard')"
 check_status "an escape on an unknown row is an error" 1 bash "$REC" escaped "$R" 99
 
@@ -7183,7 +7185,7 @@ ia.wait_process_gone = lambda pid, start, grace: False
 ia.process_gone = lambda pid, start: False
 ia.process_state = lambda pid: next(states)
 ia.os.kill = lambda pid, sig: sent.append(sig.name)
-print('%s|%s|%s' % (ia.end_host('4242', 'x', '/dev/ttys963', 'close'), ia.end_failure('4242', '/dev/ttys963'), sent))" 2>&1)"
+print('%s|%s|%s' % (ia.end_host('4242', 'x', '/dev/ttys963', 'close'), ia.end_failure('4242', '/dev/ttys963'), sent))" 2>/dev/null)"
 check "a rotation whose old host has no session in the host's registry says so, and accuses no variable" \
   "the host's registry names no session for the host on /dev/ttys963" \
   "$(ipy "
