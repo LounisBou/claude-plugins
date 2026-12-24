@@ -4831,9 +4831,10 @@ export async function refreshRowAndDeck($: Host<'clock' | 'env' | 'fs' | 'plugin
 // so a host that is exiting does not count), the one started last when several do, so a
 // replacement wins over the session it replaced. Then, when that is unset or finds none, the
 // chain that names the agent's tty (chainOwnerTty) and the live orchestrator row measured on
-// that chain's tty, the latest if two; a chain whose owner tty holds no live orchestrator
-// leaves the entry orphaned, one log line. A pid the process table cannot be read for is never
-// judged dead. Null when neither path finds one.
+// that chain's tty, the latest if two; a chain whose owner tty holds no live session at all
+// leaves the entry orphaned, one log line (a live session of another role or of none launched
+// the agent: nothing is said). A pid the process table cannot be read for is never judged
+// dead. Null when neither path finds one.
 export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'>, tty: string | null, agent: string, what: string): Promise<CoordinatorTo | null> {
   const dir = `${await dataDir($)}/chains`
   const listed: readonly { name: string; kind: string; mtimeMs?: number }[] = tty ? await $.fs.list(dir).catch(() => []) : []
@@ -4870,11 +4871,16 @@ export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'
   }
   const rows = `${await storeOf($)}/sessions`
   const orchestrators = new Map<string, SessionRow>()
+  const others: SessionRow[] = []
   for (const entry of await $.fs.list(rows).catch(() => [])) {
     // A row write in flight (writeAtomic) is no orchestrator of its own.
     if (entry.name.includes('.tmp-')) continue
     const row = parseSessionRow(String(await $.fs.read(`${rows}/${entry.name}`).catch(() => '')))
-    if (row?.role !== 'orchestrator' || !row.name || !row.tty) continue
+    if (!row?.name || !row.tty) continue
+    if (row.role !== 'orchestrator') {
+      others.push(row)
+      continue
+    }
     const held = orchestrators.get(row.tty)
     if ((!held || row.updated_at > held.updated_at) && await live(row.pid)) orchestrators.set(row.tty, row)
   }
@@ -4885,7 +4891,10 @@ export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'
     return found.name
   }
   const stale = tty ? chainOwnerTty(chains, tty) : null
-  if (stale) await logLine($, 'supervision', `${what}: the chain on ${stale} names ${tty} and has no live owner: the entry is orphaned`)
+  if (!stale) return null
+  // A live session that is no orchestrator sits on the chain's tty: it launched the agent, and the entry is not orphaned.
+  for (const row of others) if (row.tty === stale && await live(row.pid)) return null
+  await logLine($, 'supervision', `${what}: the chain on ${stale} names ${tty} and has no live owner: the entry is orphaned`)
   return null
 }
 

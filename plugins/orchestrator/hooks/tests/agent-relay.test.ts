@@ -619,6 +619,8 @@ test('a session a live session that is no orchestrator launched sends nothing, a
   expect(fx.sent).toEqual([])
   expect(fx.logged.filter(l => l.includes('no orchestrator found') || l.includes('try 1 of'))).toEqual([])
   expect(fx.logged.some(l => l.includes('relay: Review: awaiting-communication-st sends nothing: Migration PTI launched it, which is no orchestrator'))).toBe(true)
+  // Seen 2026-12-24, 87 lines in a day: the chain of the live session that launched it was said to have no live owner.
+  expect(fx.logged.filter(l => l.includes('the entry is orphaned'))).toEqual([])
   // The chain names its tty under another tab's owner (a tty is recycled): nobody known launched it, and the reason is tried again.
   const recycled = launched(null, 'Migration PTI')
   recycled.files.set(`${STATE}/chains/ttys012.jsonl`, JSON.stringify({ tab_id: 'tab-r', tty: '/dev/ttys005', owner: 'ANOTHER-TAB' }) + '\n')
