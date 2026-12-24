@@ -474,11 +474,18 @@ test('a bare pr-readiness answers the state carried and what is missing, and wri
   expect(seen.pull?.labels).toEqual(['Not Ready'])
 })
 
-test('a bare pr-readiness on a pull request the gate reads ready says so, and writes no label', async ($, on) => {
+test('a bare pr-readiness on a pull request the gate reads ready says so, names what puts a label behind it, and writes no label', async ($, on) => {
   const seen = await world($, on, { labels: ['Not Ready'] })
   const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
-  expect(out).toEqual({ result: 'not-ready; the gate reads it ready' })
+  expect(out).toEqual({ result: 'not-ready; the gate reads it ready: pr-gate puts the label' })
   expect(seen.pull?.labels).toEqual(['Not Ready'])
+})
+
+test('a bare pr-readiness on a pull request that carries Ready and the gate reads ready names nothing to put', async ($, on) => {
+  const seen = await world($, on, { labels: ['Ready'] })
+  const out = await $.tool.call(gh('pr-readiness', { pr: 12 }))
+  expect(out).toEqual({ result: 'ready; the gate reads it ready' })
+  expect(seen.pull?.labels).toEqual(['Ready'])
 })
 
 test('a bare pr-readiness whose gate cannot be read answers it unverified, no error', async ($, on) => {

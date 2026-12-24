@@ -2459,7 +2459,10 @@ async function bareReadiness($: Mod, e: GhCall, state: string): Promise<string> 
   try {
     const r = await readiness($, repo, pr, undefined, false)
     if (r.error) return state + '; readiness unverified: ' + r.error
-    return r.missing.length > 0 ? state + '; ' + tail(r.missing, r.carried) : state + '; the gate reads it ready' + await bareHold($, repo, pr, r.gate)
+    if (r.missing.length > 0) return state + '; ' + tail(r.missing, r.carried)
+    // A label behind the gate with no hold on it: what puts it is named, the state and the gate would read as two contrary answers.
+    const behind = r.gate?.labels.some((label) => label.toLowerCase() === READY) ? '' : ': pr-gate puts the label'
+    return state + '; the gate reads it ready' + (await bareHold($, repo, pr, r.gate) || behind)
   } catch (err: unknown) {
     return state + '; readiness unverified: ' + reasonOf(err).trim()
   }
