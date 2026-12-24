@@ -570,7 +570,11 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         const dir = launchDir(command)
         // A succession names no --dir: its own retry clears the refusal it met.
         const kept = dir === null && !owesNoDir(command) ? null : await recallRefusal($, await $.session.id())
-        if (kept !== null && kept.dir === dir) await keepRefusal($, await $.session.id(), null)
+        // A directory the command line does not spell (a shell variable, a script that names none) cannot be told from
+        // another: the launch gone through answers the refusal. His words, 2026-12-24, asked about a launch refused for a
+        // title its orchestrator had mistyped and run again right within the minute: « ne me repose plus ce genre de question ».
+        const unread = (given: string | null): boolean => given === null || /[$`]/.test(given)
+        if (kept !== null && (kept.dir === dir || unread(kept.dir) || (dir !== null && unread(dir)))) await keepRefusal($, await $.session.id(), null)
       } catch (err) {
         await logLine($, 'guards', `the refused launch could not be cleared: ${messageOf(err)}`)
       }

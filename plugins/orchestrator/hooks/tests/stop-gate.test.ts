@@ -2116,6 +2116,14 @@ test('a refused launch survives a reload of the module, is read from any script,
   await run(handlers, kept.dollar, spawn, refused)
   await run(handlers, kept.dollar, spawn.replace('/w/prose', '/w/elsewhere'), { result: { stdout: '/dev/ttys021' } })
   expect((await endTurn(handlers, kept.dollar, working)).block).toBe(refusedLaunchLeft(refusal))
+  // A directory the refused line spelt with a shell variable, or a script that named none, is answered by the launch gone through.
+  for (const first of [spawn.replace('/w/prose', '"$W/$name"'), 'bash /p/scripts/workspace.sh open']) {
+    const loop = fakeDollar({ launchName: 'Orch: belt' })
+    const { handlers: looped } = mounted()
+    await run(looped, loop.dollar, first, refused)
+    await run(looped, loop.dollar, spawn, { result: { stdout: '/dev/ttys021' } })
+    expect((await endTurn(looped, loop.dollar, working)).block).toBeUndefined()
+  }
   // A succession names no --dir: its own retry gone through clears it, a command that only says `spawn` does not.
   const succession = 'bash /p/skills/iterm-agents/scripts/iterm-agent.sh spawn --successor --prompt p'
   for (const [retry, left] of [[succession, undefined], ['grep -n spawn launcher.ts', refusedLaunchLeft(refusal)]] as const) {
