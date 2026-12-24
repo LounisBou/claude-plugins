@@ -17,13 +17,6 @@ export function mount(register: (on: On<World>) => void): Hook[] {
 
 export { hookOf as hook, hooksOn }
 
-// The first hook on the Skill tool whose skill matcher takes `skill`.
-export function skillHookOf(hooks: Hook[], skill: string) {
-  const found = hooksOn(hooks, 'tool.call').find(h => h.matcher?.['tool'] === 'Skill' && h.matcher['skill'] instanceof RegExp && h.matcher['skill'].test(skill))
-  if (!found) throw new Error(`no Skill hook for ${skill}`)
-  return found
-}
-
 // next(e) as the chain beneath: records what it was handed and answers it.
 export function nextOf(answer: (e: unknown) => unknown = e => e): { next: ((e: unknown) => Promise<unknown>) & { called: boolean }; seen: unknown[] } {
   const seen: unknown[] = []
