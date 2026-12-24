@@ -8,7 +8,7 @@
 // trimmed, the gate a number) and the brief's prompt, its lint verdict and its path, and keeps the
 // refusals that read who the caller is: an opening's and a wake's caller, an Orch title's caller.
 import { resolve } from 'node:path'
-import { currentSessionName, NAMES_CONTRACT, prefixesOf, roleOf } from '../../../core/names.ts'
+import { currentSessionName, NAMES_CONTRACT, prefixesOf } from '../../../core/names.ts'
 import type { LauncherRequest, OptionValue } from '../../../core/launcher.ts'
 import { costRowOf } from '../../../hooks/review-reading.ts'
 import type { Run } from '../../orchestrator/scripts/lib/process.ts'
@@ -154,11 +154,14 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   if (plan) {
     if (!['1', '2', 'auto'].includes(plan)) refuse(`spawn: refused: --plan is 1, 2 or auto, got '${plan}'`)
     // A successor is an orchestrator's, an auditor's or the coordinator's: the adapter, which reads the caller's name, refuses any other.
-    if (!(open || wake || auditor || coordinator || successor || (resume && roleOf(title) === 'worker'))) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed worker's resume, an auditor, or a successor (an orchestrator's, an auditor's or the coordinator's): an orchestrator's workers run on the plan of the session that spawns them")
+    if (!(open || wake || auditor || coordinator || successor || resume)) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed session's resume, an auditor, or a successor (an orchestrator's, an auditor's or the coordinator's): an orchestrator's workers run on the plan of the session that spawns them")
   }
-  // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of.
-  if (resume && !wake && !(auditor && of) && (roleOf(title) !== 'worker' || successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or a worker's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed worker of the same checkout resumes")
+  // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of. A closed session's is
+  // any name's: a role's own way in refuses its title below.
+  if (resume && !wake && !(auditor && of) && (successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or a closed session's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed session of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
+  // A closed session resumed keeps the name it had, a role's shape or not.
+  if (resume && title && !wake && !auditor) o['title_free'] = true
   if ((open || wake) && !deps.env['ORCHESTRATOR_DRY_RUN'] && (deps.env['ORCHESTRATOR_SELF_TTY'] || deps.env['ORCHESTRATOR_PS_TABLE'])) {
     refuse(`spawn: refused: ${open ? '--open' : '--wake'} reads its caller from the real process table, and ORCHESTRATOR_SELF_TTY or ORCHESTRATOR_PS_TABLE would stand in for it: both are for tests and dry runs`)
   }

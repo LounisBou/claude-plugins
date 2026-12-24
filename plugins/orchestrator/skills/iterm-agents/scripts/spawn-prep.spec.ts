@@ -97,7 +97,7 @@ describe('a spawn prepared from its line', () => {
       [['--no-tab', '--title', 'Work: x'], /--no-tab goes with --wake or --open/],
       [['--wake', '--title', 'Orch: w [ab1]'], /--wake needs the recorded name/],
       [['--wake', '--title', 'Orch: w', '--model', 'm'], /--wake takes the recorded model/],
-      [['--resume', 'x'], /--resume is a wake's/],
+      [['--successor', '--resume', 'x'], /--resume is a wake's or a closed session's/],
       [['--wake', '--title', 'Orch: w', '--resume', 'a b'], /--resume needs a session id/],
       [['--open', '--title', 'Orch: o', '--plan', '3'], /--plan is 1, 2 or auto/],
       [['--plan', '2'], /--plan routes an orchestrator at its birth/],
@@ -152,6 +152,27 @@ describe('a spawn prepared from its line', () => {
     assert.deepEqual((await prepareSpawn(spawnOf('--prompt', 'p', '--tier', 'light'), d))['tier_bound'], ['m-1-2', 'low'])
     assert.match(d.warned[0] ?? '', /tier light is bound to the versioned identifier m-1-2, .* alias m instead/)
     assert.equal((await prepareSpawn(spawnOf('--prompt', 'p'), d))['tier_bound'], null)
+  })
+
+  it('takes back a session ended at rest with the command its line gave, whatever its name: one of no role, a reviewer, a worker', async () => {
+    // The line of 2026-12-24, as its holder ran it and was refused: « --resume is a wake's or a worker's ».
+    const line = (title: string) => ['--resume', 'f395bfc1-e540-4b48-93d6-89a5576e491f', '--title', title, '--prompt-file', 'f']
+    for (const title of ["Fable: agents à l'arrêt", 'Review: app#12', 'Work: a']) {
+      const o = await prepareSpawn(spawnOf(...line(title)), deps())
+      // The name it had is the name it keeps, the role's shape or not.
+      assert.deepEqual([o['title'], o['title_free']], [title, true], title)
+    }
+    assert.equal(await refusal([...line("Fable: agents à l'arrêt"), '--plan', '2']), 'prepared')
+    // A name is still owed, and a fresh session's is still held to the shape.
+    assert.equal((await prepareSpawn(spawnOf('--resume', 'abc-1', '--prompt', 'p'), deps()))['title_free'], false)
+    assert.equal((await prepareSpawn(spawnOf('--title', 'Fable: a', '--prompt', 'p'), deps()))['title_free'], false)
+    // A role's name is resumed by its own way in, as before.
+    assert.match(await refusal(line('Orch: o')), /an orchestrator's tab is opened only/)
+    assert.match(await refusal(line('Coord: c')), /a "Coord:" title is the coordinator's/)
+    assert.match(await refusal(line('Audit: a')), /an audit title is an auditor's/)
+    for (const [flag, title] of [['--open', 'Orch: o'], ['--coordinator-successor', 'Coord: c'], ['--successor', 'Orch: o']] as const) {
+      assert.match(await refusal([...line(title), flag]), /--resume is a wake's or a closed session's/, flag)
+    }
   })
 
   it('lets --plan route an auditor, the coordinator\'s successor, an orchestrator\'s successor and an auditor\'s own', async () => {
