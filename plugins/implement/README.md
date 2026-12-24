@@ -56,7 +56,10 @@ One more command, answered by the hooks module:
   `.git/implement-review.log`, both named `Review: <codename>`. The reviewer reads the diff
   with `orchestrator:lens` readers and records its pass or fail through `mcp__orchestrator__review`,
   which takes a verdict from a session of that name; github's ready gate refuses a record written
-  by the session that pushed the head. It needs the orchestrator plugin installed.
+  by the session that pushed the head. A reviewer launched through the launcher sends the session
+  that asked its verdict and its report when its turn ends, then closes by itself (one an
+  orchestrator launched is left to its orchestration): there is nothing to wait for or poll. The
+  headless one's verdict is read on its record alone. It needs the orchestrator plugin installed.
 
 ## The hooks module
 
