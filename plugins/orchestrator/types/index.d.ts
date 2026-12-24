@@ -6,8 +6,12 @@
 // not in the session's state. Kept declared for the value an earlier release left in a session.
 export type PaneOpened = boolean
 
+// What a launched session's last stop listed still running, null when none is known (hooks/resting.ts): what its own
+// rest is read on, across a reload.
+export type RestInFlight = readonly string[] | null
+
 declare module 'claude-code' {
   interface PluginState {
-    orchestrator: { paneOpened: PaneOpened }
+    orchestrator: { paneOpened: PaneOpened; restInFlight: RestInFlight }
   }
 }

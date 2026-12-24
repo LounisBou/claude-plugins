@@ -73,6 +73,8 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
   // What the launcher exports in a session it spawned, and the host commands the module ran.
   const env: Record<string, string> = { HOME }
   const commands: string[] = []
+  // The session's state, which the host holds across a reload of the module.
+  const state = new Map<string, unknown>()
   // What a case makes of an agent's checkout and of the launcher's close.
   const checkout = { status: '', ahead: '0\n', closeFails: false }
   const dollar = hostOf({
@@ -80,6 +82,10 @@ function world(options: { delivered?: readonly string[]; shell?: readonly string
     env: { get: async (key: string) => env[key] },
     session: { id: async () => 's-me' },
     command: { run: async ({ command }: { command: string }) => { commands.push(command); return {} } },
+    state: {
+      get: async (ref: { plugin: string; key: string }) => (state.has(`${ref.plugin}.${ref.key}`) ? { value: state.get(`${ref.plugin}.${ref.key}`) } : undefined),
+      set: async (ref: { plugin: string; key: string }, value: unknown) => { state.set(`${ref.plugin}.${ref.key}`, value); return undefined },
+    },
     clock: { sleep: async () => undefined, after: () => ({ cancel: () => undefined }) },
     ui: { toast: () => undefined },
     tool: { call: async (input: Record<string, unknown>) => { pushes.push(String(input['message'])); return {} } },
@@ -1089,15 +1095,15 @@ test('a launched session with a command, a subagent or a wake-up of its own stil
 })
 
 /*
- * A module reloaded at each install starts with nothing known of what the session left running (a scheduled wake-up, a
- * subagent), and so does a turn the operator interrupted, which ends with no stop. Mutation: `inFlight === null ||` removed
- * from ownRest: the exit is run.
+ * A session no stop of which was kept (one started under a module that kept none, then reloaded) has nothing known of
+ * what it left running (a scheduled wake-up, a subagent), and so does a turn the operator interrupted, which ends with no
+ * stop. Mutation: `inFlight === null ||` removed from ownRest: the exit is run.
  */
 test('a session whose last stop is not known stays open until a turn\'s end says what it left running', async () => {
   const { dollar, commands } = resting(world(), 's-mine', '502', 'Work: mine')
   const timers = timersOf(dollar)
   const hooks = capture<World>(registerResting)
-  // The reload: the start arms the reading, no stop was seen.
+  // The reload: the start arms the reading, no stop was kept.
   await hooksOn(hooks, 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
   await timers.at(-1)!()
   expect(commands).toEqual([])
@@ -1112,6 +1118,36 @@ test('a session whose last stop is not known stays open until a turn\'s end says
   await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
   await timers.at(-1)!()
   expect(commands).toEqual(['exit'])
+})
+
+/*
+ * Seen 2026-12-24: « Fable: onglet Réponses », resumed, ended its turn at 16:41:24 with nothing of its own running and was
+ * reloaded right after (an install's pass); the reloaded module read its last stop as not known and kept it open, with
+ * no line, until its holder's net at thirty minutes. What the stop listed is the session's, in its state: a module
+ * registered anew reads it. Mutation: the stop kept in a variable of `register`: no exit is run.
+ */
+test('a session reloaded after a turn\'s end that left nothing running still ends itself at its ten minutes', async () => {
+  const { dollar, commands, logs } = resting(world(), 's-mine', '502', 'Work: mine')
+  const timers = timersOf(dollar)
+  const before = capture<World>(registerResting)
+  await hooksOn(before, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [], session_crons: [] }, async () => undefined)
+  await hooksOn(before, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  // The reload: the module registers again, its variables started over, and the start arms the reading.
+  const reloaded = capture<World>(registerResting)
+  await hooksOn(reloaded, 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
+  await timers.at(-1)!()
+  expect(commands).toEqual(['exit'])
+  expect(logs.at(-1)).toContain('Work: mine on /dev/ttys002 (session s-mine) ends itself after ')
+})
+
+// What the stop listed still running holds across the reload as well: the reloaded module ends nothing over it.
+test('a session reloaded after a turn\'s end that left a command running stays open', async () => {
+  const { dollar, commands } = resting(world(), 's-mine', '502', 'Work: mine')
+  const timers = timersOf(dollar)
+  await hooksOn(capture<World>(registerResting), 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [{ command: 'gh pr checks 12 --watch', status: 'running' }], session_crons: [] }, async () => undefined)
+  await hooksOn(capture<World>(registerResting), 'session.start').at(-1)!.handler(dollar, { cwd: '/w/clone' }, async () => undefined)
+  await timers.at(-1)!()
+  expect(commands).toEqual([])
 })
 
 /*

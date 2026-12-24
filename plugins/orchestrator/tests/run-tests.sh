@@ -3517,6 +3517,158 @@ print(out.getvalue().strip())" 2>&1; }
   check "its title is read on window 0 and refuses another, the server kept" "1|1|0" \
     "$(aih_env ORCHESTRATOR_PS_TABLE="$WORK/ps-aih-noaud.txt" SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: other' --end-agents --keep-checkout > "$WORK/aih-notab.out" 2>&1; echo $?)|$(grep -c "titled 'Orch: x', which does not contain 'Orch: other'" "$WORK/aih-notab.out")|$(aihsrv has-session 2>/dev/null && echo 0 || echo 1)"
   aihsrv kill-server 2>/dev/null
+  # The agents of a session in no home session (one with no role, in a plain tab) are the windows
+  # of one server of their own, named after that session: the first agent starts it in window 0,
+  # shown by one tab, the next is a window after it, and any session closes one by its tty, window
+  # 0 like the others (the operator's order of 2026-12-24: each reviewer of /implement:review
+  # opened as an iTerm2 tab of its own). The one tab asked of the app is the server's.
+  AGSRV=agents-a1b2c3d4; AGSRV2=agents-e5f6a7b8
+  agsrv() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "${AGNOW:-$AGSRV}" "$@"; }
+  ag_bar() { agsrv list-windows -t home -F '#{window_name}' | nl_join; }
+  # <spawn's words...>: the exit code, the tab asked of the app. AGID: the caller's session id;
+  # AG_STUB: python run before the spawn; AG_VERIFY: the spawn is verified.
+  ag_spawn() {
+    aih_env CLAUDE_CODE_SESSION_ID="${AGID:-a1b2c3d4-0000}" ORCHESTRATOR_SELF_TTY=/dev/ttys900 AG_STUB="${AG_STUB:-}" "$py" -c "
+import contextlib, os, sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+asked = []
+m.run = lambda fn: None
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+m.open_home_tab = lambda socket, title, anchor, what, place=None: (asked.append('%s|%s' % (socket, title)), ('/dev/ttys962', {'terminal': m.NO_TAB}))[1]
+m.ITERM.owner = lambda own: 'S-CALLER'
+m.ITERM.create = lambda command, title, place, chain, made: (asked.append('a tab of the app'), made.update(tab_id='T9', tty='/dev/ttys963'), ('/dev/ttys963', 'T9'))[2]
+exec(os.environ['AG_STUB'])
+code = 0
+with open('$WORK/ag.out', 'w') as out, open('$WORK/ag.err', 'w') as err, \
+     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--model', 'a-model', '--effort', 'high'] + sys.argv[1:]))
+    except SystemExit as exc:
+        code = exc.code or 0
+print('%s|%s' % (code, ','.join(asked) or 'no-tab'))
+" "$@" $([ -n "${AG_VERIFY:-}" ] || echo --no-verify); }
+  # The launching session's chain entries of tmux windows, and how many each server holds.
+  ag_chain() { "$py" -c "
+import json, sys
+print(','.join(e['tab_id'] for e in map(json.loads, open(sys.argv[1])) if e['owner'] == 'S-CALLER' and e['tab_id'].startswith('tmux:')))" "$AUDSTATE/chains/ttys900.jsonl" 2>&1; }
+  ag_held() { ag_chain | tr ',' '\n' | sed -E 's|.*/(agents-[a-z0-9]+):@.*|\1|' | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd, -; }
+  ag_close() { # <tty> <title>: the close's exit code and whether it said the session closed
+    local said; said=$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$1" --expect-title "$2" 2>/dev/null); printf '%s|%s' "$?" "$(printf '%s\n' "$said" | grep -cx "closed 1 session on $1")"; }
+  ag_up() { agsrv has-session -t home 2>/dev/null && echo up || echo ended; }
+  ag_gone() { # <what to wait for: a bar, or ended>: what is there once it is, or after 5 s
+    local n=0; until [ "$(ag_up)$(ag_bar 2>/dev/null)" = "$1" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done; printf '%s' "$(ag_up)$(ag_bar 2>/dev/null)"; }
+  agsrv kill-server 2>/dev/null; AGNOW=$AGSRV2 agsrv kill-server 2>/dev/null
+  # home.conf titles a tab after the pane looked at: the agents' tab keeps the title it was opened under.
+  check "the first agent of a session in no home starts that session's agents' server in window 0, shown by one tab named after the session whatever window is looked at" \
+    "0|$AGSRV|Agents: Coord: c|Review: a|1|Agents: Coord: c" \
+    "$(ag_spawn --title 'Review: a')|$(ag_bar)|$(grep -cx "$(agsrv display-message -p -t home:0 '#{pane_tty}')" "$WORK/ag.out")|$(agsrv show-options -gv set-titles-string)"
+  check "its next agent is a window after it in the same server, and no tab is asked of the app" \
+    "0|no-tab|Review: a⏎Review: b|1" \
+    "$(ag_spawn --title 'Review: b')|$(ag_bar)|$(grep -cx "$(agsrv display-message -p -t home:1 '#{pane_tty}')" "$WORK/ag.out")"
+  AG0=$(agsrv display-message -p -t home:0 '#{pane_tty}')
+  # A session in one of these windows reads its window as tmux:<socket path>:<window id> (its
+  # TMUX and its row), and the module looks up what a session of no role launched by that id.
+  check "the launching session's chain names each window as a session inside reads it, by the socket's path" \
+    "$(agsrv list-windows -t home -F 'tmux:#{socket_path}:#{window_id}' | paste -sd, -)" "$(ag_chain)"
+  check "any session closes one by its tty, window 0 like the others, the rest kept" \
+    "0|1|Review: b" "$(ag_close "$AG0" 'Review: a')|$(ag_bar)"
+  check "an agent launched once window 0 is gone is a window after the last, and a place asked beside a tab is said to be none" \
+    "0|no-tab|Review: b⏎Review: c|1" "$(ag_spawn --title 'Review: c' --left-of /dev/ttys900)|$(ag_bar)|$(grep -c "goes after its last window; the new session is placed beside none" "$WORK/ag.err")"
+  # The two ends of a launched session: its process leaves by itself (the module's exit of one
+  # at rest), or a session closes it by its tty (a reviewer at its verdict). Each takes its
+  # window alone, and the last one to go ends the server, which its tab's client ends with.
+  agsrv send-keys -t 'home:Review: b' C-c
+  check "an agent whose process ends by itself takes its window alone" "upReview: c" "$(ag_gone 'upReview: c')"
+  AGC=$(agsrv display-message -p -t 'home:Review: c' '#{pane_tty}')
+  check "the close of the last window is told as any close, and the server ends with it" \
+    "0|1|ended" "$(ag_close "$AGC" 'Review: c')|$(ag_gone ended)"
+  check "the next agent starts the server again, in a tab asked again, and the chain keeps the live windows alone" \
+    "0|$AGSRV|Agents: Coord: c|Review: d|$AGSRV=1" "$(ag_spawn --title 'Review: d')|$(ag_bar)|$(ag_held)"
+  agsrv send-keys -t 'home:Review: d' C-c
+  check "and the server ends when the process of its last window ends by itself" "ended" "$(ag_gone ended)"
+  # The first agent is one agent among the others: refused at its verification while another
+  # launch of the same session added its window, it goes alone.
+  ag_refused="def refused(tty, d, since, made, what):
+    m.tmux_call(['-L', '$AGSRV', 'new-window', '-d', '-a', '-t', 'home:{end}', '-n', 'Review: second', 'sleep $AIHMARK'])
+    m.refuse_made(made, 'spawn: refused for the suite')
+m.await_host = refused"
+  check "the first agent refused at its verification closes its window alone: an agent launched meanwhile keeps the server" \
+    "1|upReview: second" "$(AG_VERIFY=1 AG_STUB="$ag_refused" ag_spawn --title 'Review: first' | cut -d'|' -f1)|$(ag_up)$(ag_bar)"
+  # Two first launches at once both read no server: the one whose new-session tmux refuses
+  # (the session exists) reads again and adds its window.
+  ag_late="real, calls = m.home_answers, []
+m.home_answers = lambda socket: (calls.append(1), len(calls) > 1 and real(socket))[1]"
+  check "a first launch that finds the server started meanwhile adds its window, and asks no tab" \
+    "0|no-tab|Review: second⏎Review: late" "$(AG_STUB="$ag_late" ag_spawn --title 'Review: late')|$(ag_bar)"
+  # Any other death of the start leaves no second window: the agent may already run in window 0
+  # of a server no tab shows, so that server is ended and the agent opens once, as a tab.
+  check "a start that dies once its server is up ends it, and the agent opens as a tab, never as a second window" \
+    "0|a tab of the app|ended" \
+    "$(AG_STUB="$ag_late
+m.make_home = lambda *a: m.die(\"spawn: the home server answered '' for window 0's tty\")" ag_spawn --title 'Review: twice')|$(ag_gone ended)"
+  # A tmux that fails blocks no launch from a plain tab: the agent opens as a tab, as before.
+  agsrv kill-server 2>/dev/null
+  check "a server tmux refuses to start leaves the agent a tab of the app's, and says so" \
+    "0|a tab of the app|1|1|ended" \
+    "$(AG_STUB="m.make_home = lambda *a: m.die('spawn: tmux refused to start the home server')" ag_spawn --title 'Review: g')|$(grep -cx /dev/ttys963 "$WORK/ag.out")|$(grep -c "the agents' server $AGSRV could not be started (.*): this agent opens as a tab" "$WORK/ag.err")|$(ag_up)"
+  check "so does a tab that cannot be opened, its server ended first" \
+    "0|a tab of the app|1|1|ended" \
+    "$(AG_STUB="m.open_home_tab = lambda *a, **k: m.die('spawn: the tab for the home server failed')" ag_spawn --title 'Review: h')|$(grep -cx /dev/ttys963 "$WORK/ag.out")|$(grep -c "the tab of the agents' server $AGSRV could not be opened (.*): the server was ended and this agent opens as a tab" "$WORK/ag.err")|$(ag_up)"
+  # A tab whose session id changes starts a second server for its next agents: the chain keeps
+  # the agents still open in the first, which the module reads there (what a session of no role
+  # launched, whom a reviewer's verdict goes to), and loses them once that server is gone.
+  ag_spawn --title 'Review: a' >/dev/null
+  check "the agents of an earlier server of the same tab stay in the chain while it answers" \
+    "0|$AGSRV2|Agents: Coord: c|0|no-tab|$AGSRV=1,$AGSRV2=2" \
+    "$(AGID=e5f6a7b8-0000 ag_spawn --title 'Review: e')|$(AGID=e5f6a7b8-0000 ag_spawn --title 'Review: f')|$(ag_held)"
+  agsrv kill-server 2>/dev/null
+  check "and leave it at the next launch once that server is gone" "0|no-tab|$AGSRV2=3" \
+    "$(AGID=e5f6a7b8-0000 ag_spawn --title 'Review: i')|$(ag_held)"
+  # The tab's close ends every agent of its server, as a home tab's: refused while one runs.
+  printf '/dev/ttys962 tmux -L %s attach -t home\n%s claude --name Review: e\n' "$AGSRV2" "$(AGNOW=$AGSRV2 agsrv display-message -p -t home:0 '#{pane_tty}')" > "$WORK/ps-ag.txt"
+  ag_tab() { AIHPS="$WORK/ps-ag.txt" aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 "$@"; }
+  check "the close of the agents' tab is refused while an agent runs in its server, which keeps its windows" \
+    "1|1|Review: e⏎Review: f⏎Review: i" \
+    "$(ag_tab bash "$AGENT" close --tty /dev/ttys962 >/dev/null 2>"$WORK/ag.err"; echo $?)|$(grep -c "refused: /dev/ttys962 is the tab that shows the agents' server $AGSRV2, and its close ends the 1 agent(s) running there (.*): close each agent by its own tty, or pass --end-agents to end them all; nothing was closed" "$WORK/ag.err")|$(AGNOW=$AGSRV2 ag_bar)"
+  check "--end-agents passes it, a tab that shows no agents' server is none, and neither is one whose process table cannot be read" "True False False" \
+    "$(ag_tab "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+first = (m.refuse_agents_tab('/dev/ttys962', True), m.refuse_agents_tab('/dev/ttys900', False))
+def unread(tty, strict=False):
+    if strict:
+        raise OSError('ps: no such tty')
+    return []
+m.ps_rows = unread
+print(*first, m.refuse_agents_tab('/dev/ttys962', False))" 2>&1)"
+  # The watcher of such a server cannot tell its last agent's end from its tab's close: it
+  # writes neither as the cause.
+  : > "$AUDSTATE/close.log"
+  aih_env ORCHESTRATOR_HOME_WATCH_POLL=0.1 "$py" -c "
+import sys, types; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+m.cmd_home_watch(types.SimpleNamespace(socket='$AGSRV2', tty='/dev/ttys962'))" >/dev/null 2>&1 &
+  agwatch=$!
+  sleep 0.5
+  for agw in $(AGNOW=$AGSRV2 agsrv list-windows -t home -F '#{window_id}'); do AGNOW=$AGSRV2 agsrv send-keys -t "$agw" C-c; done
+  wait "$agwatch" 2>/dev/null
+  check "the end of an agents' server with its last agent is not written as a tab closed, and its socket file goes" \
+    "1|0|absent" \
+    "$(grep -c "home: server $AGSRV2 ended: cause=last-agent-or-tab .* tty=/dev/ttys962\$" "$AUDSTATE/close.log")|$(grep -c "cause=tab-closed" "$AUDSTATE/close.log")|$([ -e "$AIHDIR/tmux-$(id -u)/$AGSRV2" ] && echo present || echo absent)"
+  agsrv kill-server 2>/dev/null; AGNOW=$AGSRV2 agsrv kill-server 2>/dev/null
+  ag_dry() { ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$AUDSTATE" CLAUDE_CONFIG_DIR="$AUDCFG" ORCHESTRATOR_SELF_TTY=/dev/ttys900 ORCHESTRATOR_SELF_ID=S-ME \
+    ORCHESTRATOR_PS_TABLE="$WORK/ps-aih.txt" ORCHESTRATOR_TRUST_FILE="$AUDTRUST" "$@" bash "$AGENT" spawn --dir "$WORK" --prompt p --trust --title 'Work: a' --model a-model --effort high 2>&1 | grep '^agents_server=' | nl_join; }
+  check "a caller that is no host session keeps its tabs, and one in a home session its windows" \
+    "agents_server=$AGSRV||" \
+    "$(ag_dry env CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000)|$(ag_dry env)|$(ag_dry env CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000 TMUX=/x/orch-1,1,0 TMUX_PANE=%1)"
+  check "and on a machine with no tmux a session's agents stay tabs" "agents-a1b2c3d4|" \
+    "$(CLAUDE_CODE_SESSION_ID=a1b2c3d4-0000 "$py" -c "
+import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+with_tmux = m.agents_socket()
+m.TMUX_BIN = '$WORK/no-such-tmux'
+print('%s|%s' % (with_tmux, m.agents_socket()))")"
   # The wake resumes each auditor right of window 0 of its woken orchestrator's home, on its
   # session's own pair, past the hour of its cache.
   aih_reset
@@ -10199,6 +10351,9 @@ app = App([W([T("1", S("S-OWN", "/dev/ttys801")), T("2", S("S-AG", "/dev/ttys802
 class Api:
     async def async_get_app(self, connection): return app
 ia.run = lambda fn: asyncio.run(fn(Api(), None))
+# This probe reads the tab an agent gets from a caller with no tmux on its machine, or that is no
+# host session: the agents' server of a session in no home has its own cases, on a real server.
+ia.agents_socket = lambda: ""
 ia.SPAWN_TIMEOUT = 1
 ia.time.sleep = lambda s: None
 ia.find_transcript = lambda d, since: "/x/t.jsonl" if scenario.startswith("transcript") else None
@@ -10241,6 +10396,7 @@ printf '/dev/ttys902 claude --name Agent: x\n' > "$PSPAWN/running"
 sprobe() { local scenario="$1" state="$WORK/spawnstate-$1" ps="$2" tty="$3"; shift 3
   rm -rf "$state"; mkdir -p "$state/chains"
   printf '{"tab_id":"2","tty":"/dev/ttys802","owner":"S-OWN"}\n' > "$state/chains/ttys801.jsonl"
+  [ -z "${SPROBE_MORE:-}" ] || printf '%s\n' "$SPROBE_MORE" >> "$state/chains/ttys801.jsonl"
   printf '{"tab_id":"7","tty":"/dev/ttys807","owner":"S-STRANGER"}\n' > "$state/chains/ttys999.jsonl"
   CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID-s-suite}" ORCHESTRATOR_BACKEND="${BACKEND:-api}" ORCHESTRATOR_STATE_DIR="$state" ORCHESTRATOR_SELF_TTY="$tty" \
     ORCHESTRATOR_MODELS_MAP="$WORK/bound-map.json" ORCHESTRATOR_PS_TABLE="$PSPAWN/$ps" "$py" "$WORK/spawn_probe.py" "$ROOT/skills/iterm-agents/scripts" \
@@ -10275,6 +10431,13 @@ res=$(sprobe agent running /dev/ttys801 --title "Agent: x")
 check "a verified agent is appended to its caller's chain, and its tty printed last" \
   "0|['/dev/ttys902']|[('2', 'S-OWN'), ('NEW', 'S-OWN')]" \
   "$(sfield "$res" exit)|$(sfield "$res" stdout)|$(sfield "$res" own)"
+# An entry naming a window of a tmux server is no tab the app lists: the app's reading of the
+# chain, which drops the entries of closed tabs, leaves it (the agents of a session in no home
+# session, read by the module while their server answers).
+res=$(SPROBE_MORE='{"tab_id":"tmux:/x/agents-a1b2c3d4:@1","tty":"/dev/ttys850","owner":"S-OWN"}' sprobe agent running /dev/ttys801 --title "Agent: x")
+check "the app's reading of a chain keeps the entry of a tmux window" \
+  "0|[('2', 'S-OWN'), ('tmux:/x/agents-a1b2c3d4:@1', 'S-OWN'), ('NEW', 'S-OWN')]" \
+  "$(sfield "$res" exit)|$(sfield "$res" own)"
 res=$(sprobe succ running /dev/ttys801 --successor --title "Orch: heir")
 check "a verified successor takes the chain" "0|absent|[('2', 'S-NEW')]" \
   "$(sfield "$res" exit)|$(sfield "$res" own)|$(sfield "$res" new)"

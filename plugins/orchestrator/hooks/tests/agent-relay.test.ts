@@ -512,6 +512,8 @@ function fake(over: Over = {}) {
     },
     ui: { toast: () => undefined, invalidate: () => undefined },
     command: { run: async () => undefined },
+    // The session's state, which the resting module keeps its last stop in: no case here reads it.
+    state: { get: async () => undefined, set: async () => undefined },
     prompt: { submit: async () => undefined },
   } satisfies HostParts
   return { dollar, files, mtimes, sent, logged, usage, ran }
