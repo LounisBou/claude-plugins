@@ -341,7 +341,6 @@ async function changeAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
     }
   }
   for (const entry of changed) await awaitAnswer($, entry)
-  for (const session of new Set(changed.filter(entry => entry.status !== 'open').map(entry => entry.sender.session))) await settleWindow($, session)
   return changed
 }
 
