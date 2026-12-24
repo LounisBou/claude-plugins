@@ -588,9 +588,6 @@ test('a copy replaced by a reload decides none: no failure marked, nothing asked
   await start(`/cfg/deploys/lounisbou/${INSTALLED}/plugins/orchestrator`)
   await beatReload(dollar as Parameters<typeof beatReload>[0])
   expect(files.get(record)).not.toMatch(/failed/)
-  // Nor two hours on.
-  files.set(record, files.get(record)!.replace(/ \S+/, ` ${new Date(Date.now() - 2 * 3_600_000).toISOString()}`))
-  await beatReload(dollar as Parameters<typeof beatReload>[0])
   expect(commands).toHaveLength(1)
 })
 

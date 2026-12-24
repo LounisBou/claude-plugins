@@ -21,10 +21,11 @@ export const CLOSE_BOUND_MS = 60_000
 const READ_BOUND_MS = 10_000
 
 /**
- * The agent to close: its name, the tty the launcher lists it idle on, its session, and the row its cost goes to.
- * `ended`: the pull request it is closed for is merged or closed, so its last turn needs no `status: done`.
+ * The agent to close: its name, the tty the launcher lists it idle on, its session, and the row its cost goes to, null
+ * for a session that has no row. `ended`: the pull request it is closed for is merged or closed, so its last turn needs
+ * no `status: done`.
  */
-export type ToClose = { agent: string; tty: string; session: string; cost?: { record: string; row: number } | undefined; ended?: boolean }
+export type ToClose = { agent: string; tty: string; session: string; cost?: { record: string; row: number } | null | undefined; ended?: boolean }
 
 /**
  * What the facts allow: `close` now, `refused` with the fact that keeps it open (told once), or `later` with why (tried again);
@@ -107,7 +108,7 @@ export async function closeAgent($: Held, a: ToClose): Promise<{ closed: boolean
   await logLine($, 'ledger', `closed ${a.agent} on ${a.tty} (session ${a.session})`)
   // The launcher's close writes the cost itself where it finds the row, and says what it did (row-cost.ts).
   const said = String(closed.stderr ?? '').split('\n')
-  if (said.some(line => line.startsWith('close: cost: '))) return { closed: true, why: null }
+  if (said.some(line => line.startsWith('close: cost: ')) || a.cost === null) return { closed: true, why: null }
   if (a.cost === undefined) {
     const warned = said.find(line => line.startsWith('close: warning: the cost of '))
     await logLine($, 'ledger', warned ?? `the cost of ${a.agent} (session ${a.session}) not recorded: no row of its brief found`)

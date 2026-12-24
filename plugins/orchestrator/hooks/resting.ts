@@ -243,7 +243,8 @@ const refused = new Set<string>()
  * says it closed, or null.
  */
 async function closeRested($: Held, one: Resting, now: number): Promise<string | null> {
-  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, ended: true }
+  // As it ends itself (endOwn): a session nobody holds, or one a session of no role launched, has no row for its cost.
+  const target: ToClose = { agent: one.name, tty: one.tty, session: one.session, ended: true, ...(one.orchestrator === null || one.launched ? { cost: null } : {}) }
   const cwd = await cwdOf($, one.session)
   const facts = await closeFacts($, target)
   const done = facts.kind === 'close' ? await closeAgent($, target) : { closed: false, why: facts.why }
