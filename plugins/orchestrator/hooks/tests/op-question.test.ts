@@ -2,7 +2,7 @@
 // The operator's own questions over a faked $: his command writes his words in his store and hands
 // them to the session, and the visible text of the turn that takes them is recorded as the answer.
 import { expect, test } from 'claude-code/testing'
-import { FIRST_WORD, QUESTION_COMMAND, forgetOpQuestions, keepStepText, questionPrompt, register as registerOpQuestion } from '../op-question.ts'
+import { FIRST_WORD, QUESTION_COMMAND, forgetOpQuestions, hisQuestion, keepStepText, questionPrompt, register as registerOpQuestion } from '../op-question.ts'
 import { OPQ_DIR, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
 import { register as registerModule } from '../register.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -305,4 +305,64 @@ test('the module registers the step hook, and the answer recorded is the text th
   while ((await stream.next()).done !== true) { /* the response passes on */ }
   await m.ended(dollar, { reason: 'answer', answer: 'Attente déclarée.' })
   expect(stored(files)[0]?.answer?.text).toBe('Le README fait 7 lignes.')
+})
+
+test('a message he types carries a question when his own words hold a question mark, what he pasted set aside', () => {
+  for (const text of [
+    'est que les successions sont de plus en plus rapide ? J\'en ai l\'impression',
+    'Dans tes instructions, répondre à mes questions, c\'est facultatif?',
+    '"Fusions et essais non portés jusqu’ici : IznoServer, mini-tech2." ça veut dire quoi ?',
+    'tu fais quoi ?\n<pasted_content id="1">log</pasted_content id="1">',
+    '« on fusionne ? »',
+  ]) expect(hisQuestion(text), text).toBe(true)
+  for (const text of [
+    'continu', 'vas-y, fusionne', '?',
+    '<pasted_content id="1">why did it fail?</pasted_content id="1">',
+    'regarde https://example.com/search?q=1 et corrige',
+    'corrige `a ? b : c` dans ce fichier',
+    '```\nwhat?\n```\ncorrige ça',
+    '[Image #3]',
+  ]) expect(hisQuestion(text), text).toBe(false)
+})
+
+test('a question he types is kept by the module, the session told nothing, and the turn that takes it answers', async () => {
+  forgetOpQuestions()
+  const { dollar, files, submitted, at } = world({ name: null })
+  const m = await started(dollar)
+  // Not a question: nothing is kept.
+  await m.typed(dollar, 'continu')
+  await m.began(dollar)
+  await m.ended(dollar, { reason: 'answer', answer: 'Je continue.' })
+  expect(stored(files)).toEqual([])
+  // A question, typed at rest: kept with his words, answered by the next turn's visible text.
+  const out = await m.typed(dollar, 'ça veut dire quoi ?') as { context?: unknown }
+  expect(out.context).toBeUndefined()
+  expect(submitted).toEqual([])
+  expect(stored(files)).toMatchObject([{ words: 'ça veut dire quoi ?', status: 'open', session: 's-me', name: null }])
+  await m.began(dollar)
+  await m.step(dollar, 'Cela veut dire ceci.')
+  at('2026-12-03T08:53:00Z')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Cela veut dire ceci.', at: '2026-12-03T08:53:00.000Z', from: 'message' } })
+  // A peer's message and a command's prompt are not his words.
+  await m.typed(dollar, 'tu es là ?', { origin: { kind: 'peer' } })
+  await m.typed(dollar, 'tu es là ?', { command: 'x' })
+  expect(stored(files).length).toBe(1)
+})
+
+test('a question he types over a running turn is answered by what the turn says from there on; a turn he interrupts withdraws it', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs } = world({ name: 'Orch: billing' })
+  const m = await started(dollar)
+  await m.began(dollar)
+  await m.step(dollar, 'Je lance les tests.')
+  await m.typed(dollar, 'pourquoi tu es à l\'arrêt ?')
+  await m.step(dollar, 'Je ne le suis pas : la suite tourne.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Je ne le suis pas : la suite tourne.' } })
+  await m.typed(dollar, 'et maintenant ?')
+  await m.began(dollar)
+  await m.ended(dollar, { reason: 'aborted', answer: 'coupé' })
+  expect(stored(files)[1]).toMatchObject({ status: 'withdrawn', withdrawn: { reason: 'the turn ended without an answer (aborted)' } })
+  expect(logs.some(line => line.includes(`${stored(files)[1]!.id} withdrawn`))).toBe(true)
 })

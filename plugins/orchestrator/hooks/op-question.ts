@@ -1,10 +1,13 @@
 // hooks/op-question.ts
-// The operator's own questions to a session, asked by his command `/question <words>` and kept in
-// his store (op-question-format.ts holds the file). The module writes the question itself, with the
-// words he typed after the command, hands them to the session as a prompt, and records the visible
-// text of the turn that takes them as the answer. Registered in every main session, whatever its
+// The operator's own questions to a session, kept in his store (op-question-format.ts holds the
+// file): a message he types that carries a question (hisQuestion), and the words of his command
+// `/question <words>`, for a question with no question mark. The module writes the question itself
+// and records the visible text of the turn that takes it as the answer; the command also hands its
+// words to the session as a prompt. Registered in every main session, whatever its
 // role. His ruling of 2026-12-22 replaced the first form, a tool the model owed a call to: it cost a
-// rule beside each prompt he typed, in every session, and a nudge when the call was missed.
+// rule beside each prompt he typed, in every session, and a nudge when the call was missed. With the
+// command alone no question of his entered the store (none from 2026-12-22 to 2026-12-24, on three
+// machines), which he read as the tab broken: the module now keeps what he types, the session told nothing.
 import { updateOver } from '../core/store-io.ts'
 import { roleOf } from '../core/names.ts'
 import { typedByOperator } from './models-guard.ts'
@@ -27,8 +30,11 @@ export const FIRST_WORD = '[orchestrator module] Before any tool call, write one
 export const questionPrompt = (id: string, words: string): string =>
   `[orchestrator module] Your operator asks you, by /${QUESTION_COMMAND} (${id}):\n${words}\nAnswer him in your message: the text of this turn is kept as his answer.`
 
-/** A question and the month file that holds it. */
-type Asked = { readonly id: string; readonly path: string }
+/**
+ * A question and the month file that holds it. `from`: the steps of the running turn already said when he typed it,
+ * which are no part of its answer. `typed`: kept from a message he typed, not from his command.
+ */
+type Asked = { readonly id: string; readonly path: string; readonly from?: number; readonly typed?: true }
 
 /** The questions handed to the session that no turn took yet, by session. */
 const asked = new Map<string, Asked[]>()
@@ -96,11 +102,19 @@ async function close($: Held, one: Asked, change: (entry: OpQuestion) => OpQuest
   await updateOver(storeIo($), one.path, current => withChanged(current, one.id, entry => (entry.status === 'open' ? change(entry) : entry)))
 }
 
-/** His command: the question written in his store, then handed to this session. What he reads back. */
-export async function ask($: Held, args: unknown): Promise<string> {
-  const words = trimmed(args)
-  if (words === null) return `Usage : /${QUESTION_COMMAND} <votre question>. La réponse de cette session est gardée dans l'onglet « Réponses ».`
-  const sessionId = await $.session.id()
+// What of a message is not his own words: what he pasted, an image's mark, code, an address.
+const NOT_HIS_WORDS = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content[^>]*>|```[\s\S]*?```|`[^`\n]*`|\[Image #\d+\]|\bhttps?:\/\/\S+/g
+// A question mark that ends a word of his, a closing quote or bracket after it or not.
+const ASKS = /[^\s?!]\s?\?+["'»)\]]*(?:\s|$)/
+
+/** Whether a message he typed carries a question of his: a question mark in his own words, what he pasted set aside. */
+export function hisQuestion(text: string): boolean {
+  const own = text.replace(NOT_HIS_WORDS, ' ')
+  return ASKS.test(own) && own.trim().split(/\s+/).length >= 2
+}
+
+/** The question as his store holds it, and where. */
+async function entryOf($: Held, sessionId: string, words: string): Promise<{ entry: OpQuestion; one: Asked }> {
   const now = await nowOf($)
   const at = now.toISOString()
   const name = await nameOf($, sessionId)
@@ -110,7 +124,31 @@ export async function ask($: Held, args: unknown): Promise<string> {
     session: sessionId, name, role, orchestration: orchestrationFor(role, name, trimmed(await $.env.get('ORCHESTRATOR_REPORTS_TO'))), machine: await machineOf($),
     opened_at: at, status: 'open', answer: null, withdrawn: null,
   }
-  const one: Asked = { id: entry.id, path: monthFile(await dataDir($), at) }
+  return { entry, one: { id: entry.id, path: monthFile(await dataDir($), at) } }
+}
+
+/**
+ * A message he typed that carries a question: written in his store and tied to the turn that takes it, the running one
+ * (its text from here on) or the next to start. The session is told nothing; a store that cannot be written is one log line.
+ */
+export async function keepTyped($: Held, sessionId: string, text: string, turn: string | null): Promise<void> {
+  const words = trimmed(text)
+  if (words === null || !hisQuestion(words)) return
+  const { entry, one } = await entryOf($, sessionId, words)
+  await updateOver(storeIo($), one.path, current => withQuestion(current, entry))
+  const running = turn !== null || busy.has(sessionId)
+  const kept: Asked = { ...one, typed: true, ...(running ? { from: (said.get(sessionId) ?? []).length } : {}) }
+  const into = running ? pending : upcoming
+  into.set(sessionId, [...(into.get(sessionId) ?? []), kept])
+}
+
+/** His command: the question written in his store, then handed to this session. What he reads back. */
+export async function ask($: Held, args: unknown): Promise<string> {
+  const words = trimmed(args)
+  if (words === null) return `Usage : /${QUESTION_COMMAND} <votre question>. La réponse de cette session est gardée dans l'onglet « Réponses ».`
+  const sessionId = await $.session.id()
+  const { entry, one } = await entryOf($, sessionId, words)
+  const at = entry.at
   try {
     await updateOver(storeIo($), one.path, current => withQuestion(current, entry))
   } catch (err) {
@@ -149,7 +187,11 @@ export function turnStarted(sessionId: string): void {
   if (taken.length > 0) pending.set(sessionId, [...(pending.get(sessionId) ?? []), ...taken])
 }
 
-/** The answers the ended turn owes: its visible text, steps joined, else its final text; none when it was interrupted. */
+/**
+ * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at), else its
+ * final text; none when it was interrupted. A question kept from a message he typed is then withdrawn, where his
+ * command's stays open: he interrupted the turn himself, and types again.
+ */
 export async function answerFromTurn($: Held, e: { readonly reason?: string; readonly answer?: string }): Promise<void> {
   const sessionId = await $.session.id()
   busy.delete(sessionId)
@@ -158,19 +200,22 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
   said.delete(sessionId)
   if (owed === undefined) return
   pending.delete(sessionId)
-  const whole = steps.length > 0 ? steps.join('\n\n') : e.answer ?? ''
-  if (e.reason !== 'answer' || whole.trim() === '') {
-    await logLine($, 'op-question', `the turn ended without an answer (${e.reason ?? 'no reason'}): ${owed.map(one => one.id).join(', ')} left open`)
-    return
-  }
+  const textFor = (one: Asked): string => (steps.length > 0 ? steps.slice(one.from ?? 0).join('\n\n') : e.answer ?? '')
   const at = (await nowOf($)).toISOString()
+  const left: string[] = []
   for (const one of owed) {
+    const whole = textFor(one)
     try {
-      await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
+      if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
+      else {
+        left.push(`${one.id} ${one.typed ? 'withdrawn' : 'left open'}`)
+        if (one.typed) await close($, one, entry => ({ ...entry, status: 'withdrawn', withdrawn: { reason: `the turn ended without an answer (${e.reason ?? 'no reason'})`, at } }))
+      }
     } catch (err) {
       await logLine($, 'op-question', `answer of ${one.id} not recorded: ${messageOf(err)}`)
     }
   }
+  if (left.length > 0) await logLine($, 'op-question', `the turn ended without an answer (${e.reason ?? 'no reason'}): ${left.join(', ')}`)
 }
 
 export function register(on: On<Held>): void {
@@ -199,8 +244,9 @@ export function register(on: On<Held>): void {
     }
   }).catch(async () => ({ text: 'Question non posée : le plugin orchestrator lui-même a échoué.' }))
 
-  // A prompt as its turn takes it. His question's, handed by the command above, is tied to that turn. Beside a
-  // prompt he typed, a session with a role other than a worker's is told to write its first line first.
+  // A prompt as its turn takes it. His question's, handed by the command above, is tied to that turn; a message he
+  // typed that carries a question is kept and tied to it too. Beside a prompt he typed, a session with a role other
+  // than a worker's is told to write its first line first.
   on('prompt.submit', {}, async ($, e, next) => {
     try {
       if (e.agentId !== undefined) return next(e)
@@ -208,6 +254,7 @@ export function register(on: On<Held>): void {
       promptTaken(sessionId, String(e.text ?? ''), turnOf(e))
       const fields = e as Record<string, unknown>
       if (typedByOperator(String(e.origin?.kind ?? '')) && fields['command'] === undefined && fields['isMeta'] !== true) {
+        await keepTyped($, sessionId, String(e.text ?? ''), turnOf(e)).catch((err: unknown) => logLine($, 'op-question', `typed question not kept: ${messageOf(err)}`))
         const role = roleOf(await nameOf($, sessionId))
         // A session with no role is outside the method: the module tells it nothing.
         if (role === null || role === 'worker') return next(e)
