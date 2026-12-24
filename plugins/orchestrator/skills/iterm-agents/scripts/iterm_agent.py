@@ -464,10 +464,16 @@ def mode_refusal(asked, got, model):
 def trust_refusal(what, dir_, timeout):
     """The refusal of a session found stopped on the host's workspace-trust dialog: named, with
     the record that would have answered it."""
+    # What the record says now, read again: a refusal that claimed « does not hold the
+    # directory » of a directory it held sent its reader after the wrong cause.
+    held = directory_is_trusted(dir_) if os.path.isdir(dir_) else None
+    says = ("holds the directory and its main checkout, so the host asks for another reason: "
+            "open the directory once yourself and read its dialog" if held
+            else "does not hold the directory, or its main checkout for a linked worktree; pass "
+            "--trust for a checkout you prepared, or open the directory once yourself")
     return ("%s: refused: %s is stopped on the host's workspace-trust dialog (« Quick safety "
-            "check ») for %s after %ss: the trust record %s does not hold the directory; pass "
-            "--trust for a checkout you prepared, or open the directory once yourself"
-            % (what, HOST_CLI, dir_, timeout, TRUST_FILE))
+            "check ») for %s after %ss: the trust record %s %s"
+            % (what, HOST_CLI, dir_, timeout, TRUST_FILE, says))
 
 
 def unread_refusal(dir_, timeout, made=None):
@@ -6901,6 +6907,22 @@ def screen_clause(screen, knob="ORCHESTRATOR_MODE_TIMEOUT"):
             "%s" % (" | ".join(lines[-SCREEN_LINES:]), knob))
 
 
+def trust_paths(path):
+    """The directories the host must trust to open `path` without asking: `path` itself and,
+    for a linked git worktree, its main checkout, which is the one the host asks about. Seen
+    2026-12-24: of twelve review worktrees whose own path the record held, the two the host
+    stopped on its trust dialog were the two whose main checkout it did not hold."""
+    real = os.path.realpath(path)
+    try:
+        with open(os.path.join(real, ".git")) as fh:
+            linked = re.match(r"gitdir: (.+)/\.git/worktrees/[^/]+$", fh.readline().strip())
+    except Exception:
+        # A main checkout (`.git` is a directory) or no repository: the path alone.
+        return [real]
+    main = os.path.realpath(linked.group(1)) if linked else real
+    return [real] if main == real else [real, main]
+
+
 def directory_is_trusted(path):
     """Whether the host will open this directory without asking.
 
@@ -6913,11 +6935,13 @@ def directory_is_trusted(path):
             data = json.load(fh)
     except Exception:
         return None  # unknown: the record is not readable, so do not claim either way
-    entry = (data.get("projects") or {}).get(os.path.realpath(path)) or \
-            (data.get("projects") or {}).get(path)
-    if entry is None:
-        return False
-    return bool(entry.get("hasTrustDialogAccepted"))
+    projects = data.get("projects") or {}
+    # A linked worktree is trusted with its main checkout (trust_paths).
+    for held in [projects.get(os.path.realpath(path)) or projects.get(path)] + [
+            projects.get(other) for other in trust_paths(path)[1:]]:
+        if held is None or not held.get("hasTrustDialogAccepted"):
+            return False
+    return True
 
 
 # The copy of the record kept beside it before a change, replaced by each change.
@@ -6932,7 +6956,8 @@ def grant_directory_trust(path, what="spawn"):
     granting trust to a tree it did not prepare is not.
 
     The record is the operator's (docs/conventions.md): changed under its lock, the record it
-    replaces kept beside it, in one rename, and only for the key this adds."""
+    replaces kept beside it, in one rename, and only for the keys this adds: the directory's
+    and, for a linked worktree, its main checkout's (trust_paths), the caller's own too."""
     real = os.path.realpath(path)
     try:
         with path_lock(TRUST_FILE):
@@ -6945,8 +6970,8 @@ def grant_directory_trust(path, what="spawn"):
             except Exception as exc:
                 die("%s: cannot read %s to grant trust: %s" % (what, TRUST_FILE, exc))
             projects = data.setdefault("projects", {})
-            entry = projects.setdefault(real, {})
-            entry["hasTrustDialogAccepted"] = True
+            for held in trust_paths(path):
+                projects.setdefault(held, {})["hasTrustDialogAccepted"] = True
             if kept is not None:
                 fd = os.open(TRUST_FILE + TRUST_BACKUP_SUFFIX,
                              os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

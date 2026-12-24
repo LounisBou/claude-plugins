@@ -14687,6 +14687,19 @@ out=$(btrust_open --trust; echo "exit=$?")
 check "a record locked by another process is not written, and the opening is refused" "1|1|{\"projects\":{}}|0" \
   "$(sfield "$out" exit)|$(printf '%s' "$out" | grep -c 'stayed locked by another process')|$(cat "$BTRUST")|$(hcalls | wc -l | tr -d ' ')"
 rm -f "$BTRUST.lock" "$BTRUST.orchestrator-bak"
+# A linked worktree is trusted with its main checkout, the directory the host asks about: of twelve review worktrees
+# whose own path the record held, the two refused on 2026-12-24 were those whose main checkout it did not hold.
+LINKED="$WORK/trust-linked"; rm -rf "$LINKED"; mkdir -p "$LINKED"
+git init -q "$LINKED/main" && git -C "$LINKED/main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init && git -C "$LINKED/main" worktree add -q "$LINKED/review" >/dev/null 2>&1
+LREAL=$(cd "$LINKED" && pwd -P)
+ltrust() { ORCHESTRATOR_TRUST_FILE="$BTRUST" "$py" -c "import sys; sys.path.insert(0, sys.argv[1]); import iterm_agent as a; $1" "$ROOT/skills/iterm-agents/scripts" "$LREAL"; }
+printf '{"projects":{"%s/review":{"hasTrustDialogAccepted":true}}}' "$LREAL" > "$BTRUST"
+check "a linked worktree whose own path alone is recorded is not trusted, its main checkout is" "False|False|1" \
+  "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/main"))')|$(ltrust 'print(a.trust_refusal("spawn", sys.argv[2] + "/review", 90))' | grep -c 'or its main checkout for a linked worktree')"
+ltrust 'a.grant_directory_trust(sys.argv[2] + "/review")'
+check "--trust records the worktree and its main checkout, and a refusal then no longer says the record lacks it" "True|True|1" \
+  "$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/review"))')|$(ltrust 'print(a.directory_is_trusted(sys.argv[2] + "/main"))')|$(ltrust 'print(a.trust_refusal("spawn", sys.argv[2] + "/review", 90))' | grep -c 'holds the directory and its main checkout')"
+rm -rf "$LINKED" "$BTRUST.orchestrator-bak"
 # The spawn calls the same writer: its record is kept the same way.
 printf '{"projects":{"/elsewhere":{"hasTrustDialogAccepted":true}}}' > "$BTRUST"; before=$(cat "$BTRUST")
 # Reached through settle_trust, the step a spawn runs: a dry run writes nothing.
