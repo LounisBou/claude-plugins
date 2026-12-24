@@ -82,7 +82,7 @@ shell call of the engine does not.
 
 Where the tool is not listed (a session where plugin modules do not load, such as
 `claude -p`), the skill sends the same request to the same engine from Bash:
-`gh.py --stdin-json`, the request in a file. The engine's root comes from
+`gh.py --stdin-json`, the request on standard input. The engine's root comes from
 `scripts/resolve_github.py`, which reads the platform's own install record — never a
 path assembled into the plugin cache, whose directory names are sometimes git SHAs
 — and stops on an `error:`/`fix:` pair when the dependency is absent.

@@ -25,8 +25,8 @@ for reads, `python3 cf-write.py [--account NAME] <command> ...` for writes.
 ## Output
 
 Compact text: a header line, then one line per object, tab-separated. `--json`
-on any read prints the full objects instead. A write prints what it did and
-ends with `backup: <path>`; a write whose call fails once its backup is taken
+on any read prints the full objects instead. A write prints what it did, with
+`backup: <path>` when it saved one; a write whose call fails once its backup is taken
 ends its error with `; backup: <path>`. Errors are one line, `cf: <message>`,
 on stderr.
 
@@ -117,7 +117,7 @@ with `; backup: <path>`.
 
 ### `backups [--zone Z]` (read)
 
-Oldest first; `--account` filters by account. Columns:
+Oldest first within a zone; `--account` filters by account. Columns:
 `account zone taken kind path`.
 
 ### `restore <path>` (write)
@@ -143,7 +143,7 @@ compact JSON.
 ### `setting-set <zone> <setting> <value>` (write)
 
 Changes one setting. `ssl` takes `off flexible full strict`, `min_tls_version`
-`1.0`…`1.3`, `tls_1_3` `on off zrt`, `always_use_https` `on off`; any other
+`1.0`…`1.3`, `tls_1_3` `on off zrt`, `always_use_https`, `automatic_https_rewrites` and `browser_check` `on off`; any other
 setting is sent as given (a number or an object as JSON) and Cloudflare
 judges it. `security_level` is refused: use `security-level` or `under-attack`.
 Prints `changed <setting> <before> <after>`, or `unchanged` with no call and
@@ -188,7 +188,7 @@ saves the entrypoint first (`backup: <path>`, kind `ruleset`) and `restore`
 replays it. Such a backup keeps every rule of the phase, the dashboard's
 expressions included, in clear (file mode 0600). A rule that already exists is
 left alone (`unchanged`). The rules the plugin creates have a description
-starting with `cf-plugin:`.
+starting with `cf-plugin:`, unless `--description` gives another.
 
 ### `rules <zone> [--phase custom|ratelimit|managed] [--plugin]` (read)
 
@@ -239,7 +239,7 @@ off without deleting it.
 
 ### `ip-rules <zone>` (read)
 
-Columns: `mode target value notes id`; `mode` is `allow` or `block`.
+Columns: `mode target value notes id`.
 
 ### `ip-allow <zone> <target> [--note N]` / `ip-block <zone> <target> [--note N]` (write)
 
@@ -391,11 +391,11 @@ admin API, and Caddy is never stopped or restarted. The envfile's variables
 reach `caddy validate` and `caddy reload` through their environment, never
 their arguments; with `"sudo": true` each call runs as
 `sudo -n --preserve-env=<the envfile's names> <binary> …`, so a password prompt
-fails instead of waiting, and the Caddyfile and its copies are read and
-written through `sudo -n cat`, `tee` and `cp -p` when the user cannot. A
+fails instead of waiting, and the Caddyfile is read and
+written through `sudo -n cat` and `tee` when the user cannot. A
 refusal of sudo exits 4 and names the sudoers rule it needs (NOPASSWD, and
 SETENV or `env_keep` for `--preserve-env`): never a failed validate, and the
-Caddyfile is put back when it was written. The envfile's values are masked in
+Caddyfile is put back when it was written. The envfile's values of 8 characters or more are masked in
 every output, before an error line is cut; an envfile name that is not
 `[A-Za-z_][A-Za-z0-9_]*`, or is `PATH`, `LD_*` or `DYLD_*`, exits 4.
 
@@ -471,8 +471,7 @@ Before anything, a Caddyfile the user cannot write (and `sudo` is off) exits
 4, and the admin API must answer: a Caddy that is not running exits 5;
 nothing changed either way.
 
-1. Copy the Caddyfile to `<caddyfile>.bak-<UTC timestamp>` (mode 600; through
-   sudo, the Caddyfile's owner and mode).
+1. Copy the Caddyfile to `<caddyfile>.bak-<UTC timestamp>` (mode 600).
 2. Probe every https site of the file, old and new: a TLS handshake and a
    request on `127.0.0.1:443` with SNI = the host; `ok` (any HTTP status, or
    `no-http`: the handshake completed but no HTTP line came) or `down`

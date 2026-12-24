@@ -313,7 +313,7 @@ If any fixes were committed, remind: "Remember to push your commits when ready."
 |-------|-------|-------|
 | norms-pattern-conformity | Match existing codebase patterns | sonnet |
 | norms-variable-naming | Naming rules enforcement | haiku |
-| norms-test-structure | Given/When/Then enforcement | haiku |
+| norms-test-structure | The project's test structure | haiku |
 | norms-diff-scope | Minimal diff + scope | sonnet |
 | norms-import-organization | Import ordering/grouping | haiku |
 | norms-magic-values | Hardcoded values detection | haiku |

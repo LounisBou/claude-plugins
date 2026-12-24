@@ -296,8 +296,8 @@ draft (CI undraft aside) meets the ready guard. The engine's undraft is a CI one
 
 An engine act whose PR number cannot be read (`pr-merge "$PR"`) is refused: write the number.
 
-Not read on that route: an engine script run through a variable, `eval`, `uv run` or an unquoted
-`${CLAUDE_PLUGIN_ROOT}/engine/gh.py` (run `python3 "<root>/engine/gh.py" …`), a `gh alias`, a
+Not read on that route: an engine script run through a variable with no `python3` before it or
+through `uv run` (run `python3 "<root>/engine/gh.py" …`), a `gh alias`, a
 script or subprocess running `gh` or the engine, `curl` on the API.
 
 **Records.** Writing under the records root, the exemptions or the check plans goes through; a Write or an Edit of the last two is observed.

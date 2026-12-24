@@ -1,7 +1,7 @@
 # claude-statusbar
 
-A two-line status bar for your terminal coding agent. No network, no credentials; the one thing it
-keeps is the account's quota (below).
+A two-line status bar for your terminal coding agent. No network, no credentials; it keeps the
+account's quota and plan name, and the plugins each session loaded (below).
 
 ```
 geonative-api │ ⎇ main* ↑1↓2 {3} │ a-model │ Fix the status bar…

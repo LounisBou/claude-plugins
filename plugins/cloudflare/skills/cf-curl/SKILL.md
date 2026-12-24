@@ -12,7 +12,7 @@ description: |
 # cf-curl
 
 When the `mcp__cloudflare__cf` tool is listed, use it instead: it takes the same
-commands as JSON and asks before every write.
+commands as JSON.
 
 Otherwise, run the engine from Bash. Reads go through `cf.py`, writes through
 `cf-write.py`; each refuses the other's commands (exit 2), so a permission rule
@@ -32,11 +32,11 @@ Every command, its arguments, its output and the exit codes are listed in
 from the environment or the env files: never pass one on the command line,
 and never print one.
 
-Every write saves the records it touches first and ends with `backup: <path>`;
+Every write but a cache purge saves what it touches first and prints `backup: <path>`;
 `python3 "$CFW" restore <path>` replays it.
 
 The Caddy writes (`caddy-site-set`, `caddy-site-remove`, `caddy-reload`) copy
 the Caddyfile first, validate, reload and probe every site, and put the copy
 back themselves when anything breaks (exit 6 or 7). `publish` and `unpublish`
 run the record and the block as one command, and put the record back when the
-Caddy cycle fails; `check` and `inventory` only read.
+Caddy cycle fails; `check` only reads.

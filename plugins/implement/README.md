@@ -5,7 +5,7 @@ with nothing in it that belongs to one project. It runs the `method` plugin's li
 alone, in one session; the review of its pull request is made by another session
 (`/implement:review`).
 
-## Requires two plugins
+## Requires three plugins
 
 - `superpowers@claude-plugins-official`. Installed is not the same as enabled: a
   plugin can sit on disk and be inert, so the preflight reads the `enabledPlugins`
@@ -14,6 +14,7 @@ alone, in one session; the review of its pull request is made by another session
 - `method@lounisbou`, the lifecycle, the definition of done and the formats this plugin's
   skills follow. Until the session has loaded its kernel (`method:lifecycle`), the hooks
   module leads each skill's text with a line asking to load it.
+- `orchestrator@lounisbou`, whose launcher starts the reviewer's session (`/implement:review`).
 
 ## Install
 
@@ -92,7 +93,7 @@ it fails.
   sha it started from, and the head.
 
 What a skill arms (the band, the silenced trailer) stays armed across turns, so a phase stopped on a
-question resumes as it was. It is released by another implement skill starting, an interrupted turn,
+question resumes as it was. It is released by another implement skill starting (`implement:check` apart: it arms and releases nothing), an interrupted turn,
 and the conversation ending or being cleared.
 
 ## The artifact layout

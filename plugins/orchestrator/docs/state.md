@@ -5,7 +5,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
 
 - **protected**: `<config dir>/claude-orchestrator/`, or `ORCHESTRATOR_STATE_DIR`. What runs or is
   trusted: `venv/`, the launch files under `prompts/`, `mcp.json`, `models.json`, `routing/`,
-  `config.json`, `quota/` (a reading picks the configuration directory a `--plan auto` spawn runs on), `home-release.log` (the launch script's shell appends to it), the status line tap's files, `sleeping.json`, `plan-switch.json` (it picks a successor's configuration directory), `coordinator.json` and its lock, `iterm-restart/`, `iterm-order.json`, `remote-machines.json` (it picks the ssh destination of a remote view), `remote-machines-proven.json` (the destinations it is written back from), `remote-views-closed.json` (the views the operator closed, opened no more), `views/` (the launch files iTerm2 runs), and
+  `container-hosts` (it picks the machines a spawned session's `docker run` runs on), `quota/` (a reading picks the configuration directory a `--plan auto` spawn runs on), `home-release.log` (the launch script's shell appends to it), the status line tap's files, `sleeping.json`, `plan-switch.json` (it picks a successor's configuration directory), `coordinator.json` and its lock, `iterm-restart/`, `iterm-order.json`, `remote-machines.json` (it picks the ssh destination of a remote view), `remote-machines-proven.json` (the destinations it is written back from), `remote-views-closed.json` (the views the operator closed, opened no more), `views/` (the launch files iTerm2 runs), and
   `data-root.json`;
 - **data**: the directory the protected root's `data-root.json` names (`{"version": 1, "dir":
   "<absolute path>"}`), else the protected root. What any session writes. Nothing read there decides
@@ -14,9 +14,8 @@ roots (core's `orchestration.ts` and `roots.ts`):
   and a socket of a home server's shape (`orch-<8 hex>`), checked again at each read. Every item not named protected above is data, the table's and these: the briefs and
   dispatch records, `records/`, `todo/`, `words/`, `coordinator/` and `coordinator-check.json`, `round/`, `op-questions/`,
   `round-woken.json`, `round-listed.json`, `chains/`, `auditors/`, `ci-watch/`, `ci-gate/`,
-  `draft-guard/`, `stop-gate/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`,
-  `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`, `builds/`,
-  `methods/`;
+  `draft-guard/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`,
+  `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`;
 - **module**: the hooks module's own files, `ORCHESTRATOR_MODULE_DIR`, else the data root of
   `<config dir>/claude-orchestrator/`.
 
