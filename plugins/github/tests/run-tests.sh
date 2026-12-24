@@ -3216,6 +3216,24 @@ seq8 stronger-matrix "$PASSED,$(job 4 'shard ${{ matrix.n }}/4' 60 completed '"s
 check "#907 sequence: a skipped matrix job, its name unexpanded, is every job of that shape" "PENDING   4" "$(ci8)"
 seq8 not-stronger "$DRAFTED,$(job 21 shards 210 completed '"skipped"'),$(job 22 harness 210 in_progress null)" "$PASSEDWF,$(WF 21 in_progress null 210 2)"
 check "#907 sequence: a run going that skips what the success skipped decides nothing" "SUCCESS   4" "$(ci8)"
+# A run that skips its jobs because the head already passed them takes no proof away (torrent-mate#1488: the label's
+# run, its thirteen jobs skipped with no runner, left the checks the base requires skipped, and Ready went off).
+REQ8G='[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"guards"}]}}]'
+SKIPS="$(job 31 changes 300 completed '"success"'),$(job 32 guards 300 completed '"skipped"')"
+SKIPSWF="$PASSEDWF,$(WF 30 completed '"success"' 300 1)"
+skip8() { gate8 "seq-$1" "$PULL8B" '{"statuses":[]}' '{"check_runs":['"$2"']}' '{"workflow_runs":['"$3"']}'; req8 "$REQ8G"; }
+skip8 skip-proved "$PASSED,$SKIPS" "$SKIPSWF"
+check "#907 sequence: a required check a later run skipped keeps the success of the run that ran it" "SUCCESS   3" "$(ci8)"
+skip8 skip-unproved "$(job 1 changes 50 completed '"success"'),$(job 3 harness 60 completed '"success"'),$SKIPS" "$SKIPSWF"
+check "#907 sequence: skipped by every run, it did not run" "PENDING  guards 3" "$(ci8)"
+skip8 skip-failed "$(job 1 changes 50 completed '"success"'),$(job 2 guards 50 completed '"failure"'),$(job 3 harness 60 completed '"success"'),$SKIPS" \
+  "$(WF 5 completed '"failure"' 50 1),$(WF 6 completed '"success"' 60 2),$(WF 30 completed '"success"' 300 1)"
+check "#907 sequence: nor does a later run that skips a check take its failure away" "FAILURE guards  3" "$(ci8)"
+# The run that skipped them speaks for its workflow, and a run going after it proves nothing more: an earlier success passed them.
+skip8 skip-going "$PASSED,$SKIPS,$(job 41 changes 400 completed '"success"'),$(job 42 guards 400 in_progress null)" "$SKIPSWF,$(WF 40 in_progress null 400 1)"
+check "#907 sequence: a run going that runs what a success skipped and an earlier one passed decides nothing" "SUCCESS   3" "$(ci8)"
+skip8 skip-going-matrix "$PASSED,$(job 4 'shard 1/4' 50 completed '"success"'),$SKIPS,$(job 33 'shard ${{ matrix.n }}/4' 300 completed '"skipped"'),$(job 41 'shard 1/4' 400 in_progress null)" "$SKIPSWF,$(WF 40 in_progress null 400 1)"
+check "#907 sequence: nor one that runs a matrix job an earlier success passed" "SUCCESS   5" "$(ci8)"
 # The check runs of a head are read in full: the success run sits on the second page once the label-fired
 # runs fill the first, and the gate does not read PENDING for want of it.
 pages8() {
