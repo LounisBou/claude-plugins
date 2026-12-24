@@ -175,10 +175,6 @@ carries() { grep -qiF "$2" "$1" && echo yes || echo no; }
 # That end is proved on the tty, never on `list`, which keeps the row of a tab left holding a
 # shell.
 SUCC="$ROOT/templates/orchestrator-succession-brief.md"
-SUCC4=$(awk '/^4\. /{f=1} /^5\. /{f=0} f' "$SUCC" | tr '\n' ' ' | tr -s ' ')
-SUCC3=$(awk '/^3\. /{f=1} /^4\. /{f=0} f' "$SUCC" | tr '\n' ' ' | tr -s ' ')
-succ3_has() { printf '%s' "$SUCC3" | grep -oF -- "$1" | wc -l | tr -d ' '; }
-succ4_has() { printf '%s' "$SUCC4" | grep -oF -- "$1" | wc -l | tr -d ' '; }
 # used to mean « immediately right of my tab », which put every new agent BETWEEN the
 # orchestrator and the previous one. The chain file names the last agent; `self` resolves
 # to it. A dry run reads the chain and never writes it: there is no tab to record.
@@ -620,29 +616,6 @@ check "Ready is the github gate's: no pre-check label command, none of it restat
 # 2026-11-04T20:47:18Z, « A », the limit raised to 10,550 bytes).
 check "the orchestrator rulebook stays at 10,550 bytes or fewer" "yes" \
   "$([ "$(wc -c < "$ROOT/skills/orchestrator/SKILL.md" | tr -d ' ')" -le 10550 ] && echo yes || echo no)"
-# Each step of the core loop names the section it reads, `references/<file>.md` › « <heading> »,
-# so a session reads that section and not the file: a step that named only the file had a
-# successor read lifecycle.md whole at its birth. Every row names one, and every heading named
-# is one the file carries, verbatim.
-# bash 3.2 misreads a quoted program inside "$(...)": the reader is a function of its own.
-core_loop_sections() {  # $1 the rulebook, $2 the references directory
-  python3 -I -c '
-import os, re, sys
-skill, refs = sys.argv[1], sys.argv[2]
-loop = open(skill, encoding="utf-8").read().split("## The core loop", 1)[1].split("\n## ", 1)[0]
-rows = [l for l in loop.splitlines() if l.startswith("|") and not l.startswith("|---")][1:]
-bad = [] if len(rows) >= 4 else ["fewer than four rows"]
-for row in rows:
-    named = re.findall(r"`references/([a-z-]+\.md)` › « ([^»]+) »", row)
-    if not named:
-        bad.append("no section: " + row[:50])
-    for f, h in named:
-        heads = [l.rstrip("\n").lstrip("#").strip() for l in open(os.path.join(refs, f), encoding="utf-8") if re.match(r"#{2,3} ", l)]
-        if h not in heads:
-            bad.append("no heading " + f + " › " + h)
-print("; ".join(bad) or "ok")
-' "$1" "$2"
-}
 # Row 151, topic 1: the duties are condensed, in the rulebook and in the succession brief's copy.
 # The third ask, whose ritual topic 1 had removed, is back in short form in both, with the offer of a
 # fresh session when the question had gone unanswered: the operator's ruling of 2026-11-04,
@@ -4515,10 +4488,6 @@ ITERMSH="$ROOT/skills/iterm-agents/scripts/iterm-agent.sh"
 # transcript with or without --inherit-model, and the measure file feeds no launch.
 check "no text still says the opening takes the deep tier, the succession depends on --inherit-model or the measure file feeds it" "0|0|0" \
   "$(grep -c 'on the deep tier unless told' "$ROOT/docs/design.md")|$(grep -cE 'whether or not (it is typed|--inherit-model)|^ *# +--inherit-model is typed' "$ITERMCMDS")|$(grep -c -- "launcher's \`--inherit-model\` takes the model" "$ROOT/README.md")"
-coord_outside_routing() {
-  awk 'BEGIN { RS = "" } { p = $0; gsub(/(^|\n)allowed-tools:[^\n]*/, "", p) }
-    tolower(p) ~ /coordinat/ && p !~ /^\*\*While a coordinator runs/ { print FILENAME }' "$@"
-}
 
 # The coordinator's own rulebook and its two commands. The judgment is prose, so what is
 # checked here is that every command line the prose hands the session is one the tooling
@@ -6372,7 +6341,6 @@ check "the re-run is the failed jobs, once, after the failing job's cause is nam
 # the runbook, the state file and the briefs directory read whole. At takeover it needs what is live,
 # which its predecessor writes into the brief; the rest is read by the section a task touches.
 SUCC1=$(awk '/^1\. /{f=1} /^2\. /{f=0} f' "$SUCC" | tr '\n' ' ' | tr -s ' ')
-succ_has() { tr '\n' ' ' < "$SUCC" | tr -s ' ' | grep -oF -- "$1" | wc -l | tr -d ' '; }
 succ1_has() { printf '%s' "$SUCC1" | grep -oF -- "$1" | wc -l | tr -d ' '; }
 check "step 1 of the succession brief orders no whole read of the spec, plan, runbook, state file or briefs directory" "0|0|0|0|0" \
   "$(succ1_has '{{SPEC}}')|$(succ1_has '{{PLAN}}')|$(succ1_has '{{RUNBOOK}}')|$(succ1_has '{{STATE_FILE}}')|$(succ1_has '{{BRIEFS_DIR}}')"
@@ -6419,7 +6387,6 @@ check "the template's open-questions placeholder comes before the to-do items" "
 # characters (continuation bytes dropped), in three parts, the how of its steps in the lifecycle.
 check "the succession template is at most 6,000 characters" "yes" \
   "$([ "$(LC_ALL=C tr -d '\200-\277' < "$SUCC" | wc -c | tr -d ' ')" -le 6000 ] && echo yes || echo no)"
-succ_at() { grep -n -m1 -- "$1" "$SUCC" | cut -d: -f1; }
 # A takeover reads what is live, not what is kept: the project's own checkouts, not every project's,
 # and the goals still open, not the met ones.
 check "the template carries the predecessor's tty, the launcher and the scripts" "yes|yes|yes" \
@@ -14376,7 +14343,6 @@ life() { # <scenario> <argv as JSON>
     ORCHESTRATOR_LOGIN_SHELL=/bin/sh ORCHESTRATOR_HOST_CLI=/opt/x/host ORCHESTRATOR_NEW_SESSION_ID=0badc0de-1111-4222-8333-444455556666 \
     ORCHESTRATOR_PROJECTS_DIR="$LIFEPROJ" ORCHESTRATOR_MODE_TIMEOUT=2 ORCHESTRATOR_PS_TABLE="${LIFE_PS:-}" \
     "$py" "$WORK/life_probe.py" "$ROOT/skills/iterm-agents/scripts" "$1" "$HR" "$WORK" "$2" 2>&1; }
-lcalls() { hcalls | sed "s#$WORK/lifestate#@STATE@#g"; }
 
 reset_homerec; printf '/dev/ttys970\n' > "$HR/clients"
 res=$(life ok "[\"spawn\",\"--open\",\"--dir\",\"$WORK\",\"--title\",\"Orch: o\",\"--prompt\",\"p\",\"--no-verify\"]")

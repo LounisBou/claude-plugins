@@ -16,7 +16,7 @@
 // the asker. The pane, the words typed in the asker's tab and its session's end close through the
 // same function (closeRound).
 import { updateOver } from '../core/store-io.ts'
-import { currentRole, currentSessionName, roleOf } from '../core/names.ts'
+import { currentRole, currentSessionName } from '../core/names.ts'
 import { ROUND_ARCHIVE_DIR, ROUND_DIR, roundEntryPath } from '../core/orchestration.ts'
 import { answerEvent, answerGiven, subjectOf } from '../core/learning.ts'
 import { write, type Memory } from './observe.ts'
@@ -28,7 +28,7 @@ import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
 import { callTodo, holderSelf, NO_ROLE, whoAmI } from './todo.ts'
-import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionNameOf, sessionRole, storeOf, tellSettled } from './supervision.ts'
+import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionRole, storeOf, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
 import { messageOf, type Host, type On } from './host.ts'
