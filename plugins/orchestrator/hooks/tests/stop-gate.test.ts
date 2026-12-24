@@ -196,10 +196,8 @@ function statePaths(root: string) {
     root,
     chain: `${root}/chains/ttys001.jsonl`,
     register: `${root}/records/a1b2c3`,
-    heads: `${root}/stop-gate/a1b2c3.mheads`,
     stamp: `${root}/sweep.stamp`,
     ci: `${root}/ci-watch`,
-    ignored: `${root}/ignored-checks`,
   }
 }
 
@@ -210,7 +208,6 @@ type Setup = {
   chain?: string
   listing?: string
   records?: string[]
-  heads?: string | undefined
   ciLogs?: Record<string, { mtimeMs: number; text: string }>
   ps?: string
   agentCwd?: string
@@ -230,10 +227,7 @@ type Setup = {
   sleepSweep?: () => void
   sweepStartFail?: boolean
   origin?: string
-  ignoredText?: string
-  failIgnoredRead?: boolean
   failLogRead?: boolean
-  hangHeadsWrite?: boolean
   hostRecord?: string
   agentRow?: string
   // The answer of `gh pr view <ref>` by its first argument (a branch, or the number of another pull request), over prAnswer.
@@ -294,13 +288,6 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
           if (p === record.path) return record.text
           if (p === `${record.path}.owner` && record.owner !== undefined) return `${record.owner}\n`
         }
-        if (p === S.heads) return setup.heads ?? ''
-        if (p === S.ignored) {
-          if (setup.failIgnoredRead) throw new Error('EACCES: permission denied')
-          if (setup.ignoredText !== undefined) return setup.ignoredText
-          // Absent: the same answer a missing file gives.
-          throw new Error(`ENOENT: ${p}`)
-        }
         if (p === `${HOME}/.claude/sessions/77.json` && setup.hostRecord !== undefined) return setup.hostRecord
         if (setup.files?.[p] !== undefined) return setup.files[p]
         // The refused launch the module keeps in the session's store file, as it was written.
@@ -320,7 +307,6 @@ function fakeDollar(setup: Setup): { dollar: World; written: string[]; ran: stri
         throw new Error(`ENOENT: unread: ${p}`)
       },
       write: async (p: string, text: string) => {
-        if (p === S.heads && setup.hangHeadsWrite) return new Promise(() => undefined)
         wrote[p] = text
       },
       stat: async (p: string) => {
