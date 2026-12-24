@@ -3,7 +3,7 @@
 // them to the session, and the visible text of the turn that takes them is recorded as the answer.
 import { expect, test } from 'claude-code/testing'
 import { FIRST_WORD, QUESTION_COMMAND, forgetOpQuestions, hisQuestion, keepStepText, questionPrompt, register as registerOpQuestion } from '../op-question.ts'
-import { OPQ_DIR, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
+import { OPQ_DIR, headOf, keptWords, monthFile, opQuestionsOf, orchestrationFor, parseOpQuestion, previousMonth, OPQ_WORDS_MAX, type OpQuestion } from '../op-question-format.ts'
 import { register as registerModule } from '../register.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -183,7 +183,19 @@ test('the answer is every text the turn showed him, its steps joined, not only t
   await m.step(dollar, 'Le README fait 7 lignes.')
   await m.step(dollar, '   ')
   await m.ended(dollar, { reason: 'answer', answer: 'Attente déclarée.' })
-  expect(stored(files)[0]?.answer?.text).toBe('Je compte.\n\nLe README fait 7 lignes.')
+  expect(stored(files)[0]?.answer).toMatchObject({ text: 'Je compte.\n\nLe README fait 7 lignes.', head: 'Je compte.\n\n'.length })
+})
+
+test('the answer names where its longest step begins, the step to read first; an answer that begins with it names nothing', () => {
+  expect(headOf(['Je vérifie.', 'La réponse, longue de plusieurs lignes.', 'J\'attends la suite.'])).toBe('Je vérifie.\n\n'.length)
+  expect(headOf(['La réponse, longue de plusieurs lignes.', 'J\'attends.'])).toBe(0)
+  expect(headOf(['abc', 'def'])).toBe(5)
+  expect(headOf([])).toBe(0)
+  const line = (answer: object) => JSON.stringify({ v: 1, id: 'oq-1', at: '2026-12-03T08:51:04.000Z', words: 'w ?', excerpt: null, session: 's', name: null, role: null, orchestration: null, machine: 'm', opened_at: '2026-12-03T08:51:04.000Z', status: 'answered', answer, withdrawn: null })
+  const answer = { text: 'Je vérifie.\n\nLa réponse.', at: '2026-12-03T08:53:00.000Z', from: 'message' }
+  expect(parseOpQuestion(line({ ...answer, head: 13 }))?.answer?.head).toBe(13)
+  // A head that points nowhere in the text is none, and the line is still read.
+  for (const head of [0, -1, 1.5, 99, '13']) expect(parseOpQuestion(line({ ...answer, head }))?.answer, String(head)).toEqual(answer)
 })
 
 test('asked over a running turn, the prompt is that turn\'s, named by the host or not; a turn that ran before the prompt was taken answers nothing', async () => {
