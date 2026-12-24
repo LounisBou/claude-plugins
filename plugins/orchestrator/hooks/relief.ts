@@ -17,7 +17,7 @@
 // after the same reading under a new session id, and lost that fact.
 import { measureFilePath, parseMeasure, tripGate } from './gauge-core.ts'
 import { parseSessionRow, sessionKey, storeOf } from './supervision.ts'
-import { configDir, gateEnv, logLine, moduleDir, stateDir } from './module-io.ts'
+import { configDir, dataDir, gateEnv, logLine, moduleDir } from './module-io.ts'
 import { ownRecords } from './ledger.ts'
 import { holdOn } from './succession-standing.ts'
 import { reasonOf, type Host, type On } from './host.ts'
@@ -53,7 +53,7 @@ async function relieve($: Relieving, relieved: Map<string, number>, now: number)
   if (!reading || !tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped) return
   // His word that holds a succession holds this one too.
   if ((await holdOn($, row.name)) !== null) return
-  const records = row.role === 'auditor' ? [] : await ownRecords($, await stateDir($), id, row.name)
+  const records = row.role === 'auditor' ? [] : await ownRecords($, await dataDir($), id, row.name)
   // An orchestrator with no record of its own has no state to read again: compacted, and left at rest.
   const line = row.role === 'auditor' ? AUDIT_RELIEF_PROMPT : records.length > 0 ? reliefPrompt($.plugin.root, records) : null
   relieved.set(id, now)

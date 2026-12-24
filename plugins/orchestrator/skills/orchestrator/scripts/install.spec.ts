@@ -154,6 +154,13 @@ test('a dry run prints each command and changes nothing', () => {
   assert.deepEqual(r.ran, ['host-cli --version'])
 })
 
+test('a dry run says of a file the operator already has what a real run would say', () => {
+  put(join(state, 'models.json'), { deep: 'a-model' })
+  const r = go(['install', '--dry-run'], { platform: 'darwin' })
+  assert.ok(r.out.includes(`  tier map already present: ${state}/models.json\n`))
+  assert.ok(r.out.includes(`  [dry-run] server catalogue created: ${state}/mcp.json\n`))
+})
+
 test('the unwrap keeps the follower as written, and fills from the saved object only what the line lacks', () => {
   const line = (): unknown => (json(settings) as { statusLine?: unknown }).statusLine
   put(settings, { statusLine: { type: 'command', command: `${tap} /x/bar.sh`, padding: 0 }, other: 1 })

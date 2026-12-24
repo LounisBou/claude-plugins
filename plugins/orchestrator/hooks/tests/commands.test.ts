@@ -329,6 +329,17 @@ test('the copy is read where the installer wrote it: the override, else the conf
   expect(await sleeping.handler(config.dollar, e, passed)).toEqual({ text: 'Sleeping orchestrators: none.' })
 })
 
+test('a sleeping record whose existence is not answered in time is never said « none »', async () => {
+  const { registrations } = mounted()
+  const sleeping = registrations.find(r => r.matcher?.['command'] === 'orchestrator-sleeping')!
+  const blind = fakeDollar()
+  blind.files.set(`${HOME}/.claude/commands/orchestrator-sleeping.md`, MARKED)
+  blind.env['ORCHESTRATOR_SIDE_READ_MS'] = '20'
+  const exists = blind.dollar.fs.exists
+  blind.dollar.fs.exists = (p: string) => (p.endsWith('/sleeping.json') ? new Promise<boolean>(() => undefined) : exists(p))
+  await expect(sleeping.handler(blind.dollar, { command: 'orchestrator-sleeping', args: '' }, async (x: unknown) => ({ passed: x }))).rejects.toThrow('sleeping.json did not answer in time')
+})
+
 test('an empty config dir is an unset one: the copy is read under the home directory\'s', async () => {
   const { registrations } = mounted()
   const sleeping = registrations.find(r => r.matcher?.['command'] === 'orchestrator-sleeping')!

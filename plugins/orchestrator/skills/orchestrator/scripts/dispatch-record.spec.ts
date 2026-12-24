@@ -238,7 +238,7 @@ test('blocker and note: set at open or later on an open row, checked against the
 test('a row with no agent takes no measure blocker and no date, whatever its class but a planned reading, at open or later; with an agent or an artifact it is taken', async () => {
   await withGoals()
   const r = rec()
-  const refusal = /a defect row with no worker takes no `measure` blocker and no date.*got: measure p95/
+  const refusal = /a row with no worker takes no `measure` blocker and no date, a planned reading \(class `measure`, `investigation` or `proof`\) aside.*got: measure p95/
   for (const klass of ['defect', 'fix', 'bugfix', 'module', 'feature']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
   // A refused open writes no row.
   assert.equal(existsSync(r), false)
@@ -350,7 +350,7 @@ test('a date whose reason names a measure or an answer of his is refused toward 
   await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
   // A merged row is closed, never dated for a proof: its note holds no date on it.
   await cli(['note', r, '2', 'o/r#9 merged'])
-  assert.match(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), /a defect row with no worker takes no `measure` blocker and no date/)
+  assert.match(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), /a row with no worker takes no `measure` blocker and no date, a planned reading \(class `measure`, `investigation` or `proof`\) aside/)
   await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
   assert.equal(await cli(['defer', r, '3', '--ruling', 'later, 2026-12-01', '--until', 'until 2026-12-13T08:00:00Z — swap and domain']), '0||')
   assert.equal(await cli(['blocker', r, '3', 'until 2026-12-14T08:00:00Z — swap and domain']), '0||')
@@ -359,7 +359,7 @@ test('a date whose reason names a measure or an answer of his is refused toward 
 test('a defect row with no agent takes no date, at open or later: the operator\'s deferral alone does', async () => {
   await withGoals()
   const r = rec()
-  const refusal = /a defect row with no worker takes no `measure` blocker and no date.*got: until 2026-12-12T08:00:00Z/
+  const refusal = /a row with no worker takes no `measure` blocker and no date, a planned reading \(class `measure`, `investigation` or `proof`\) aside.*got: until 2026-12-12T08:00:00Z/
   for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — too loaded']), refusal, klass)
   assert.equal(existsSync(r), false)
   assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the change window']), '0|1\n|')
@@ -642,7 +642,7 @@ test('summary: the statistics and the open rows, or one reading of them', async 
     'class=fix tier=light dispatches=2 closed=2 rounds_avg=2.5',
     'signal=fix at n/low averages 2 rounds: the drop did not pay, revert it for this class',
     'signal=fix at light averages 2.5 rounds: the drop did not pay, revert it for this class',
-    'escapes=fix at light: 1 of 1 approved rows had a defect found later',
+    'escapes=fix at light: 1 of 2 rows had a defect found later',
     'signal=double-read fix at light: an approval missed a defect. Give the next round a SECOND reader with a different lens, and keep a finding only when both see it',
     'cascade=fix at light: 0 of 2 paid',
     'signal=stop cascading fix at light: 0 of 2 paid, the retries cost more than the tier saved',

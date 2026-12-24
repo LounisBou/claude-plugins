@@ -1309,9 +1309,11 @@ def end_host(pid, start, tty, what):
             return True
         if process_state(pid) == UNREADABLE:
             # The identity cannot be checked: nothing is signalled, and nothing is reported ended.
-            close_log(what, "the process table could not be read for %s: not signalled" % pid)
+            unsent = ("nothing was signalled" if sig is signal.SIGTERM
+                      else "SIGKILL was not sent after SIGTERM")
+            close_log(what, "the process table could not be read for %s: %s" % (pid, unsent))
             _END_FAILURES[str(pid)] = ("and its entry in the process table could not be read, "
-                                       "so nothing was signalled")
+                                       "so %s" % unsent)
             return False
         try:
             os.kill(int(pid), sig)
@@ -9163,9 +9165,12 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
         if notice is not None:
             if answer is not None or unread or (now - notice >= SUCCESSION_NOTICE
                                                 and state.get("busy", 0) > notice):
-                print("%s: he answered « succession engagée »%s: three minutes from his "
-                      "input again" % (SUCCESSION_VERB, " with « patiente »" if answer
-                                       and HOLD_WORD.match(answer) else ""), file=sys.stderr)
+                print("%s: %s: three minutes from his input again" % (
+                    SUCCESSION_VERB, "his answer to « succession engagée » cannot be read, its "
+                    "transcript is unreadable" if answer is None and unread
+                    else "he answered « succession engagée »%s" % (
+                        " with « patiente »" if answer and HOLD_WORD.match(answer) else "")),
+                    file=sys.stderr)
                 notice = state["notice"] = None
                 if clear is not None:
                     clear()
@@ -9177,7 +9182,10 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
             if now + SUCCESSION_NOTICE > end:
                 refuse_succession(tty, "its transcript cannot be read, so his last input there is "
                                        "not known" if unread else "his last input is %ds old, under "
-                                  "%ds" % (quiet, SUCCESSION_QUIET), late=True)
+                                  "%ds" % (quiet, SUCCESSION_QUIET) if quiet < SUCCESSION_QUIET
+                                  else "his last input is %ds old, and the %ds his answer to "
+                                  "« succession engagée » may take no longer fit" % (
+                                      quiet, SUCCESSION_NOTICE), late=True)
             if not unread and quiet >= SUCCESSION_QUIET:
                 shown = notify()
                 if shown is None:
@@ -9714,6 +9722,14 @@ def rotated_session(tty):
     return sid if isinstance(sid, str) else ""
 
 
+def rotated_pair(tty):
+    """The live model, effort and transcript of the host on `tty`; PairUnreadable says why not."""
+    sid = rotated_session(tty)
+    if not sid:
+        raise PairUnreadable("the host's registry names no session for the host on %s" % tty)
+    return read_pair(sid)
+
+
 def cmd_pair(_words):
     """The calling session's model and effort now, read on its transcript (read_pair):
     `model=<m> effort=<e>`, or exit 1 with the reason. Read-only: an orchestrator answers a
@@ -9895,9 +9911,8 @@ def cmd_rotate(args):
     # orchestrator naming the pair, and the spawn types it as named.
     pair_from = ""
     if not (asked.tier or asked.model or asked.effort or asked.inherit):
-        sid = rotated_session(args.old_tty)
         try:
-            model, effort, path = read_pair(sid)
+            model, effort, path = rotated_pair(args.old_tty)
         except PairUnreadable as exc:
             die("rotate: refused: the worker on %s runs on a model and an effort that cannot be "
                 "read (%s); pass --tier, or --model with --effort" % (args.old_tty, exc))

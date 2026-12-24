@@ -603,7 +603,8 @@ def main(launcher, args):
     if under_way(state):
         ia.die("restart: refused: a restart is under way (%s)" % folder)
     if state and unfinished(state):
-        print("restart: finishes the run %s, left at the step %s" % (folder, state["step"]))
+        print("restart: %s the run %s, left at the step %s"
+              % ("would finish" if args.check else "finishes", folder, state["step"]))
     else:
         left = state["disarmed"] if state else []
         folder = os.path.join(runs_root(), time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
