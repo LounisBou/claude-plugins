@@ -852,7 +852,7 @@ async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
       const successor = removed.get(sessionKey(sessionId)) ?? null
       const settled = successor
         ? await moveToSuccessor($, sessionId, successor)
-        : await withdrawStale($, sessionId, null, SESSION_ENDED)
+        : await withdrawStale($, sessionId, SESSION_ENDED)
       await tellSettled($, settled, Date.now() + RELAY_BOUND_MS)
     }
   } catch (err) {
@@ -2260,7 +2260,7 @@ async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   try {
     const ids = new Set(orphans.map(entry => entry.id))
     const why = SESSION_ENDED
-    const settled = await withdrawStale($, '', null, why, entry => !ids.has(entry.id))
+    const settled = await withdrawStale($, '', why, entry => !ids.has(entry.id))
     const gone = await withdrawAskedIds($, orphans.filter(entry => asked.has(entry.id)).map(entry => entry.id), why)
     await tellSettled($, [...settled, ...await shownAsked($, gone, why)], Date.now() + RELAY_BOUND_MS)
   } catch (err) {
@@ -2684,7 +2684,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ? moveToSuccessor($, sessionId, successor)
         : named
         ? moveToSuccessor($, sessionId, named, true)
-        : withdrawStale($, sessionId, null, SESSION_ENDED).then(async settled => {
+        : withdrawStale($, sessionId, SESSION_ENDED).then(async settled => {
           const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
           return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
         }), bound)
@@ -2806,7 +2806,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       const row = e.agentId ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
       if (!e.agentId && (row?.name == null || entersRound(roleOf(row.name)))) {
         const until = Date.now() + RELAY_BOUND_MS
-        const done = await withDeadline(withdrawStale($, sessionId, null, WORKS_AGAIN, entry => entry.kind !== 'done'), RELAY_BOUND_MS)
+        const done = await withDeadline(withdrawStale($, sessionId, WORKS_AGAIN, entry => entry.kind !== 'done'), RELAY_BOUND_MS)
         if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${RELAY_BOUND_MS} ms`)
         else await tellSettled($, done, until)
       }
@@ -3982,15 +3982,14 @@ export const HANDED_ON = 'its sender handed over: the successor works on'
 // The open entries of a session withdrawn by their sender: a closing proposal once its session starts
 // a turn again (WORKS_AGAIN) or hands over (HANDED_ON), every open entry of a session that ended, or
 // that died with no successor learnt. Each leaves the pane and its count.
-// `current` is the id of the entry this turn's wait has, kept open; `why` the withdrawal's answer
-// text; `kept` the entries left open besides. An entry the
+// `why` is the withdrawal's answer text; `kept` the entries left open. An entry the
 // coordinator on this machine was shown is closed instead, its answer « withdrawn: <why> », and returned so the caller tells it once
 // every write is done. Each withdrawal is one log line; one that cannot be written is one too,
 // and the relay goes on.
-async function withdrawStale($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, current: string | null, why: string, kept?: (entry: RoundEntry) => boolean): Promise<Settled[]> {
+async function withdrawStale($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string, why: string, kept?: (entry: RoundEntry) => boolean): Promise<Settled[]> {
   const settled: Settled[] = []
   for (const { path, entry } of await readRound($)) {
-    if (entry.session !== sessionId || entry.status !== 'open' || entry.id === current || kept?.(entry)) continue
+    if (entry.session !== sessionId || entry.status !== 'open' || kept?.(entry)) continue
     try {
       const shown = await closesItself($, entry.id)
       const at = new Date().toISOString()
@@ -4238,7 +4237,7 @@ async function moveToSuccessor($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proc
   // A move by name alone (`byName`, heldByName) names no session: the one that takes it is judged live.
   const session = byName ? '' : successor.session ?? (await registeredSession($, successor.name, '', { exclude: sessionId, pid: successorPid(successor) }))?.sessionId ?? ''
   // A closing proposal is never handed on: the successor works, so the orchestration is not done.
-  const settled = await withdrawStale($, sessionId, null, HANDED_ON, entry => entry.kind !== 'done')
+  const settled = await withdrawStale($, sessionId, HANDED_ON, entry => entry.kind !== 'done')
   for (const { path, entry } of await readRound($)) {
     if (entry.session !== sessionId || entry.status !== 'open' || entry.kind === 'done') continue
     try {
@@ -4483,7 +4482,7 @@ export async function withdrawTakenBack($: Host<'clock' | 'env' | 'fs' | 'plugin
   const gone = (entry: RoundEntry) => entry.status === 'open' && entry.kind === 'done' && entry.origin?.address === from && !left.has(entry.id)
   const sessions = new Set((await readRound($)).filter(({ entry }) => gone(entry)).map(({ entry }) => entry.session))
   for (const session of sessions) {
-    await tellSettled($, await withdrawStale($, session, null, TAKEN_BACK, entry => !gone(entry)), Date.now() + RELAY_BOUND_MS)
+    await tellSettled($, await withdrawStale($, session, TAKEN_BACK, entry => !gone(entry)), Date.now() + RELAY_BOUND_MS)
   }
   if (sessions.size > 0) $.ui.invalidate('ui.render')
 }
