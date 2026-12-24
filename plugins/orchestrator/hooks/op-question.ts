@@ -202,17 +202,22 @@ export function turnStarted(sessionId: string): void {
 
 /**
  * The answers the ended turn owes: its visible text, steps joined (from the step he typed his question at), else its
- * final text; none when it was interrupted. A question kept from a message he typed is then withdrawn, where his
- * command's stays open: he interrupted the turn himself, and types again.
+ * final text; none when it was interrupted. A question kept from a message he typed is then withdrawn when the turn
+ * had spoken since, where his command's stays open: he interrupted the turn himself, and types again. A turn cut before
+ * it said a word since his question hands it to the next one: the host cuts and starts the turn again when he sends a
+ * second message right after the first (his question of 2026-12-24T13:06:40Z, withdrawn two seconds later as the URL
+ * he sent next restarted the turn that then answered it). A turn whose start was not heard owes what waited for one.
  */
 export async function answerFromTurn($: Held, e: { readonly reason?: string; readonly answer?: string }): Promise<void> {
   const sessionId = await $.session.id()
+  const waiting = busy.has(sessionId) ? [] : upcoming.get(sessionId) ?? []
+  if (waiting.length > 0) upcoming.delete(sessionId)
   busy.delete(sessionId)
-  const owed = pending.get(sessionId)
+  const owed = [...(pending.get(sessionId) ?? []), ...waiting]
   const steps = said.get(sessionId) ?? []
   said.delete(sessionId)
-  if (owed === undefined) return
   pending.delete(sessionId)
+  if (owed.length === 0) return
   const textFor = (one: Asked): string => (steps.length > 0 ? steps.slice(one.from ?? 0).join('\n\n') : e.answer ?? '')
   const at = (await nowOf($)).toISOString()
   const left: string[] = []
@@ -220,7 +225,10 @@ export async function answerFromTurn($: Held, e: { readonly reason?: string; rea
     const whole = textFor(one)
     try {
       if (e.reason === 'answer' && whole.trim() !== '') await close($, one, entry => ({ ...entry, status: 'answered', answer: { text: whole, at, from: 'message' } }))
-      else {
+      else if (one.typed && e.reason !== 'answer' && steps.length <= (one.from ?? 0)) {
+        left.push(`${one.id} handed to the next turn`)
+        upcoming.set(sessionId, [...(upcoming.get(sessionId) ?? []), { id: one.id, path: one.path, typed: true }])
+      } else {
         left.push(`${one.id} ${one.typed ? 'withdrawn' : 'left open'}`)
         if (one.typed) await close($, one, entry => ({ ...entry, status: 'withdrawn', withdrawn: { reason: `the turn ended without an answer (${e.reason ?? 'no reason'})`, at } }))
       }

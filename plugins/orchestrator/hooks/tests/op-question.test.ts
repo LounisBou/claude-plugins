@@ -362,9 +362,35 @@ test('a question he types over a running turn is answered by what the turn says 
   expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Je ne le suis pas : la suite tourne.' } })
   await m.typed(dollar, 'et maintenant ?')
   await m.began(dollar)
+  await m.step(dollar, 'Je regarde.')
   await m.ended(dollar, { reason: 'aborted', answer: 'coupé' })
   expect(stored(files)[1]).toMatchObject({ status: 'withdrawn', withdrawn: { reason: 'the turn ended without an answer (aborted)' } })
   expect(logs.some(line => line.includes(`${stored(files)[1]!.id} withdrawn`))).toBe(true)
+})
+
+test('a question whose turn the host cuts before a word, for the message he sends next, is answered by the turn started again', async () => {
+  forgetOpQuestions()
+  const { dollar, files, logs } = world({ name: null })
+  const m = await started(dollar)
+  // His question, then a link sent a second later: the host cuts the turn just begun and starts it again with both.
+  await m.typed(dollar, 'comment on fait respecter ces normes ?')
+  await m.began(dollar)
+  await m.typed(dollar, 'https://github.com/o/n/pull/2091')
+  await m.ended(dollar, { reason: 'aborted' })
+  expect(stored(files)).toMatchObject([{ status: 'open' }])
+  expect(logs.some(line => line.includes(`${stored(files)[0]!.id} handed to the next turn`))).toBe(true)
+  await m.began(dollar)
+  await m.step(dollar, 'Par le même contrôle, à la porte.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files)[0]).toMatchObject({ status: 'answered', answer: { text: 'Par le même contrôle, à la porte.' } })
+  // The same cut, and a turn whose start the module did not hear: what waited is owed by the turn that ends.
+  await m.typed(dollar, 'et sans début de tour ?')
+  await m.began(dollar)
+  await m.ended(dollar, { reason: 'aborted' })
+  await m.typed(dollar, 'et une seconde ?')
+  await m.step(dollar, 'Les deux sont répondues ici.')
+  await m.ended(dollar, { reason: 'answer', answer: 'fin' })
+  expect(stored(files).slice(1)).toMatchObject([{ status: 'answered', answer: { text: 'Les deux sont répondues ici.' } }, { status: 'answered', answer: { text: 'Les deux sont répondues ici.' } }])
 })
 
 test('the prompt the launcher typed to start a session is a brief, not a question of his; what he types there afterwards is', async () => {
