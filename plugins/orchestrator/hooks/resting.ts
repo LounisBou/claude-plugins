@@ -12,7 +12,7 @@ import { chainPath, chainTtyOf, parseChain } from '../core/chain-entries.ts'
 import { everyAgentOf, prKey, untilOf } from '../core/pr-ledger.ts'
 import { isTemporary } from '../core/store-io.ts'
 import { checkoutWork, closeAgent, closeFacts, cwdOf, workText, writeCost, type ToClose } from './close-agent.ts'
-import { RESUMABLE_MS } from './closed-delivery.ts'
+import { keepClosed, RESUMABLE_MS } from './closed-delivery.ts'
 import { beatReload, newsPath, type Ticking } from './guards.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { costRowOf, HANDED_MS, releasableRows, releaseRows, rowName } from './ledger.ts'
@@ -294,8 +294,8 @@ export async function ownRest($: Reads & Host<'session'>, inFlight: readonly str
 }
 
 /*
- * Ends this session at rest: its cost on its row, a line for the session that holds it (its last status, what its
- * checkout holds that no remote has, how it is resumed), then the host's own exit. Nothing is refused: its checkout
+ * Ends this session at rest: its cost on its row, its recorded delivery kept as closed, a line for the session that holds
+ * it (its last status, what its checkout holds that no remote has, how it is resumed), then the host's own exit. Nothing is refused: its checkout
  * stays, and the sweep deletes none that holds work. A cost or a line that fails is logged, and it still ends.
  */
 export async function endOwn($: Ending, one: Resting, now: number): Promise<void> {
@@ -312,6 +312,10 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<void
       const work = cwd === undefined ? null : await checkoutWork($, cwd)
       const status = one.waiting === null ? 'no status line' : `${one.waiting}${one.blocks === null || one.blocks === one.waiting ? '' : `: ${one.blocks.slice(0, 200)}`}`
       const holds = work === null ? 'its checkout unread' : work.dirty === 0 && work.ahead === 0 ? 'its tree clean and pushed' : `its checkout holds ${workText(work)}`
+      // A delivery recorded stands as one closed on it does (closed-delivery.ts): its pull request is attended while it is resumed.
+      const delivery = one.delivered ?? one.lapsed
+      const orchestration = orchestrationOf(holder.name)
+      if (delivery !== null && orchestration !== null) await keepClosed($, { session: one.session, agent: one.name, orchestration, ...delivery, at: new Date(now).toISOString() })
       await leaveNews($, holder.session, `[module] ${one.name} (session ${one.session}) rested ${rested} min with nothing of its own running (${status}) and ended itself, ${holds}; ${resumeText(one, cwd)}.${unwritten === null ? '' : ` (${unwritten})`}`)
     }
   } catch (err) {

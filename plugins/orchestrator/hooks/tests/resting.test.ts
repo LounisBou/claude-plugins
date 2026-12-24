@@ -1125,6 +1125,16 @@ test('a session that ends itself leaves its work in its checkout, said in its li
   expect(again.news('s-me')).toContain('its cost not recorded: ')
 })
 
+// Mutation: the `keepClosed` of endOwn removed: no mark, and the pull request it delivered reads unattended at once.
+test('a session that ends itself on a recorded delivery is kept as one closed on it', async () => {
+  const made = resting(world(), 's-mine', '502', 'Work: mine', NOW - REST_MS, { waiting: 'delivered', blocks: 'delivered', delivered_head: HEAD, relayed_at: '2026-12-02T10:50:00.000Z', unanswered: '2026-12-02T10:50:00.000Z' })
+  const due = await ownRest(made.dollar, [], NOW)
+  if (due.kind !== 'ends') throw new Error(`kept: ${due.kind}`)
+  await endOwn(made.dollar, due.one, NOW)
+  expect(JSON.parse(made.files.get(MARK)!)).toEqual({ session: 's-mine', agent: 'Work: mine', orchestration: 'Orch: billing', head: HEAD, unanswered: '2026-12-02T10:50:00.000Z', at: new Date(NOW).toISOString() })
+  expect(made.commands).toEqual(['exit'])
+})
+
 test('a session of no role launched by one of no role ends itself too, the operator\'s own never', async () => {
   const made = launchedWorld()
   const { dollar, commands, news, runs } = resting(made, 's-mine', '502', 'Fix: mine')
