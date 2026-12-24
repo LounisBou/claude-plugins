@@ -6402,6 +6402,10 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
              "export ORCHESTRATOR_SPAWNED=1",
              "printf '\\033]0;%%s\\007' %s" % shq(title),
              None]
+    if prompt_file:
+        # The file of the prompt this launch types: the module reads it to tell that prompt, a
+        # brief, from words the operator types in the session (hooks/op-question.ts).
+        parts.insert(2, "export ORCHESTRATOR_PROMPT_FILE=%s" % shq(prompt_file))
     # The plan the session runs on is the command's: a tab's login shell, or a home server
     # started before, would otherwise give it another one. Plan 1 is the variable unset.
     config = os.environ.get("CLAUDE_CONFIG_DIR", "")

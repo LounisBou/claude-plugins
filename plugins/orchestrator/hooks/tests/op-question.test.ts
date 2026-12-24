@@ -366,3 +366,20 @@ test('a question he types over a running turn is answered by what the turn says 
   expect(stored(files)[1]).toMatchObject({ status: 'withdrawn', withdrawn: { reason: 'the turn ended without an answer (aborted)' } })
   expect(logs.some(line => line.includes(`${stored(files)[1]!.id} withdrawn`))).toBe(true)
 })
+
+test('the prompt the launcher typed to start a session is a brief, not a question of his; what he types there afterwards is', async () => {
+  forgetOpQuestions()
+  const brief = '# billing — row 12\n\nWhy does the total differ? Find out, then open one pull request.'
+  const { dollar, files } = world({ name: 'Work: billing', env: { ORCHESTRATOR_PROMPT_FILE: '/prompts/prompt-Work--billing-1.txt' }, files: new Map([['/prompts/prompt-Work--billing-1.txt', `${brief}\n`]]) })
+  const m = await started(dollar)
+  await m.typed(dollar, brief)
+  await m.began(dollar)
+  await m.ended(dollar, { reason: 'answer', answer: 'Je commence.' })
+  expect(stored(files)).toEqual([])
+  await m.typed(dollar, 'tu en es où ?')
+  expect(stored(files)).toMatchObject([{ words: 'tu en es où ?', status: 'open' }])
+  // A prompt file that cannot be read tells nothing: the words are kept as his.
+  files.delete('/prompts/prompt-Work--billing-1.txt')
+  await m.typed(dollar, brief)
+  expect(stored(files).length).toBe(2)
+})

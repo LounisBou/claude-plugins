@@ -133,13 +133,26 @@ async function entryOf($: Held, sessionId: string, words: string): Promise<{ ent
  */
 export async function keepTyped($: Held, sessionId: string, text: string, turn: string | null): Promise<void> {
   const words = trimmed(text)
-  if (words === null || !hisQuestion(words)) return
+  if (words === null || !hisQuestion(words) || await isLaunchPrompt($, words)) return
   const { entry, one } = await entryOf($, sessionId, words)
   await updateOver(storeIo($), one.path, current => withQuestion(current, entry))
   const running = turn !== null || busy.has(sessionId)
   const kept: Asked = { ...one, typed: true, ...(running ? { from: (said.get(sessionId) ?? []).length } : {}) }
   const into = running ? pending : upcoming
   into.set(sessionId, [...(into.get(sessionId) ?? []), kept])
+}
+
+/**
+ * Whether these words are the prompt the launcher typed to start this session (`ORCHESTRATOR_PROMPT_FILE`, the file it
+ * typed from: iterm_agent.py, build_command): a brief, in the place of his words, kept as a question of his on its first day in service
+ * (« # torrent-mate — row 960: … », 2026-12-24). A file that cannot be read tells nothing: the words are his.
+ */
+async function isLaunchPrompt($: Held, words: string): Promise<boolean> {
+  // The host takes a variable's name written out.
+  const path = trimmed(await $.env.get('ORCHESTRATOR_PROMPT_FILE'))
+  if (path === null) return false
+  const typed = await $.fs.read(path).catch(() => null)
+  return typeof typed === 'string' && typed.trim() === words
 }
 
 /** His command: the question written in his store, then handed to this session. What he reads back. */
