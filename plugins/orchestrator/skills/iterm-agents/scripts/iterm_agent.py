@@ -8030,13 +8030,20 @@ def cmd_verify(args):
     if not args.tty:
         die("verify: --tty is required")
     # A home session's tab carries only the tmux client: its host runs in window 0 of the
-    # server that client shows, so that is where the host is read.
+    # server that client shows, so that is where the host is read. A read that fails is said,
+    # never answered « not running »: the caller reads exit 1 with nothing said as a dead session.
     host_tty = args.tty
-    socket = home_of_tab(args.tty)
-    if socket:
-        panes, _ = home_panes(socket)
-        host_tty = next((tty for index, tty in panes or [] if index == "0"), args.tty)
-    every = host_clis_on(host_tty)
+    try:
+        socket = home_of_tab(args.tty, strict=True)
+        if socket:
+            panes, why = home_panes(socket)
+            if panes is None:
+                raise RuntimeError(why)
+            host_tty = next((tty for index, tty in panes if index == "0"), args.tty)
+        every = host_clis_on(host_tty, strict=True)
+    except Exception as exc:
+        die("verify: whether %s runs on %s cannot be read (%s)"
+            % (HOST_CLI, args.tty, str(exc) or type(exc).__name__))
     # With --pid, only that process counts, whichever host CLI of the tty it is: another one
     # on a reused tty is « not running ».
     if args.pid is None:

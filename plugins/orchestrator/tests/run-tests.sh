@@ -7108,6 +7108,19 @@ check "verify of a home tab reads the host in window 0 of its server" "a-host ru
   "$(vhome "$WORK/vhome/ps.txt" 2>&1)|$(vhome "$WORK/vhome/ps.txt" >/dev/null 2>&1; echo $?)"
 check "verify of a home tab whose window 0 runs no host is not running" "1" \
   "$(vhome "$WORK/vhome/ps-dead.txt" >/dev/null 2>&1; echo $?)"
+# A read that failed is no « not running »: the answer the coordinator reads as a dead session (exit 1, nothing on
+# stderr) is given only once the tab's processes, and the panes of a home server, were read.
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = list-panes ] && exit 1; done\nexit 0\n' > "$WORK/vhome/tmux-deaf"
+chmod +x "$WORK/vhome/tmux-deaf"
+printf '/dev/ttys970 6000 %s -u -L orch-vhome attach -t home\n/dev/ttys971 6001 a-host --name Orch\n' "$WORK/vhome/tmux-deaf" > "$WORK/vhome/ps-deaf.txt"
+vdeaf() { ORCHESTRATOR_TMUX="$WORK/vhome/tmux-deaf" ORCHESTRATOR_HOST_CLI=a-host ORCHESTRATOR_PS_TABLE="$WORK/vhome/ps-deaf.txt" \
+  CLAUDE_CONFIG_DIR="$WORK/hostcfg" bash "$AGENT" verify --tty /dev/ttys970 "$@"; }
+check "verify of a home tab whose server does not list its panes fails, and says so: its host is not read as gone" "said|exit 1" \
+  "$([ -n "$(vdeaf 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vdeaf >/dev/null 2>&1; echo "exit $?")"
+vunread() { ORCHESTRATOR_HOST_CLI=a-host ORCHESTRATOR_PS_TABLE="$WORK/no-such-ps-table" CLAUDE_CONFIG_DIR="$WORK/hostcfg" \
+  bash "$AGENT" verify --tty /dev/ttys901 "$@"; }
+check "verify fails, and says so, when the process table cannot be read, with a pid and without" "said|exit 1|said|exit 1" \
+  "$([ -n "$(vunread --pid 5100 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vunread --pid 5100 >/dev/null 2>&1; echo "exit $?")|$([ -n "$(vunread 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vunread >/dev/null 2>&1; echo "exit $?")"
 # A host on the tab's own tty is not the home's host: only window 0 of the server is read.
 printf '/dev/ttys970 6000 %s -u -L orch-vhome attach -t home\n/dev/ttys970 6004 a-host --name Stray\n/dev/ttys971 6003 -zsh\n' \
   "$WORK/vhome/tmux" > "$WORK/vhome/ps-tab-host.txt"
