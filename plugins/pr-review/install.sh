@@ -23,9 +23,9 @@ github_login() {
   [ -n "${GH_TOKEN:-}" ] && return 0
   local gh_root
   # The resolver prints its own error: and fix: lines; the github plugin is what is missing.
-  gh_root=$(python3 "$ROOT/scripts/resolve_github.py") || exit 12
+  gh_root=$(python3 "$ROOT/scripts/resolve_github.py") || exit 10
   [ -f "$gh_root/install.sh" ] \
-    || die "the github plugin at $gh_root has no install.sh" "/plugin install github@lounisbou" 12
+    || die "the github plugin at $gh_root has no install.sh" "/plugin install github@lounisbou" 10
   bash "$gh_root/install.sh"
 }
 

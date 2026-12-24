@@ -54,7 +54,7 @@ One more command, answered by the hooks module:
   session: on macOS with the orchestrator installed, an iTerm tab through its launcher, on the
   model and effort of the session that asks;
   anywhere else, a headless `claude -p` session whose report goes to
-  `.git/implement-review.log`, both named `Review: <codename>`. The reviewer reads the diff
+  `implement-review.log` in the checkout's git directory, both named `Review: <codename>`. The reviewer reads the diff
   with `orchestrator:lens` readers and records its pass or fail through `mcp__orchestrator__review`,
   which takes a verdict from a session of that name; github's ready gate refuses a record written
   by the session that pushed the head. A reviewer launched through the launcher sends the session

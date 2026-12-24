@@ -472,6 +472,13 @@ function list(deps: Deps, flags: Flags): void {
   deps.out(JSON.stringify(entries))
 }
 
+/** The port `--port` names. */
+function portOf(flags: Flags): number {
+  const port = Number(value(flags, 'port'))
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new PreviewError('--port is a port from 1024 to 65535', 2)
+  return port
+}
+
 /*
  * A link of its own to a checkout's Vite server, for a change still being made: a Cloudflare quick tunnel
  * (a new random address at each start) reaches the server, which relays what is no file of the application
@@ -480,8 +487,7 @@ function list(deps: Deps, flags: Flags): void {
 async function link(deps: Deps, flags: Flags): Promise<void> {
   only(flags, ['checkout', 'port', 'config'])
   const checkout = absolute(flags, 'checkout')
-  const port = Number(value(flags, 'port'))
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new PreviewError('--port is a port from 1024 to 65535', 2)
+  const port = portOf(flags)
   const { config, home } = resolve(deps, flags, checkout)
   const api = apiOf(config, checkout)
   if (api === undefined) throw new PreviewError('a link needs api_relay in the configuration')
@@ -577,7 +583,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
         break
       case 'unlink': {
         only(flags, ['port', 'config'])
-        const port = Number(value(flags, 'port'))
+        const port = portOf(flags)
         unlinkPort(deps, resolve(deps, flags).home, port)
         deps.out(`stopped ${port}`)
         break

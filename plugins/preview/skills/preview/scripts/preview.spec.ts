@@ -823,6 +823,8 @@ describe('a link of its own', () => {
     w.out.length = 0
     assert.equal(await run(w, 'links', '--config', w.config), 0)
     assert.match(w.out[0] ?? '', /^5185\thttps:\/\/quick-words-here\.trycloudflare\.com\t/)
+    assert.equal(await run(w, 'unlink', '--port', 'abc', '--config', w.config), 2)
+    assert.equal(w.killed.length, 0)
     assert.equal(await run(w, 'unlink', '--port', '5185', '--config', w.config), 0)
     assert.equal(w.killed.length, 2)
     w.out.length = 0

@@ -281,7 +281,7 @@ const RECORD = JSON.stringify({ plugins: { 'orchestrator@lounisbou': [{ installP
 const LAUNCHER = '/cache/orchestrator/0.60.0/skills/iterm-agents/scripts/iterm-agent.sh'
 
 // A machine: its system, its install record, whether the launcher exists, what it answers.
-function machine(on: TestOn, m: { system: string; record?: string; launcher?: boolean; spawn?: { exitCode: number; stdout: string; stderr: string }; branch?: string }) {
+function machine(on: TestOn, m: { system: string; record?: string; launcher?: boolean; spawn?: { exitCode: number; stdout: string; stderr: string }; branch?: string; gitDir?: string }) {
   const runs: string[][] & { launcherTimeout?: number | undefined; launcherEnv?: Record<string, string> | undefined } = []
   const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '' } })
   on('session.id', () => ({ value: 'session-1' }))
@@ -293,6 +293,7 @@ function machine(on: TestOn, m: { system: string; record?: string; launcher?: bo
     const args = e.argv.join(' ')
     if (args === 'git branch --show-current') return ok(m.branch ?? 'feat/demo')
     if (args === 'git rev-parse --show-toplevel') return ok('/work')
+    if (args === 'git rev-parse --absolute-git-dir') return ok(m.gitDir ?? '/work/.git')
     if (args === 'uname -s') return ok(m.system)
     if (e.argv[0] === LAUNCHER) runs.launcherTimeout = e.init?.timeoutMs
     if (e.argv[0] === LAUNCHER) runs.launcherEnv = e.init?.env
@@ -346,6 +347,13 @@ test('elsewhere, or without the launcher, the reviewer runs headless with its re
   expect(headless[5]).toBe('/work/.git/implement-review.log')
   expect(runs.some(argv => argv[0] === LAUNCHER)).toBe(false)
   expect(String(out.text)).toContain('launched headless')
+})
+
+test('in a worktree the headless reviewer\'s log goes to the worktree\'s git directory, where it can be written', async ($, on) => {
+  const runs = machine(on, { system: 'Linux', gitDir: '/main/.git/worktrees/demo' })
+  const out = await review($)
+  expect((runs.find(argv => argv[0] === 'sh') ?? [])[5]).toBe('/main/.git/worktrees/demo/implement-review.log')
+  expect(String(out.text)).toContain('its report goes to /main/.git/worktrees/demo/implement-review.log')
 })
 
 test('the headless reviewer starts with Remote Control off', async ($, on) => {
