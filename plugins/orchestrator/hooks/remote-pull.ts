@@ -23,6 +23,7 @@ import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.t
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR, WORKERS_LEFT_DIR } from './remote-row.ts'
+import { keepRemoteSessions, parseSessionLine, SESSION_LINE, SESSIONS_READ, type RemoteSession } from './remote-session.ts'
 import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
@@ -114,7 +115,8 @@ export function watchScript(sig: string): string {
  * config directories may share one through a link), its data root where its data-root file names
  * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
  * on a line headed ROW_LINE, each entry left there on a line headed ENTRY_LINE, and each line left
- * there headed LINE_LINE and its file's name, and the latest lines of its questions store headed
+ * there headed LINE_LINE and its file's name, each live session of no role of its store headed
+ * SESSION_LINE and its id, and the latest lines of its questions store headed
  * OPQ_LINE, last: an output the host cuts loses them before a round object.
  */
 export const PULL_COMMAND = [
@@ -134,6 +136,7 @@ export const PULL_COMMAND = [
   `for f in "$p"/${WORKERS_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${WORKERS_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${ENTRIES_LEFT_DIR}/*.json; do [ -f "$f" ] && { printf '%s' '${ENTRY_LINE}'; cat "$f"; echo; }; done;`,
   `for f in "$p"/${LINES_LEFT_DIR}/*${INBOX_SUFFIX}; do [ -f "$f" ] && { printf '${LINE_LINE}%s ' "\${f##*/}"; cat "$f"; echo; }; done;`,
+  SESSIONS_READ,
   `echo '${OPQ_MARK}';`,
   `ls "$p"/${OPQ_DIR}/*.jsonl 2>/dev/null | tail -n 2 | while IFS= read -r f; do awk '${OPQ_PICK}' "$f"; done;`,
   'done; true',
@@ -160,9 +163,9 @@ export function inboxScript(root: string, name: string, line: string, sub = INBO
 // with the root it was read under, and how many lines under a root were no object (a file being written, or no JSON).
 type Read = { root: string; object: Record<string, unknown> }
 type Left = { root: string; name: string; text: string }
-export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; opq: string[] | null; unreadable: number; sig: string | null }
+export type Pulled = { roots: string[]; objects: Read[]; rows: Read[]; shown: Read[]; workers: Read[]; entries: Read[]; lines: Left[]; sessions: string[]; opq: string[] | null; unreadable: number; sig: string | null }
 export function pulledObjects(stdout: string): Pulled {
-  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], opq: null, unreadable: 0, sig: null }
+  const pulled: Pulled = { roots: [], objects: [], rows: [], shown: [], workers: [], entries: [], lines: [], sessions: [], opq: null, unreadable: 0, sig: null }
   let root: string | null = null
   for (const line of stdout.split('\n')) {
     if (root === null && line.startsWith(SIG_LINE)) {
@@ -182,6 +185,10 @@ export function pulledObjects(stdout: string): Pulled {
     }
     if (line.startsWith(OPQ_LINE)) {
       pulled.opq?.push(line.slice(OPQ_LINE.length))
+      continue
+    }
+    if (line.startsWith(SESSION_LINE)) {
+      pulled.sessions.push(line)
       continue
     }
     if (line.startsWith(LINE_LINE)) {
@@ -366,6 +373,9 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   if (pulled.sig !== null) void watchMachine($, machine, dest, pulled.sig)
   if (pulled.opq !== null) await keepQuestions($, machine, now, null, pulled.opq)
   await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now, pulled.unreadable === 0)
+  // A line that is no session, one cut mid-write, is left out until the next read.
+  const sessions = pulled.sessions.map(line => parseSessionLine(line, machine)).filter((one): one is RemoteSession => one !== null)
+  await keepRemoteSessions($, machine, sessions, now).catch((err: unknown) => logLine($, 'supervision', `the sessions of ${machine} were not kept: ${messageOf(err)}`))
   await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
   else pulls.cause.delete(`${machine}:unreadable`)

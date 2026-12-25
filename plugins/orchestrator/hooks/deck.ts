@@ -11,6 +11,7 @@ import { DECK_VERSION, type Deck, type DeckAgent, type DeckContext, type DeckOrc
 import { tripGate } from './gauge-core.ts'
 import { chainOwnerTty } from './relay.ts'
 import type { RemoteRow } from './remote-row.ts'
+import type { RemoteSession } from './remote-session.ts'
 import type { RoundEntry } from './round.ts'
 import type { SessionRow } from './supervision.ts'
 import { periodStarts, USAGE_TIMEZONE } from './usage.ts'
@@ -26,6 +27,7 @@ export type DeckInput = {
   now: number
   local: Record<string, SessionRow>
   remote: readonly RemoteRow[]
+  sessions?: readonly RemoteSession[]   // those of no role on the other machines
   round: readonly RoundEntry[]
   chains: readonly { name: string; mtimeMs: number; text: string }[]
   prs: ReadonlyMap<string, string[]>    // store key of a local orchestrator → its pull requests in flight
@@ -92,6 +94,13 @@ export function deckOf(input: DeckInput): Deck {
     const owner = row.role === 'worker' && row.tty ? chainOwnerTty(input.chains, row.tty, owner => byTty.has(owner)) : null
     const orchestrator = owner ? byTty.get(owner) : undefined
     ;(orchestrator ? orchestrator.agents : unattached).push(session(key, row))
+  }
+  // One of no role on another machine, the operator's to talk to there: its machine says where.
+  for (const one of input.sessions ?? []) {
+    unattached.push({
+      key: `remote/${one.machine}/${one.id}`, name: one.name, tty: null, tmux: null, machine: one.machine, repo: one.repo,
+      context: contextOf(one, input.gate), waiting: null, updated_at: one.updated_at, usage: null,
+    })
   }
 
   const open = input.round.filter(entry => entry.status === 'open' && entry.kind === 'operator')

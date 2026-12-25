@@ -1,7 +1,7 @@
 #!/bin/bash
-# view-show.sh - the tab that shows a remote orchestrator on this Mac, opened first where there is none.
+# view-show.sh - the tab that shows a remote session on this Mac, opened first where there is none.
 #
-#   view-show.sh <orchestrator's name>
+#   view-show.sh <session's name>
 #
 # Prints the tab's terminal, « /dev/ttysNNN », for a caller that then brings it forward (the Stream
 # Deck). A view that is not live is opened as the pane's « open here » opens it, a view the operator

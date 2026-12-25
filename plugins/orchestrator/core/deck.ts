@@ -28,7 +28,9 @@ export type DeckSession = {
   updated_at: string
   usage: DeckUsage | null       // null for a remote session, or a local one whose transcript is not found
 }
-export type DeckAgent = DeckSession
+export type DeckAgent = DeckSession & {
+  machine?: string | null       // the machine of a session of no role that runs on another one; absent when local
+}
 export type DeckOrchestrator = DeckSession & {
   machine: string | null        // null when local
   prs: string[]
@@ -58,6 +60,7 @@ const figure: Check<number> = (v): v is number => typeof v === 'number' && Numbe
 const flag: Check<boolean> = (v): v is boolean => typeof v === 'boolean'
 const one = <const T>(...values: readonly T[]): Check<T> => (v): v is T => values.some(value => value === v)
 const orNull = <T>(check: Check<T>): Check<T | null> => (v): v is T | null => v === null || check(v)
+const orAbsent = <T>(check: Check<T>): Check<T | undefined> => (v): v is T | undefined => v === undefined || check(v)
 const list = <T>(check: Check<T>): Check<T[]> => (v): v is T[] => Array.isArray(v) && v.every(check)
 const shape = <T>(checks: { [K in keyof T]: Check<T[K]> }): Check<T> => (v): v is T =>
   typeof v === 'object' && v !== null && Object.entries<Check<unknown>>(checks).every(([key, check]) => check((v as Record<string, unknown>)[key]))
@@ -72,11 +75,12 @@ const session = {
   waiting: orNull(shape<DeckWait>({ kind: one('operator', 'done'), blocks: orNull(text), since: orNull(text), urgent: flag })),
   updated_at: text, usage: orNull(usage),
 }
+const agent = shape<DeckAgent>({ ...session, machine: orAbsent(orNull(text)) } as { [K in keyof DeckAgent]: Check<DeckAgent[K]> })
 const deck = shape<Deck>({
   version: one(DECK_VERSION), generated_at: text, machine: text,
   coordinator: orNull(shape<DeckSession>(session)),
-  orchestrators: list(shape<DeckOrchestrator>({ ...session, machine: orNull(text), prs: list(text), agents: list(shape<DeckAgent>(session)) })),
-  unattached_agents: list(shape<DeckAgent>(session)),
+  orchestrators: list(shape<DeckOrchestrator>({ ...session, machine: orNull(text), prs: list(text), agents: list(agent) })),
+  unattached_agents: list(agent),
   sleeping: list(shape<DeckSleeping>({ name: text, since: orNull(text), dir: orNull(text), prs: list(text) })),
   round: shape<DeckRound>({ open: figure, urgent: figure, oldest_since: orNull(text) }),
   usage_totals: usage,

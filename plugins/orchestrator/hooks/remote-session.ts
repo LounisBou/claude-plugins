@@ -1,0 +1,88 @@
+// hooks/remote-session.ts
+// The sessions of no role on another machine: the ones the operator talks to himself there. An
+// orchestrator leaves its row for the pull (remote-row.ts); such a session leaves none, so the deck
+// never listed it. The pull (remote-pull.ts) prints each live one from its machine's own store, the
+// coordinator's machine keeps them, one file a machine, and the deck lists them with that machine.
+import type { Host } from './host.ts'
+import { moduleDir, writeAtomic } from './module-io.ts'
+import { HOME_SHAPE, machineLabel } from './remote-row.ts'
+
+export type RemoteSession = {
+  id: string
+  name: string
+  machine: string
+  repo: string | null
+  context_percent: number
+  context_tokens: number
+  window: number
+  updated_at: string
+  // The home server it runs in and its window there, `<session>:@N.%N`: null for a plain tab, which no view shows.
+  home: string | null
+  tmux: string | null
+}
+
+// The head of a line holding a session's store row, followed by the session's id.
+export const SESSION_LINE = '@session '
+
+// The part of the read run on the machine, its data root `$p`: each row of no role whose process lives.
+export const SESSIONS_READ = `for f in "$p"/store/sessions/*; do [ -f "$f" ] && grep -q '"role":null' "$f" || continue; i=$(sed -n 's/.*"pid":"\\([0-9][0-9]*\\)".*/\\1/p' "$f"); [ -n "$i" ] && kill -0 "$i" 2>/dev/null && { printf '${SESSION_LINE}%s ' "\${f##*/}"; tr -d '\\n' < "$f"; echo; }; done;`
+
+/** The directory of the store they are kept in, one file a machine. */
+export const REMOTE_SESSIONS_DIR = 'remote-sessions'
+
+// A machine not read for this long lists no session: past the pull's longest wait between two tries.
+export const SESSIONS_STALE_AFTER_MS = 15 * 60 * 1000
+
+const NAME_CAP = 120
+const ID = /^[A-Za-z0-9._-]{1,80}$/
+const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
+/** A window of a home session: the one text of a session, with its home, that reaches a command line. */
+export const TMUX_WINDOW = /^home:(@\d+)\.%\d+$/
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const figure = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+/** A line of the pull as the session it holds, or null for one that is none: another machine's text is checked whole. */
+export function parseSessionLine(line: string, machine: string): RemoteSession | null {
+  const [id = '', ...text] = line.slice(SESSION_LINE.length).split(' ')
+  let row: unknown
+  try { row = JSON.parse(text.join(' ')) } catch { return null }
+  if (!ID.test(id) || !isRecord(row) || row['role'] !== null) return null
+  const { name, repo, context_percent, context_tokens, window, updated_at, tmux, chain_owner } = row
+  if (typeof name !== 'string' || name === '' || name.length > NAME_CAP || /[\u0000-\u001f]/.test(name)) return null
+  if (!figure(context_percent) || !figure(context_tokens) || !figure(window)) return null
+  if (typeof updated_at !== 'string' || !Number.isFinite(Date.parse(updated_at))) return null
+  // The owner its launcher writes names the server's socket: `tmux:<path>/<home server>:%N`.
+  const socket = typeof chain_owner === 'string' ? /\/([^/:]+):%\d+$/.exec(chain_owner)?.[1] ?? '' : ''
+  const homed = HOME_SHAPE.test(socket) && typeof tmux === 'string' && TMUX_WINDOW.test(tmux)
+  return {
+    id, name, machine: machineLabel(machine), repo: typeof repo === 'string' && REPO.test(repo) ? repo : null,
+    context_percent, context_tokens, window, updated_at, home: homed ? socket : null, tmux: homed ? tmux : null,
+  }
+}
+
+async function dirOf($: Host<'env' | 'fs'>): Promise<string> {
+  return `${await moduleDir($)}/store/${REMOTE_SESSIONS_DIR}`
+}
+
+/** The live sessions of a machine as just read there, in place of those of its last read; a machine that never had one gets no file. */
+export async function keepRemoteSessions($: Host<'clock' | 'env' | 'fs' | 'process'>, machine: string, sessions: readonly RemoteSession[], now: number): Promise<void> {
+  const path = `${await dirOf($)}/${machine.replace(/[^A-Za-z0-9._-]/g, '_')}.json`
+  if (sessions.length === 0 && !(await $.fs.exists(path))) return
+  await writeAtomic($, path, JSON.stringify({ at: new Date(now).toISOString(), sessions }) + '\n')
+}
+
+/** Every session kept, of the machines read lately. */
+export async function readRemoteSessions($: Host<'env' | 'fs'>, now: number): Promise<RemoteSession[]> {
+  const dir = await dirOf($)
+  const files: { name: string; kind: string }[] = await $.fs.list(dir).catch(() => [])
+  const read = await Promise.all(files.filter(file => file.kind === 'file' && file.name.endsWith('.json')).map(async file => {
+    try {
+      const kept = JSON.parse(String(await $.fs.read(`${dir}/${file.name}`))) as { at: string; sessions: RemoteSession[] }
+      return now - Date.parse(kept.at) <= SESSIONS_STALE_AFTER_MS ? kept.sessions : []
+    } catch {
+      return []
+    }
+  }))
+  return read.flat().sort((a, b) => a.name.localeCompare(b.name))
+}

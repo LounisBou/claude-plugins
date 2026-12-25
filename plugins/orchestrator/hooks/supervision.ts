@@ -21,6 +21,7 @@
 // own transcript-window reader, while the figures
 // cross as a plain import (currentReading, no $ argument) and the name runs
 // over the walk's pure core with readers built here.
+import { readRemoteSessions, REMOTE_SESSIONS_DIR } from './remote-session.ts'
 import { currentReading } from './gauge.ts'
 import { askerOf, readingOfAgent } from './review-close.ts'
 import { parseChain } from '../core/chain-entries.ts'
@@ -2475,7 +2476,7 @@ let shownPane: PaneMemory = freshPane()
 // directories below, not every one the module writes in, are listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR, REMOTE_SESSIONS_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -4713,6 +4714,7 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   const deck = deckOf({
     machine: await machineOf($), now, local, chains, prs,
     remote: await readRemoteRows($),
+    sessions: await readRemoteSessions($, now),
     // The relay's entries and the questions asked with `ask`, each its own object in the round; one
     // his prompt claimed in its asker's tab is gone from the round, as the pane and the wake read it.
     round: [...entries.map(read => read.entry), ...asked.map(askedAsEntry)],
