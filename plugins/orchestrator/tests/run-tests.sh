@@ -7284,6 +7284,24 @@ check_status "and the rung that was struck out is refused by name" 1 \
   env ORCHESTRATOR_BACKEND=tmux "$py" -c "
 import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as ia; ia.backend_chain()"
+# Whether a session sits on a tty is asked through the rungs, as every other read of the app:
+# asked of the API alone, the close of a home tab ended its server and then died on a traceback
+# at this read, its last lines unwritten, wherever the API did not serve.
+printf '#!/bin/bash\ncat >/dev/null\necho "✳ Orch: w"\n' > "$WORK/osa-there"
+printf '#!/bin/bash\ncat >/dev/null\n' > "$WORK/osa-none"
+printf '#!/bin/bash\ncat >/dev/null\necho "not allowed" >&2\nexit 1\n' > "$WORK/osa-refuses"
+chmod +x "$WORK/osa-there" "$WORK/osa-none" "$WORK/osa-refuses"
+find_noapi() { ORCHESTRATOR_OSASCRIPT="$WORK/$1" ipy "
+def api_ready(): raise ia.Unreachable('the iterm2 module is not installed')
+ia.api_ready = api_ready
+print('found=%s' % ia.ITERM.find('/dev/ttys997'))" 2>&1; }
+res=$(find_noapi osa-there)
+check "a session is found by the AppleScript rung when the API cannot serve, the fall said" "1|1" \
+  "$(printf '%s\n' "$res" | grep -c '^found=True$')|$(printf '%s\n' "$res" | grep -c 'find: served by the applescript rung. api: the iterm2 module is not installed')"
+check "and a tty no session sits on is read as none" "1" "$(find_noapi osa-none | grep -c '^found=False$')"
+res=$(find_noapi osa-refuses)
+check "a session no rung can look for ends the command in one line, never on a traceback" "1|0|0" \
+  "$(printf '%s\n' "$res" | grep -c 'find: no terminal backend could serve this')|$(printf '%s\n' "$res" | grep -c 'Traceback')|$(printf '%s\n' "$res" | grep -c '^found=')"
 echo "== iterm-agents: a close is proved on the process table (§46) =="
 # `close` printed « closed 1 session » on a session whose process was still running, and the
 # operator read that line as a fact. The API's acknowledgement is that the request was taken,

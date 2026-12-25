@@ -3279,7 +3279,9 @@ class ItermTerminal(Terminal):
             app = await iterm2.async_get_app(connection)
             win, _, _ = await find_tab(app, tty)
             return win is not None
-        return bool(run(probe))
+        return served_by("find", {
+            "api": lambda: bool(run(probe)),
+            "applescript": lambda: as_run(as_close_script(tty, False), "a session read") != ""})
 
     def can_place(self, anchor, side):
         async def probe(iterm2, connection):
