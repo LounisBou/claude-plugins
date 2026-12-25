@@ -218,54 +218,77 @@ join_sep() {
 case ${BASH_SOURCE[0]} in */*) here=${BASH_SOURCE[0]%/*} ;; *) here=. ;; esac
 contract="$here/../core/orchestration.json"
 
+# Where the quota's files lie, their version and how old a kept reading may be: core's quota.json and
+# orchestration.json, read once a render by the first that asks (the plan's line, before its
+# subshells, else the quota kept at the end).
+quota_contract() {
+  [ -n "${q_refresh:-}" ] && return 0
+  IFS=' ' read -r q_dir q_version q_refresh q_state <<<"$(jq -r --slurpfile o "$contract" \
+    '"\(.dir) \(.file_version) \(.refresh_seconds) \($o[0].measure.module_dir)"' "$here/../core/quota.json" 2>/dev/null)"
+}
+
+# One value of a host's `.claude.json`, a file of megabytes: `host_value <kind> <directory> <file>
+# <jq filter> [always]`. Its answer is kept in a marker of its own beside the quota's,
+# `.<kind>-<directory>`, holding « <read-at> <value> »: read again only when the marker is missing, a
+# refresh old, or dated in the future. Without an orchestrator state directory there is no marker:
+# with `always` the file is read at each render, else not at all. Prints the value.
+host_value() {
+  local kind=$1 named=$2 host=$3 filter=$4 always=${5:-}
+  local config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} state qdir marker now m_at='' m_value='' tmp
+  now=$(date +%s)
+  quota_contract
+  is_number "$q_refresh" || return 0
+  state=${ORCHESTRATOR_STATE_DIR:-$config/$q_state}
+  if [ -d "$state" ]; then
+    qdir="$state/$q_dir"
+    marker="$qdir/.$kind-${named//[!A-Za-z0-9._-]/_}"
+    [ -f "$marker" ] && read -r m_at m_value < "$marker"
+    if is_number "$m_at" && [ "$now" -ge "$m_at" ] && [ $(( now - m_at )) -lt "$q_refresh" ]; then
+      printf '%s' "$m_value"
+      return 0
+    fi
+  elif [ -z "$always" ]; then
+    return 0
+  fi
+  m_value=$(jq -r "$filter" "$host" 2>/dev/null)
+  if [ -d "$state" ] && mkdir -p "$qdir" 2>/dev/null; then
+    tmp="$marker.tmp-$$"
+    printf '%s %s\n' "$now" "$m_value" > "$tmp" && mv -f "$tmp" "$marker" || rm -f "$tmp"
+  fi
+  printf '%s' "$m_value"
+}
+
 # The plan of the account: the host's `oauthAccount.planDisplayName`, else the plan its
 # `organizationType` names (claude_pro: Pro, claude_max: Max), else nothing. Only a plain name of
-# letters, digits and a few signs, 32 characters at most, is shown. The file is megabytes, so its
-# answer is kept in a marker of its own beside the quota's, `.plan-<directory>`, holding « <read-at>
-# <plan> »: read again only when the marker is missing, a refresh old, or dated in the future, as the
-# account is. Without an orchestrator state directory there is no marker, and the file is read at
-# each render. That happens only on a machine with no orchestrator state, and is accepted. Prints the name.
+# letters, digits and a few signs, 32 characters at most, is shown. Kept in `.plan-<directory>`
+# (host_value); with no orchestrator state the file is read at each render. That happens only on a
+# machine with no orchestrator state, and is accepted. Prints the name.
 plan_name() {
-  local config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} host=$HOME/.claude.json
-  local state dir refresh qdir marker now m_at='' m_plan='' plan='' tmp fresh=0 re='^[A-Za-z0-9][A-Za-z0-9 .+_()-]{0,31}$'
+  local config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} host=$HOME/.claude.json plan re='^[A-Za-z0-9][A-Za-z0-9 .+_()-]{0,31}$'
   [ -n "${CLAUDE_CONFIG_DIR:-}" ] && host=$CLAUDE_CONFIG_DIR/.claude.json
-  now=$(date +%s)
-  IFS=' ' read -r dir refresh state <<<"$(jq -r --slurpfile o "$contract" \
-    '"\(.dir) \(.refresh_seconds) \($o[0].measure.module_dir)"' "$here/../core/quota.json" 2>/dev/null)"
-  is_number "$refresh" || return 0
-  state=${ORCHESTRATOR_STATE_DIR:-$config/$state}
-  if [ -d "$state" ]; then
-    qdir="$state/$dir"
-    marker="$qdir/.plan-${config//[!A-Za-z0-9._-]/_}"
-    [ -f "$marker" ] && read -r m_at m_plan < "$marker"
-    if is_number "$m_at" && [ "$now" -ge "$m_at" ] && [ $(( now - m_at )) -lt "$refresh" ]; then fresh=1; fi
-  fi
-  if [ "$fresh" = "1" ]; then
-    plan=$m_plan
-  else
-    plan=$(jq -r '(.oauthAccount // {}) | ((.planDisplayName | select(type == "string" and length > 0))
-      // (if .organizationType == "claude_pro" then "Pro" elif .organizationType == "claude_max" then "Max" else empty end))' \
-      "$host" 2>/dev/null)
-    if [ -d "$state" ] && mkdir -p "$qdir" 2>/dev/null; then
-      tmp="$marker.tmp-$$"
-      printf '%s %s\n' "$now" "$plan" > "$tmp" && mv -f "$tmp" "$marker" || rm -f "$tmp"
-    fi
-  fi
+  plan=$(host_value plan "$config" "$host" '(.oauthAccount // {}) | ((.planDisplayName | select(type == "string" and length > 0))
+      // (if .organizationType == "claude_pro" then "Pro" elif .organizationType == "claude_max" then "Max" else empty end))' always)
   [[ $plan =~ $re ]] && printf '%s' "$plan"
   return 0
 }
 
-# The number of the account a session runs on, from its configuration directory: 1 for the home's
-# .claude, 2 for its .claude-bis, nothing for any other, trailing slashes aside. The plugin reads no
-# file of another one, so the rule is written here too; its two other copies are planOfConfig
-# (packages/core/src/quota.ts) and plan_of_config
+# The number of the account a session runs on: 1 for the home's .claude, 2 for its .claude-bis,
+# nothing for any other, trailing slashes aside. The second directory signed in to the account of the
+# first (the same `oauthAccount.accountUuid` in both `.claude.json`, each kept in `.account-<directory>`
+# by host_value) spends the first's quota, and is 1. An account that cannot be read, or no
+# orchestrator state to keep it in, leaves the directory's number. The plugin reads no file of
+# another one, so the rule of the directories is written here too; its two other copies are
+# planOfConfig (packages/core/src/quota.ts) and plan_of_config
 # (plugins/orchestrator/skills/iterm-agents/scripts/iterm_agent.py).
 account_number() {
-  local path=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  local path=${CLAUDE_CONFIG_DIR:-$HOME/.claude} own first
   while [[ $path == */ ]]; do path=${path%/}; done
   case $path in
     "$HOME/.claude")     printf 1 ;;
-    "$HOME/.claude-bis") printf 2 ;;
+    "$HOME/.claude-bis")
+      own=$(host_value account "$path" "$path/.claude.json" '.oauthAccount.accountUuid // empty')
+      first=$(host_value account "$HOME/.claude" "$HOME/.claude.json" '.oauthAccount.accountUuid // empty')
+      case "$own" in ''|*[!A-Za-z0-9-]*) printf 2 ;; "$first") printf 1 ;; *) printf 2 ;; esac ;;
   esac
 }
 
@@ -339,6 +362,7 @@ if [ "$show_sname" = "1" ] && [ -n "$session_name" ]; then
     [ -n "$machine" ] && line1=$(join_sep "$line1" "$machine")
   fi
   if [ "$show_plan" = "1" ]; then
+    quota_contract
     plan=$(plan_name)
     if [ -n "$plan" ]; then
       account=$(account_number)
@@ -578,6 +602,8 @@ fi
 keep_quota() {
   local config=${CLAUDE_CONFIG_DIR:-$HOME/.claude} host=$HOME/.claude.json
   local state dir version refresh qdir marker now fig h5 d7 m_account='' m_read='' m_at='' m_fig='' account at file tmp body
+  quota_contract
+  dir=$q_dir version=$q_version refresh=$q_refresh
   [ -n "${CLAUDE_CONFIG_DIR:-}" ] && host=$CLAUDE_CONFIG_DIR/.claude.json
   now=$(date +%s)
   # A window is kept only with both its figures, and while it has not reset: « <percentage> <reset> », or « - - ».
@@ -585,10 +611,8 @@ keep_quota() {
   d7="- -"; quota_window "$d7_pct" "$d7_reset" "$now" && d7="$d7_pct ${d7_reset%%.*}"
   fig="$h5 $d7"
   [ "$fig" = "- - - -" ] && return 0
-  IFS=' ' read -r dir version refresh state <<<"$(jq -r --slurpfile o "$contract" \
-    '"\(.dir) \(.file_version) \(.refresh_seconds) \($o[0].measure.module_dir)"' "$here/../core/quota.json" 2>/dev/null)"
   is_number "$refresh" && is_number "$version" || return 0
-  state=${ORCHESTRATOR_STATE_DIR:-$config/$state}
+  state=${ORCHESTRATOR_STATE_DIR:-$config/$q_state}
   [ -d "$state" ] || return 0
   qdir="$state/$dir"
   marker="$qdir/.config-${config//[!A-Za-z0-9._-]/_}"

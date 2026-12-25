@@ -1003,6 +1003,49 @@ mp_check "another plan takes the same form" "Orch: build │ $MP_MACHINE │ Max
 printf '{"oauthAccount":{"organizationType":"team"}}' > "$AC_HOME/.claude-bis/.claude.json"
 mp_check "an account with no plan draws no bare number" "Orch: build │ $MP_MACHINE" "$(ac_line "$AC_HOME/.claude-bis")"
 
+# The second directory signed in to the first's account spends the first's quota: it is « Compte 1 ».
+# The account is `oauthAccount.accountUuid` of each directory's own file (the home's `.claude.json` for
+# the first), kept in `.account-<directory>` beside the quota's markers.
+as_home() { # <name> <account of the first directory> <account of the second>: a fixture home, "" writes no account
+  local home="$WORK/as-$1" one='{"oauthAccount":{"planDisplayName":"Ultra"}}' two='{"oauthAccount":{"planDisplayName":"Ultra"}}'
+  mkdir -p "$home/.claude" "$home/.claude-bis" "$home/state"
+  [ -n "$2" ] && one="{\"oauthAccount\":{\"planDisplayName\":\"Ultra\",\"accountUuid\":\"$2\"}}"
+  [ -n "$3" ] && two="{\"oauthAccount\":{\"planDisplayName\":\"Ultra\",\"accountUuid\":\"$3\"}}"
+  printf '%s' "$one" > "$home/.claude.json"
+  printf '{"oauthAccount":{"planDisplayName":"Ultra","accountUuid":"account-decoy"}}' > "$home/.claude/.claude.json"
+  printf '%s' "$two" > "$home/.claude-bis/.claude.json"
+  printf '%s' "$home"
+}
+as_line() { # <fixture home> [state directory]: line 1 of a session on its .claude-bis
+  printf '%s' "$MP_PAYLOAD" | env HOME="$1" CLAUDE_CONFIG_DIR="$1/.claude-bis" ORCHESTRATOR_STATE_DIR="${2:-$1/state}" \
+    STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p
+}
+AS_SAME=$(as_home same account-one account-one)
+mp_check "the second directory signed in to the first's account is account 1" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$(as_line "$AS_SAME")"
+mp_check "each directory's account is kept in a marker of its own" "account-one account-one" \
+  "$(awk '{print $2}' "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude-bis" "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
+printf '{"oauthAccount":{"planDisplayName":"Ultra","accountUuid":"account-two"}}' > "$AS_SAME/.claude-bis/.claude.json"
+mp_check "a fresh account marker is not read again at each render" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$(as_line "$AS_SAME")"
+printf '%s account-one\n' "$((NOW - 400))" > "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude-bis"
+mp_check "an account marker a refresh old is read again: signed in to its own account, the directory is account 2 again" \
+  "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" "$(as_line "$AS_SAME")"
+mp_check "two directories on two accounts: the second is account 2" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
+  "$(as_line "$(as_home two account-one account-two)")"
+mp_check "the first directory's account is the home's .claude.json, not the file inside it" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
+  "$(as_line "$(as_home decoy account-one account-decoy)")"
+mp_check "an account that cannot be read in the second directory leaves it account 2" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
+  "$(as_line "$(as_home unread-two account-one "")")"
+mp_check "an account that cannot be read in the first directory leaves the second account 2" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
+  "$(as_line "$(as_home unread-one "" account-one)")"
+mp_check "neither account read is no match" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" "$(as_line "$(as_home unread-both "" "")")"
+mp_check "an account that is no plain identifier is no match" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
+  "$(as_line "$(as_home unsafe "../x y" "../x y")")"
+AS_BARE=$(as_home bare account-one account-one)
+mp_check "with no orchestrator state no account is read, the directory names it, and no state is created" \
+  "Orch: build │ $MP_MACHINE │ Ultra - Compte 2|no" "$(as_line "$AS_BARE" "$WORK/as-no-state")|$([ -e "$WORK/as-no-state" ] && echo yes || echo no)"
+mp_check "the first directory is account 1 whatever its account" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" \
+  "$(printf '%s' "$MP_PAYLOAD" | env -u CLAUDE_CONFIG_DIR HOME="$AS_SAME" ORCHESTRATOR_STATE_DIR="$AS_SAME/state" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)"
+
 echo "== settings are data, dates are portable, git takes no lock =="
 
 # A line of the settings file that is code runs nothing: only KEY=0|1 lines are read.
