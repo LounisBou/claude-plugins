@@ -3518,8 +3518,8 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   check "window 0 is switched in its place, its remote control kept, and the chain of its workers follows it" \
     "0|$SWBEFORE|.claude-bis|s-sw|Orch: x|1|$SW1" \
     "$SWRC|$(sw_of 0 window_id) $(sw_of 0 pane_id)|$(jq -r '[.config, .sessionId, .name] | join("|")' "$SWHOME"/.claude-bis/sessions/*.json)|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--remote-control Orch: x')|$(jq -r .tty "$SWCHAINS/${SWNEW##*/}.jsonl" 2>/dev/null)"
-  # From plan 2 to plan 1.
-  sw_reset "$AIHBOX" idle; mkdir -p "$SWHOME/.claude-bis/sessions"; mv "$SWHOME/.claude/sessions/$SWPID.json" "$SWHOME/.claude-bis/sessions/"
+  # From plan 2 to plan 1, on a server whose own environment names plan 2, which a respawn hands the pane.
+  sw_reset "$AIHBOX" idle; swsrv set-environment -g CLAUDE_CONFIG_DIR "$SWHOME/.claude-bis"; mkdir -p "$SWHOME/.claude-bis/sessions"; mv "$SWHOME/.claude/sessions/$SWPID.json" "$SWHOME/.claude-bis/sessions/"
   printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"},"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$SWWORKED" > "$SWHOME/.claude-bis/.claude.json"
   printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"}}' > "$SWHOME/.claude.json"
   printf '{"type":"session-owner","accountUuid":"acc-two","organizationUuid":"org-two","via":"login","sessionId":"s-sw"}\n' >> "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl"
