@@ -40,7 +40,7 @@ export type DeckSleeping = { name: string; since: string | null; dir: string | n
 export type DeckRound = { open: number; urgent: number; oldest_since: string | null }
 // What waits on the operator, as the « Questions » and « Décisions » tabs of /supervision list it, the oldest first.
 export type DeckForYou = {
-  kind: 'dialog' | 'question' | 'merge' | 'trial'
+  kind: 'dialog' | 'question' | 'merge' | 'finding' | 'trial'
   what: string
   detail: string | null         // a question dialog's question
   blocks: string | null
@@ -97,7 +97,7 @@ const deck = shape<Deck>({
   sleeping: list(shape<DeckSleeping>({ name: text, since: orNull(text), dir: orNull(text), prs: list(text) })),
   round: shape<DeckRound>({ open: figure, urgent: figure, oldest_since: orNull(text) }),
   for_you: orAbsent(list(shape<DeckForYou>({
-    kind: one('dialog', 'question', 'merge', 'trial'), what: text, detail: orNull(text), blocks: orNull(text), since: orNull(text),
+    kind: one('dialog', 'question', 'merge', 'finding', 'trial'), what: text, detail: orNull(text), blocks: orNull(text), since: orNull(text),
     tab: text, machine: orNull(text), url: orNull(text), answerable: flag,
   }))),
   usage_totals: usage,
