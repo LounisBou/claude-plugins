@@ -391,6 +391,7 @@ test('the reading names the open findings for the operator: none is ready, none 
   expect(reading?.ready).toEqual([])
   expect(reading?.defectLine).toBe(null)
   expect(reading?.findingLine).toBe("Constats de lecture non lancés, à faire trancher par l'opérateur en une question : a path that would lose a file (ligne 61)")
+  expect(reading?.findings).toEqual([{ id: 61, keyword: 'READ', subject: 'a path that would lose a file' }])
 })
 
 test('the defect line leaves out the rows whose blocker is still to come, a release read on the continuous deploy\'s last install', async () => {
