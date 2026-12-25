@@ -1,4 +1,4 @@
-// The audit trail a script of the orchestrator's skill writes (core's learning.ts, version 2):
+// The audit trail a script of the orchestrator's skill writes (core's learning.ts, AUDIT_CONTRACT):
 // the facts it alone sees as they happen — a dispatch row opened, reviewed, corrected or closed, a
 // wait on a pull request's checks — into the orchestrator's journal. Each event holds names,
 // numbers and pointers, never a command line or the words of a verdict, a ruling or a defect.
