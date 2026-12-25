@@ -393,7 +393,7 @@ export async function reopenAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'p
     }
   }
   for (const entry of reopened) {
-    await logLine($, 'question', `${entry.id} reopened: its session resumed`)
+    await logLine($, 'question', `${entry.id} reopened: its session runs`)
     await awaitAnswer($, entry)
   }
   if (reopened.length > 0) await setSessionWindow($, session, 'asks')
