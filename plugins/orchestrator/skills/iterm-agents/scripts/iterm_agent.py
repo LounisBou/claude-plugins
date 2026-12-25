@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """iTerm2 session management for the orchestrator, over the app's own API.
 
-The bash entry point beside this file resolves an interpreter and hands over here.
+The bash entry point beside this file resolves an interpreter and runs launcher.ts, which
+hands its request over here.
 Every subcommand keeps the name, the options, the output and the exit codes the shell
 version had, because skills, commands and briefs call it by those.
 
@@ -825,8 +826,8 @@ class Unreachable(Exception):
     """A rung cannot serve, with the reason already worded for a human.
 
     `advice` is the half that is about the MACHINE rather than about the rung — the
-    main-thread diagnosis and its remedy — and it travels apart so that three rungs failing
-    over one wedged app say it once instead of three times."""
+    main-thread diagnosis and its remedy — and it travels apart so that both rungs failing
+    over one wedged app say it once instead of twice."""
 
     def __init__(self, reason, advice=""):
         super().__init__(reason)
@@ -1468,8 +1469,8 @@ def as_quote(s):
 def api_ready():
     """The library, or `Unreachable` saying why this rung cannot be used.
 
-    Two gates, in the order that costs least: the module has to be installed, and the app
-    has to be ANSWERING. The second is the one that matters, and it is asked from outside
+    Three gates, in the order that costs least: the module has to be installed, the app
+    has to be ANSWERING, and it has to give its cookie. The second is the one that matters, and it is asked from outside
     the library on purpose — see `app_responsive`. A successful probe is remembered for the
     life of this process, because a single run asks several times and an app that answered
     a moment ago is answering; a failure is never cached, so a menu dismissed between two
@@ -1549,7 +1550,7 @@ def said(troubles, advice):
 #
 # It survives what the API alone does not: the module missing, the environment unbuilt,
 # the API server switched off, a cookie refused. It does NOT survive a wedged main thread
-# — it needs the same run loop — which is exactly why there is a rung below it.
+# — it needs the same run loop.
 
 def as_run(script, what):
     status, text = osascript_run(script, PROBE_TIMEOUT)
@@ -1833,8 +1834,8 @@ def session_name_on(tty, rows=None):
 
     **`ps` hands back a FLAT command line**: the quoting that made the name one argument is
     gone, and the words after `--name` run on until the next option or the end of the line.
-    The launcher puts `--name` last precisely so that the end of the line is the end of the
-    name (§48). A launch that does otherwise — a prompt placed after it — leaves a boundary
+    The launcher puts `--name` last, or before `--remote-control` alone, so that the next
+    option or the end of the line is the end of the name (§48). A launch that does otherwise — a prompt placed after it — leaves a boundary
     nothing here can recover.
 
     The bound is LENGTH, not shape. A name under another convention is still a name and is
@@ -1968,14 +1969,20 @@ def chain_owner_lives(tty, live):
     """Whether the owner of the chain file named after `tty` still runs: a host that can own a
     chain on that tty, or the tmux client of a home server on it whose window 0 holds one. A tty
     is recycled within minutes, so an agent's tty carrying some host proves nothing about the
-    session that wrote the file."""
+    session that wrote the file. None when the tab's processes or the server's panes cannot be
+    read, which proves nothing."""
     if chain_host_on(tty, live):
         return True
-    socket = home_of_tab(tty)
+    try:
+        socket = home_of_tab(tty, strict=True)
+    except Exception:
+        return None
     if not socket:
         return False
     panes, _ = home_panes(socket)
-    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes or [])
+    if panes is None:
+        return None
+    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes)
 
 
 def chain_prune(keep):
@@ -1985,7 +1992,7 @@ def chain_prune(keep):
     Those piled up under dead and recycled ttys, and a file kept because one of its agents'
     ttys had been recycled by a stranger was read, and rewritten, as a live chain.
     `keep`, the file being written and the caller's own, are never touched, nor is anything
-    when the process table cannot be read."""
+    when the process table cannot be read, nor a file whose owner could not be read."""
     if _PRUNED or not os.path.isdir(CHAINS_DIR):
         return
     _PRUNED.append(True)
@@ -1998,7 +2005,7 @@ def chain_prune(keep):
         tty = chain_tty(name)
         if tty in keep:
             continue
-        if not chain_owner_lives(tty, live):
+        if chain_owner_lives(tty, live) is False:
             try:
                 os.remove(chain_path(tty))
             except OSError:
@@ -3166,7 +3173,8 @@ def open_audit_window(socket, after, title, cwd, command, made):
 # `made` is what a refusal needs to close a session a spawn made, filled as soon as each part
 # is known. Its keys every terminal shares: `tty`, `tab_id` (the stable id `create` returns),
 # `error` (what failed once the session existed) and `terminal` (the one that made it, set by
-# the caller). Any other key belongs to the terminal that wrote it and is read by it alone.
+# the caller). Any other key belongs to the terminal that wrote it; the rotation reads two of
+# them, `unmade` and `window_killed`.
 
 # Where `create` puts a new session. `at` is `beside` (on `side` of the session on `anchor`),
 # `first` (the first place of the window holding `anchor`) or `anywhere` (where the terminal
@@ -3217,7 +3225,7 @@ class Terminal:
         `chain` is what the spawn will do to its caller's chain once the session is verified,
         `append`, `transfer` or "" for nothing, so a terminal that can keep no chain says so
         before it makes anything. A tty is None when the session was made and then could not
-        be read, the reason being in `made["error"]`; a stable id is "" when the terminal
+        be read, the reason being in `made["error"]` when a failure gave one; a stable id is "" when the terminal
         cannot name the session, and then no chain entry can be written for it."""
         raise NotImplementedError
 
@@ -3506,8 +3514,9 @@ ITERM = ItermTerminal()
 
 
 class NoTab:
-    """What made a woken or opened orchestrator that no tab shows (ORCHESTRATOR_HOME_NO_TAB, in
-    a test run): a refusal has its server to end and nothing in the app to close."""
+    """What made a home server whose tab the terminal seam did not make (a wake or an open with
+    --no-tab, ORCHESTRATOR_HOME_NO_TAB in a test run, a bench opening): a refusal has its
+    server to end and closes nothing in the app."""
     def close_made(self, made):
         return True
 
@@ -3520,7 +3529,7 @@ NO_TAB = NoTab()
 # Inside a tmux session the home command marked, an agent is a window of that session, the
 # orchestrator sitting in window 0: the operator's tab stays a real terminal, and his agents
 # are one keystroke away in the same tab. Every call goes to the caller's own server, the one
-# its TMUX names, and is answered on the window's own ids: a pane's tty is recycled within a
+# its TMUX names, or to the server the terminal was given, and is answered on the window's own ids: a pane's tty is recycled within a
 # minute of a window's death, measured, and a window id is never reused in a server's life.
 
 # The tmux to run, overridable so the suite can stand a recorder in for it.
@@ -3638,7 +3647,7 @@ def in_home_session():
 
 
 class TmuxTerminal(Terminal):
-    """The windows of the caller's home session. A window goes after the session's last one
+    """The windows of a home session, the caller's or the given server's. A window goes after the session's last one
     and is never selected, so the operator's view stays where he put it; window 0 is the
     orchestrator's, and is neither placed before nor moved.
 
@@ -3661,7 +3670,7 @@ class TmuxTerminal(Terminal):
         return "tmux:%s:%s" % (self.socket, window)
 
     def session(self):
-        """The id of the session the caller's pane is in: the home session."""
+        """The id of the home session: the one the caller's pane is in, or the given server's."""
         if self._session is None:
             found = tmux_out(self.on(["display-message", "-p", "-t", self.pane,
                               "#{session_id}"]), "tmux").strip()
@@ -4129,14 +4138,14 @@ HOME_ENV_DROPPED = ("ORCHESTRATOR_DRY_RUN", "ORCHESTRATOR_SELF_TTY", "ORCHESTRAT
 TEST_MARK = "ORCHESTRATOR_TEST_RUN"
 _no_tab_said = []
 # A wake or an open asked with --no-tab: the launch of an orchestrator on a machine nobody sits
-# at, run there over ssh, where the app answers no script. Its home server is made and the app
-# is never asked; the view of it opens from the operator's machine.
+# at, run there over ssh, where the app answers no script. Its home server is made first, then
+# its tab from the graphic session (graphic_home_tab); the view of it opens from the operator's machine.
 _no_tab_asked = []
 
 
 def home_no_tab():
-    """Whether a move, a wake or an open makes its server and no tab: asked on the line
-    (`spawn --wake --no-tab`), or by ORCHESTRATOR_HOME_NO_TAB, allowed by the test marker. The
+    """Whether a move, a wake or an open makes its server before any tab: asked on the line
+    (`spawn --wake --no-tab`, whose tab the graphic session then opens), or by ORCHESTRATOR_HOME_NO_TAB, allowed by the test marker. The
     variable without the marker is ignored, with one line on stderr."""
     if _no_tab_asked:
         return True
@@ -4674,8 +4683,8 @@ def client_on(socket, tty):
 
 def open_home_tab(socket, title, anchor, what, place=None):
     """The iTerm2 tab that shows the home server, right of `anchor` or at `place`, proved by its
-    client: `(its tty, what was made)`. Any failure ends the server and closes the tab, then
-    dies: a home session nobody can see is not left running."""
+    client: `(its tty, what was made)`. Any failure ends the server and closes the tab, or says
+    the one it could not, then dies: a home session nobody can see is not left running."""
     made = {"terminal": ITERM}
     if place is None:
         place = Place("beside", anchor, "right", False) if anchor else Place("anywhere", "",
@@ -5053,7 +5062,7 @@ def pane_tab_tty(tty):
 
 def tabless_home(tty):
     """`(server, its panes)` when `tty` is window 0 of a home server that no iTerm2 tab of this
-    machine shows (`spawn --wake --no-tab`): no owner listed, and no client attached, or the
+    machine shows: no owner listed, and no client attached, or the
     caller over ssh, where the app answers no script and its clients are views of another
     machine. Else `("", None)`. Read from tmux alone: the app is never asked."""
     folder = os.path.dirname(home_socket_path(HOME_SOCKET_PREFIX))
@@ -5343,8 +5352,8 @@ def keep_home(tty, socket, listed):
     2026-11-27). While another tab of this machine owns the server, it is that tab's; else a new
     tab is opened right of the old one, proved attached and made an owner before anything is
     killed. Then window 0 is killed and its host proved gone, and the old tab closed, whose
-    client leaves the owners. A failure before the old tab closes closes the new tab and nothing
-    else. Prints the close's contract line and one line per agent, with its attach command."""
+    client leaves the owners. A failure before the old tab closes closes the new tab; window 0
+    may be killed by then. Prints the close's contract line and one line per agent, with its attach command."""
     panes, session_id = window0_session("close", socket, listed)
     agents = home_agents("close", socket, panes)
     ttys = [t for i, t in panes or [] if i == "0"]
@@ -5408,7 +5417,7 @@ def close_home_tab(tty, socket, expect, listed=None, end_agents=False, tabless=F
     list or a process table that cannot be read refuses. Prints each auditor before the server
     is ended, then the close's contract line, then the server and the session window 0 ran, all
     of which a pause records for the wake. A home no tab shows (`tabless`) is titled by its
-    window 0 and never asks the app."""
+    window 0, and the end of its server never asks the app."""
     if tabless:
         done = tmux_call(["-L", socket, "display-message", "-p", "-t", HOME_SESSION + ":0",
                           "#{window_name}"])
@@ -6341,7 +6350,8 @@ def carried_tools(words, title):
 
 
 # A review session's title: the review word (core's names.ts), or, as sessions already running
-# carry it, a worker whose subject starts with « review » (hooks/review.ts, isReviewSessionName).
+# carry it, a title of any role word whose subject starts with « review » (hooks/review.ts,
+# isReviewSessionName, reads a worker's alone).
 REVIEW_TITLE = re.compile(r"^(?:(?:%s) ?:|\S+ ?: review) \S" % "|".join(NAMES["review"]))
 REVIEW_TOOL = "mcp__orchestrator__review"
 
@@ -6576,9 +6586,9 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     # a new one is given, so the server's name is known before the session starts.
     cli += [shq(word) for word in session]
     # An agent is driven by its orchestrator alone (§39): remote control comes up OFF for
-    # everyone but a successor and an auditor, which the operator also drives from the
-    # host's remote client (§52). The setting and the flag below are mutually exclusive —
-    # only those two carry the flag, and they carry no such setting.
+    # everyone but a successor, an auditor and an orchestrator woken or opened, which the
+    # operator also drives from the host's remote client (§52). The setting and the flag below
+    # are mutually exclusive — only those carry the flag, and they carry no such setting.
     # A settings file the caller gives (a bench opening's) comes first: every key the launcher
     # sets below replaces the file's.
     settings = dict(extra_settings or {})
@@ -6627,7 +6637,7 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
     # Without it two sessions in one checkout share the host's stem and differ only by a
     # reference (§24).
     cli += ["--name", shq(title)]
-    # Only a successor and an auditor get it: the operator drives his orchestrators and
+    # Only a successor, an auditor and an orchestrator woken or opened get it: the operator drives his orchestrators and
     # their auditors from the host's remote client as well as from the tab, and an agent is
     # driven by its orchestrator alone (§39, §52). A first instantiation is the operator's
     # own hand, and his launch line.
@@ -7237,7 +7247,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                 "session reads '%s': a worker never opens an orchestrator"
                 % (caller[:40] or "no name"))
     if args.title.startswith(ORCH_ROLE) and not args.open_:
-        # --open already refuses every caller but a coordinator or an orchestrator. An
+        # --open already refuses every caller but a coordinator, an orchestrator or a session
+        # with no role. An
         # auditor's one successor is its own audit session, `--successor` without a title.
         # Read on the session's role, not on the `Audit:` prefix: an auditor named
         # otherwise ("Audit neutre : ...") carries no such prefix and still is no orchestrator.
@@ -7344,7 +7355,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             die("spawn: refused: the coordinator's own tab is not an orchestrator's: an "
                 "auditor it launches takes --of <the audited orchestrator's tty>")
     elif (args.wake or args.open_) and _no_tab_asked:
-        # No tab shows the server: there is no place to give it, and the app is never asked.
+        # No tab is placed: there is no place to give it.
         side, anchor = "right", ""
     elif args.wake or args.open_:
         side, anchor = "right", "self"
@@ -7536,7 +7547,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                       "the app puts it." % own, file=sys.stderr)
                 anchor = ""
     if home and home_no_tab():
-        # No tab shows the server: there is no place to probe, and the app is never asked.
+        # No tab is placed: there is no place to probe.
         anchor = ""
     if anchor and anchor not in ("self", "leftmost") and not DRY_RUN and not inside:
         anchor = anchor_after_probe(term.can_place(anchor, side), anchor, own)
@@ -7659,7 +7670,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     made = {} if made is None else made
     made["terminal"] = term
     if caller_home:
-        # A window takes the next free index, and the takeover moves it to window 0.
+        # A window goes after the session's last one, and the takeover moves it to window 0.
         place = Place("anywhere", "", side, False)
     elif anchor == "leftmost":
         place = Place("first", own, side, args.auditor)
@@ -8041,13 +8052,20 @@ def cmd_verify(args):
     if not args.tty:
         die("verify: --tty is required")
     # A home session's tab carries only the tmux client: its host runs in window 0 of the
-    # server that client shows, so that is where the host is read.
+    # server that client shows, so that is where the host is read. A read that fails is said,
+    # never answered « not running »: the caller reads exit 1 with nothing said as a dead session.
     host_tty = args.tty
-    socket = home_of_tab(args.tty)
-    if socket:
-        panes, _ = home_panes(socket)
-        host_tty = next((tty for index, tty in panes or [] if index == "0"), args.tty)
-    every = host_clis_on(host_tty)
+    try:
+        socket = home_of_tab(args.tty, strict=True)
+        if socket:
+            panes, why = home_panes(socket)
+            if panes is None:
+                raise RuntimeError(why)
+            host_tty = next((tty for index, tty in panes if index == "0"), args.tty)
+        every = host_clis_on(host_tty, strict=True)
+    except Exception as exc:
+        die("verify: whether %s runs on %s cannot be read (%s)"
+            % (HOST_CLI, args.tty, str(exc) or type(exc).__name__))
     # With --pid, only that process counts, whichever host CLI of the tty it is: another one
     # on a reused tty is « not running ».
     if args.pid is None:
@@ -8175,7 +8193,8 @@ def close_note(tty, was_running):
 
 
 # The ttys whose close went past its own checks: each close path, home tab, tab and window
-# alike, marks its tty here before its first signal or close. A close that fails after the mark
+# alike, marks its tty here before its first signal or close, an ordinary tab's once the
+# terminal took its close. A close that fails after the mark
 # may have ended the session, its window or its host; one that fails before it refused with the
 # session as it was. The line of a rotation whose close failed says which.
 KILL_SENT = set()
@@ -8838,8 +8857,8 @@ NOTICE_LIVE = None
 
 def notice_live():
     """Whether the home server's tmux takes display-message -C, read on its version once: tmux 3.6
-    and later. A version that cannot be read is taken as an older one: its notice is shown once,
-    never refused."""
+    and later. An answer that spells no version is taken as an older one: its notice is shown once,
+    never refused; a tmux that does not answer ends the command."""
     global NOTICE_LIVE
     if NOTICE_LIVE is None:
         found = re.search(r"([0-9]+)\.([0-9]+)", tmux_out(["-V"], "takeover"))
@@ -8943,7 +8962,8 @@ def show_held(window, left):
     seconds of that wait left, until release_held or clear_notice: on the second status line.
     Where tmux refuses that line, from tmux 3.6 a -C message, shown again on each poll since a
     key of his clears it; before, nothing: a message without -C would freeze the pane he types
-    in. A refusal of the sign is never fatal."""
+    in. A refusal of the sign's own draw is never fatal; the read of tmux's version and of its
+    clients before it is."""
     global HELD_SIGN
     if HELD_SIGN is None:
         replaced = NOTICE_HELD is not None
@@ -9353,7 +9373,7 @@ CLOSE_PROVED = None
 
 def close_tab(tty, expect):
     """The ordinary close of a tab or a window, proved on the process table and, where the
-    terminal can name what it closed, on the terminal; prints the contract line. CLOSE_PROVED
+    terminal can name what it closed, on the terminal. CLOSE_PROVED
     runs once it is proved, while the chains still name what was closed."""
     term = terminal_for(tty)
     # Read before the close: once it is accepted, nothing else names the process to end.
@@ -9618,7 +9638,8 @@ def cmd_close(args):
         CLOSE_DONE.add(args.tty)
         if note:
             print(note, file=sys.stderr)
-        # The first line is the contract every skill, command and brief parses; the reading
+        # This line is the contract every skill, command and brief parses (a succession's own
+        # line may come before it); the reading
         # that qualifies it goes to stderr rather than changing it.
         print("closed 1 session on %s" % args.tty)
         sys.stdout.flush()
@@ -10132,14 +10153,14 @@ def quietly(read):
 
 
 def session_id_on(tty, what):
-    """The app's id of the session on `tty`, "" when it has none there, None when no rung
-    gave one. Read by the API rung alone: the AppleScript rung names no session."""
+    """The app's id of the session on `tty`, "" when it has none there; no rung serving it
+    ends the command. Read by the API rung alone: the AppleScript rung names no session."""
     return served_by(what, {"api": lambda: ITERM.identity(tty)[0]})
 
 
 def tab_id_on(tty, what):
-    """The app's id of the tab on `tty`, which a chain entry is keyed on, None when no rung
-    gave one."""
+    """The app's id of the tab on `tty`, which a chain entry is keyed on; no rung serving it
+    ends the command."""
     return served_by(what, {"api": lambda: ITERM.identity(tty)[1]})
 
 
@@ -10939,7 +10960,7 @@ def read_offered(path):
 def tool_rows(offered, catalogue):
     """The listing, one `kind | name | characters | tokens | roles` row per item. A `?` is a
     figure this transcript cannot give: a name the default removes from at least one role
-    (the five unused tools from every role, the three only an orchestrator calls from `Agent`) is listed even when the reader's own session lacks it (a
+    (the five unused tools from every role, the three only an orchestrator calls from `Work`) is listed even when the reader's own session lacks it (a
     lean caller never received it), and a catalogue server has no size unless this session
     loaded it. The last field names the roles whose default removes the item, `-` when none
     does."""

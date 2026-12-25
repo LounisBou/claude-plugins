@@ -2,7 +2,7 @@
 // The questions asked with `ask` on another machine, carried whatever account each session
 // runs on. The host reaches only the sessions of its own account, by name and by a Remote Control
 // address alike (measured for row 582: a `bridge:` send from another account is refused « session not
-// found »), so the push of remote-asked.ts reaches no coordinator on another account. The coordinator's
+// found »), so a session's send reaches no coordinator on another account. The coordinator's
 // machine reaches every remote one over the ssh its views already use (remote-machines.json): at
 // each reading of its round it reads there the owner's objects whose push it has not acknowledged,
 // and those it holds that carry no push state, and takes each as a push from `ssh:<machine>`
@@ -388,7 +388,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
     const key = `${machine}:${id}`
     const answers = JSON.stringify({ ...object, replica: { ...asked.replica, at: undefined } })
     if (pulls.acked.get(key) === answers) continue
-    // The object as its owner pushes it (remote-asked.ts replicate): no push state, no delivery.
+    // The object taken as a push: no push state, no delivery.
     const { replica: _replica, delivery: _delivery, ...pushed } = object
     await receiveAsked($, sshAddress(machine), pushed, () => pulls.acked.set(key, answers))
   }

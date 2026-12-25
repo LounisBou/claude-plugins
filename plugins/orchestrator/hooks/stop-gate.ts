@@ -43,7 +43,7 @@ export async function withDeadline<T>(work: ((signal: AbortSignal) => Promise<T>
 
 // --- a turn end with nothing to wake the session (guards.ts) -------------------------------------
 
-// The refusal of an orchestrator's, an auditor's or a coordinator's turn that ends with no wait
+// The refusal of an orchestrator's or a coordinator's turn that ends with no wait
 // declared and nothing of its own running: what he is asked for is then a question of the round,
 // which the pane shows, never words left in a tab.
 export const NOTHING_WAKES = 'Nothing will wake this session: no wait was declared this turn, and nothing it started is running '
@@ -77,7 +77,7 @@ export function unboundedWait(answer: string, now: number): string | null {
 // What a turn may declare will wake it, by `declare_wait({kind, blocks})`: a question for the
 // operator, every goal met, only deferred work left, or his order to stop (core's WAIT_KINDS). A command, monitor,
 // subagent or agent of its own wakes the session by itself, never declared.
-// `urgent` marks an operator wait the coordinator presents at once (URGENT_LINE).
+// `urgent` marks an operator wait the coordinator presents at once.
 // asked: the ids of the questions asked with `ask` (question.ts) an operator wait waits on.
 export type DeclaredWait = { kind: WaitKind; blocks: string; urgent?: true; asked?: string[] }
 
@@ -100,7 +100,7 @@ const DEFER_ROW = 'set its revisit date (dispatch-record.sh blocker <record> <id
   + 'and declare a deferred wait'
 const ROW_ONE = `Not done: row %s is open%p. Dispatch it, close it, or say what blocks it — or, if the operator deferred it, ${DEFER_ROW}.`
 const ROW_MANY = `Not done: rows %s are open%p. Dispatch them, close them, or say what blocks them — or, if the operator deferred them, ${DEFER_ROW}.`
-// The spec's goals (goals.md beside a registered record, read by goals.py check): done is
+// The spec's goals (goals.md beside a registered record, read by goals.sh check): done is
 // measured against what the spec set out to reach, not against the plan alone.
 const GOALS_OPEN = 'Not done against the spec: %s open%p. Dispatch the work that meets it and record its evidence '
   + '(dispatch-record.sh goals <record> met <G> --evidence …), or put it to the operator when he has not ruled, '
@@ -152,7 +152,7 @@ export function blocksNothing(line: string): boolean {
   return NOTHING_BLOCKED.test(reason) && !NAMES_SOMETHING.test(reason)
 }
 
-// --- the launcher's listing (stop_gate.py:187-219) ---------------------------------------
+// --- the launcher's listing --------------------------------------------------------------
 
 export type Row = { tty: string; title: string; name: string }
 
@@ -204,7 +204,7 @@ export function tabsOf(rows: readonly Row[]): Map<string, { tty: string; idle: b
   return tabs
 }
 
-// --- the orchestrator's own agents (stop_gate.py:224-247) --------------------------------
+// --- the orchestrator's own agents -------------------------------------------------------
 
 // The host's status of the session a tty runs, from the host's own per-process record
 // (`<config dir>/sessions/<pid>.json`, the file the peer listing reads): `busy` for the
@@ -300,7 +300,7 @@ export async function chainOwner($: Host<'env'>): Promise<string> {
 // The chains are read through core's parser; supervision.ts still imports it under this name.
 export { parseChain as chainEntries } from '../core/chain-entries.ts'
 
-// --- the pull request of an idle agent (stop_gate.py:250-288) ----------------------------
+// --- the pull request of an idle agent ---------------------------------------------------
 
 // pull_request_of() ported over the answers the handler read: the branch's pull
 // request, or nothing. One gh read per idle agent in the handler; this decides what the
@@ -484,7 +484,7 @@ export const proseQuestionLeft = (questions: readonly string[]): string =>
 // The spec's goals come next: the goals each goals.md beside a registered record still
 // holds open, and the faults that make the file no record of the spec (a goal met with no
 // evidence on disk, one ruled out without the operator's words, a row count or a text that
-// is not the spec's). goals.py check reads them, the one implementation of the grammar.
+// is not the spec's). goals.sh check reads them, the one implementation of the grammar.
 //
 // Work the operator deferred (`deferredRows` among the open rows, `goalsDeferred` beside the
 // open goals) is open and put off by his ruling. The ending `waiting: deferred — <n> items`
@@ -560,7 +560,7 @@ export function checkWakeDone(left: {
   return { case: 'not-done', reason: reasons.join(' ') }
 }
 
-// One goals.md as wait.ts reads it: the path, and goals.py check --json's answer.
+// One goals.md as wait.ts reads it: the path, and goals.sh check --json's answer.
 export type GoalsReading = {
   path: string
   ok: boolean
@@ -570,7 +570,7 @@ export type GoalsReading = {
   notes: readonly string[]
 }
 
-// goals.py check --json's answer, or null when the text is none: a reading wait.ts cannot
+// goals.sh check --json's answer, or null when the text is none: a reading wait.ts cannot
 // parse is a read that failed, and holds nothing.
 export function parseGoalsCheck(path: string, text: string): GoalsReading | null {
   try {

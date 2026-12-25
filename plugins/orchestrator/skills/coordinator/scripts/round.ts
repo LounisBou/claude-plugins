@@ -409,7 +409,7 @@ function isDir(path: string): boolean {
 }
 
 /**
- * `round --decide [--as <name>]`, the operator's decide machine-wide: its first line says where it
+ * `round --decide --as <name>`, the operator's decide machine-wide: its first line says where it
  * runs and what the session does next, so the command is only « run it, do what its line says ».
  * The live coordinator's own session (named by `--as`) reads the round as `round --by-urgency`
  * prints it; any other session, while a coordinator is live, is told where to run it; with none

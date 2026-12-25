@@ -145,7 +145,7 @@
 #
 # Interpreter of the adapter: the environment the installer builds, when it is there; otherwise any
 # python3. The module iTerm2 needs is imported only by the subcommands that talk to the
-# app, so reading the tier map or a tty works on a machine with no environment and no
+# app, so reading a tty works on a machine with no environment and no
 # window server at all.
 #
 # Safety model:
@@ -158,9 +158,9 @@
 #     the typed path cost is gone with it: a command truncated past a few hundred
 #     characters while the script reported success, a startup question eating the first
 #     keystroke, quoting that died on a non-ASCII byte under a C locale.
-#   - `spawn` types no model argument at all when neither a tier nor an explicit
-#     identifier says which: the host applies its own default rather than a name this
-#     plugin would be choosing for every operator.
+#   - `spawn` types no model argument for an orchestrator it opens or wakes when neither a
+#     tier nor an explicit identifier says which: the host applies its own default rather than
+#     a name this plugin would be choosing for every operator. A worker given neither is refused.
 #   - The tty a spawn prints is a claim; the process on it is the fact. `spawn` waits for
 #     the host CLI in `ps` and fails loudly if it never appears.
 #   - `move` reorders through the app. It needs no Accessibility grant, does not bring

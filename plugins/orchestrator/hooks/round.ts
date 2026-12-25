@@ -25,8 +25,8 @@ export type RoundChoice = Choice   // letter: one of 'A' to 'E'
 // (`withdrawn`). An answer relayed by another session's message is `by: 'message'` (`answered`),
 // with that session's name in `author`. A question the coordinator withdrew as settled meanwhile
 // (`settle`, withdrawn) is closed by it, with the evidence it read on the artifact in `evidence`.
-// What the operator typed in the sender's tab (`by: 'tab'`) is kept in `typed`, cut at 500 characters
-// with the cut said (tabText in supervision.ts); `text` keeps the reason. A question answered
+// What the operator typed in the sender's tab (`by: 'tab'`) is kept in `typed`;
+// `text` keeps the reason. A question answered
 // from the record before it reached him repeats that answer, `record` naming the question that
 // holds it (question.ts). His answer given in a third session's tab names that session in `tab`,
 // his words alone in `typed` (settle.ts).

@@ -1,5 +1,5 @@
 // hooks/session-name.ts
-// The pure half of the session's naming, ported from hooks/session_name.py: the
+// The pure half of the session's naming: the
 // parsers the walk feeds — the role of a name, the value of a custom-title
 // entry, the name a flat ps listing was launched with, the host's own record of
 // a live session — and the walk itself, running over injected plain reader
@@ -10,7 +10,7 @@
 const NAME_READABLE_MAX = 40
 
 // The block the transcript walks read: dd's window, the unit the carry logic
-// below counts in. Exported: the $-holding halves size their windows with it.
+// below counts in.
 export const BLOCK = 65536
 
 // How far back from its end a transcript is walked: the tail only. The host's
@@ -40,7 +40,7 @@ export function isTitle(line: string): boolean {
   return /"type"\s*:\s*"custom-title"/.test(line)
 }
 
-// unquoted()'s rule (session_name.py:75-78): whitespace off, then the
+// unquoted()'s rule: whitespace off, then the
 // surrounding quotes — straight or curly, single or double — then whitespace
 // again; what remains empty reads as null: a padded or quoted rename still
 // names its role. Every reader of a stored name goes through it.
@@ -192,9 +192,9 @@ export async function hostOn(
   return (await findHost(run, readRecord, hostNames, tty, sessionId)).host
 }
 
-// A port of title_in() in hooks/session_name.py:51-72 — seek from the end in
+// The walk of a transcript's tail: seek from the end in
 // BLOCK-sized steps, carry the cut first line, answer the first line from the
-// end that `matches` — but over bytes, and the tail only (TAIL_CAP). `complete`
+// end that `matches`, over bytes, and the tail only (TAIL_CAP). `complete`
 // says the walk read everything it meant to: false when a read failed or the
 // cap stopped it short of the file's start, so a caller can tell « nothing
 // there » from « not read ».
@@ -238,7 +238,7 @@ export async function lastCustomTitle(sizeOf: SizeOf, readBlock: ReadBlock, path
   return line === null ? null : titleOf(line)
 }
 
-// read_name() ported (session_name.py:81-92), on the identity rule: the tty
+// The session's name, on the identity rule: the tty
 // first — a session with none (a headless run) is named by nobody — then the
 // host process on it, named by its record, else by its launch name, else, for
 // a host that keeps no record, by the transcript's last rename. A run started

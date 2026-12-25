@@ -17,8 +17,8 @@
 // announcement of a change of theme, never as typed text, so it always passes. A half answer, or an
 // ESC [ ending a read, is held up to HOLD seconds for the rest. What lies between a bracketed paste's
 // markers (ESC [ 200 ~ and ESC [ 201 ~) is the user's text, whatever it holds, and passes whole, from
-// one chunk to the next. The one gap left: a bare ESC ending a read, ahead of the rest of a paste's start
-// marker or of an answer, is never held (an Escape key must not wait): that paste, that answer pass
+// one chunk to the next. The gaps left: a bare ESC ending a read, ahead of the rest of a paste's start
+// marker or of an answer, is never held (an Escape key must not wait), nor is ESC P or ESC ] 1: that paste, that answer pass
 // unprotected, as before the relay. The relay ends as its tmux client does, with its status; when the
 // terminal hangs up, its client is hung up and so detached. Without a terminal on its input, or without
 // python3, the view runs tmux alone (remote-view.ts).

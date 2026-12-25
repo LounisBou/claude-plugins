@@ -36,7 +36,7 @@ type Surfacing = Held & Host<'prompt'>
 
 export const TODO_TOOL = 'todo'
 
-// The sessions that keep a list: the ones that take the operator's word and hold no code of their own.
+// The roles that keep a list: the ones that take the operator's word and hold no code of their own.
 const KEEPERS: readonly string[] = ['orchestrator', 'coordinator', 'auditor']
 
 const ACTIONS = ['add', 'row', 'wait', 'done', 'drop', 'defer', 'list'] as const
@@ -150,8 +150,7 @@ const state = (item: TodoItem, wait: string): string => {
 const shown = (item: TodoItem): string => `${todoName(item)}: « ${item.words} » (said ${item.said_at}, by ${item.from})${state(item, waitLine(item))}`
 const briefly = (item: TodoItem): string => `${todoName(item)}${state(item, item.waits === undefined ? '' : `, waits until ${item.waits.until}, deadline ${item.waits.deadline}`)}`
 
-// How a session is known to run on another machine: its row read here (`row`, the earlier releases'
-// directory included), or its name once read there by the pull, its row gone since (`seen`). Null for
+// How a session is known to run on another machine: its row read here (`row`), or its name once read there by the pull, its row gone since (`seen`). Null for
 // a session with a row on this machine, whatever else is said, and for one never seen from another
 // machine. A coordinator not registered here may run on either: `unregistered`, whatever other
 // coordinator is registered here. Any other session with no row here, never seen from another
@@ -585,7 +584,7 @@ export async function callTodo($: Held, e: Record<string, unknown>, now: Date = 
   return answer
 }
 
-// Whether an open to-do of the holder's list (an orchestrator's, a coordinator's, an auditor's) is marked `fast`,
+// Whether an open to-do of the holder's list is marked `fast`,
 // copied into what its session shows (the shown file: the pane, the status line, the other machine), the field
 // dropped, never false, once none is.
 async function showFast($: Shows, me: { name: string }): Promise<void> {
