@@ -679,9 +679,9 @@ async function changeEntry($: Host<'clock' | 'fs' | 'process'>, path: string, ch
 // writeSession reads the key's file, merges the patch over what it finds and
 // writes it back stamped: per-key writes do not collide across sessions, and
 // the stamp the row is judged stale by is the write's own unless the patch
-// carries one (the measure handler passes the reading's own time). The
-// measure handler is the only writer of a key: a same-key race is last-writer-wins,
-// at most one measure of freshness. The relay writes its own file (writeWait).
+// carries one (the measure handler passes the reading's own time). A key is
+// written by its own session alone, at its measure and its start (writeOwnRow), one
+// write at a time with the readings that follow it (onOwnRow). The relay writes its own file (writeWait).
 // The row is written atomically (writeAtomic): a reader never meets a row caught mid-write.
 // Answers whether no row stood at the key before.
 export async function writeSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, patch: Partial<SessionRow>): Promise<boolean> {
@@ -699,9 +699,10 @@ export async function writeSession($: Host<'clock' | 'env' | 'fs' | 'process'>, 
   })
 }
 
-// The row has two writers in its own session's process, the measure and the usage read
-// (publishUsage): their read-merge-writes run one after the other, so neither puts back a
-// field the other just wrote.
+// The row has three writers in its own session's process, the measure, the usage read
+// (publishUsage) and the turn end's reading of the pull requests nobody attends
+// (publishUnattended): their read-merge-writes run one after the other, so none puts back a
+// field another just wrote. The shown file's writes (publishShown) wait in the same line.
 let ownRowWrites: Promise<unknown> = Promise.resolve()
 function onOwnRow<T>(work: () => Promise<T>): Promise<T> {
   const run = ownRowWrites.then(work, work)
@@ -3741,7 +3742,7 @@ export async function atRestPastCache($: Host<'env' | 'fs' | 'process'>, session
 // session's wait file, then reported unless this very one was already — the fingerprint
 // is kept only once the entry is in place or the send is delivered. Nobody to send to: nothing
 // is sent. A write that fails or a send refused is one log line; the turn's end is never held
-// on it. The row itself is never written here: the measure is its one writer.
+// on it. The row itself is never written here.
 // An operator wait waits on questions asked with `ask`, already in the round as their own objects:
 // its wait is written, so its row shows it waiting, and no entry is entered or sent.
 // An agent's turn without a status line that ended with work still in flight (`inFlight`, what the
