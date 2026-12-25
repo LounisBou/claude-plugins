@@ -1403,26 +1403,37 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
 }
 
 /*
- * What the host's record of the session carries (`<config>/sessions/<pid>.json`, found by its id), read from files
- * alone, no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not
- * written yet. Its name, null when no record names it, and its pid, the name of the file: of the records that carry the
- * id, the one started last, a host that was killed leaving its own behind. Several that no start orders name no pid: a
- * row with a pid is judged by it, and removed with what its session asked once that pid is gone (readStore).
+ * What the host's records of the session carry (`<config>/sessions/<pid>.json`, found by its id), read from files alone,
+ * no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not written
+ * yet. Its name, null when no record names it, and the pids of the records that carry the id, each the name of its
+ * file: a host that was killed leaves its record behind, and a session resumed runs in another process.
  */
-export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pid: string | null }> {
+export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[] }> {
   const dir = `${await configDir($)}/sessions`
   let name: string | null = null
-  const hosts: { pid: string; startedAt: number | undefined }[] = []
+  const pids: string[] = []
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
     const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
     if (record?.sessionId !== sessionId) continue
     name ??= record.name
     const pid = entry.name.slice(0, -'.json'.length)
-    if (/^\d+$/.test(pid)) hosts.push({ pid, startedAt: record.startedAt })
+    if (/^\d+$/.test(pid)) pids.push(pid)
   }
-  const ordered = hosts.length < 2 || hosts.every(host => host.startedAt !== undefined)
-  return { name, pid: ordered ? hosts.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0]?.pid ?? null : null }
+  return { name, pids }
+}
+
+/*
+ * The pid of the session's host among those its records name: the one whose process the listing shows running, when it
+ * is the only one. None when the listing failed, when none runs or when two do: a row with a pid is judged by it, and
+ * a pid that is not its host's has the store's read remove the row, with the questions its session asked, at every
+ * measure. A row with no pid keeps them, and is judged by its age.
+ */
+async function soleLivePid($: Host<'env' | 'process'>, pids: readonly string[]): Promise<string | null> {
+  const argv = livePidsArgv(pids)
+  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: await sideReadBoundMs($), cwd: CHILD_CWD }).catch(() => null)) : null
+  const live = alive === null ? [] : pids.filter(pid => runsLive(alive, pid))
+  return live.length === 1 ? live[0]! : null
 }
 
 /** The name of that record alone. */
@@ -1443,9 +1454,10 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The record is read for what the row lacks: with neither pid nor tty, no reading of the rests lists its session.
   const recorded = !walked.late || (held?.name && held.pid) ? null : await recordedSelf($, sessionId)
   const named = held?.name ? null : recorded?.name ?? null
+  const hostPid = walked.pid || held?.pid || !recorded ? null : await soleLivePid($, recorded.pids)
   const first = await writeSession($, sessionId, {
     ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : named !== null ? { role: roleOf(named), name: named } : {}),
-    ...(walked.pid ? { pid: walked.pid } : recorded?.pid && !held?.pid ? { pid: recorded.pid } : {}),
+    ...(walked.pid ? { pid: walked.pid } : hostPid !== null ? { pid: hostPid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
     tmux: await windowAddress($),
     config: await configDir($),

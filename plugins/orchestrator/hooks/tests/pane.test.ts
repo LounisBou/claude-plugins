@@ -1124,26 +1124,38 @@ test("a row holding no name takes the host record's when its walk did not finish
  * Seen 2026-12-24 on mini-tech2, a loaded machine (185 side reads past their bound that day): « Review: gnss-engine »
  * recorded its verdict and rested 67 min, « Review: ci-parallel » 22 h; the walk of each ran out at its turn's start and
  * at its end, its row held neither pid nor tty, and no reading of the rests lists such a row. The host's record of the
- * session is a file named by its pid. Mutation: `recorded?.pid` taken out of writeOwnRow: the row holds no pid.
+ * session is a file named by its pid. Mutation: `hostPid !== null ? { pid: hostPid } :` taken out of writeOwnRow: the row holds no pid.
  */
-test("a row written when its walk did not finish takes the pid of the host's record of its session, the last started when two name it", async () => {
-  const run = async (row: string | null, killed: object = { startedAt: 1000 }) => {
+test("a row written when its walk did not finish takes the pid of the host's record of its session, the only one whose process runs", async () => {
+  // The machine's listing shows 501 and 777 running. `records`: the pids of the host records that carry the session's id.
+  const run = async (row: string | null, records: readonly string[] = ['555', '777'], listed = true) => {
     const fx = fakeDollar({ hangWalk: true })
     fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
-    // A host killed leaves its record: the session resumed runs in another process, started later.
-    fx.files.set(`${HOME}/.claude/sessions/555.json`, JSON.stringify({ sessionId: 's-one', name: 'Review: gnss-engine', ...killed }))
-    fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-one', name: 'Review: gnss-engine', startedAt: 2000 }))
-    fx.files.set(`${HOME}/.claude/sessions/888.json`, JSON.stringify({ sessionId: 's-two', name: 'Review: other', startedAt: 3000 }))
+    for (const pid of records) fx.files.set(`${HOME}/.claude/sessions/${pid}.json`, JSON.stringify({ sessionId: 's-one', name: 'Review: gnss-engine' }))
+    fx.files.set(`${HOME}/.claude/sessions/888.json`, JSON.stringify({ sessionId: 's-two', name: 'Review: other' }))
     if (row !== null) fx.files.set(`${SESSIONS}/s-one`, row)
+    if (!listed) {
+      const all = fx.dollar.process.run
+      fx.dollar.process.run = async (argv: readonly string[], init?: never) => (argv[0] === 'ps' && argv[1] === '-A' ? { exitCode: 1, stdout: '', stderr: 'denied' } : all(argv, init))
+    }
     await drive(composedChains(), 'session.measure', fx.dollar, {})
     return parseSessionRow(String(fx.files.get(`${SESSIONS}/s-one`)))
   }
+  // A host killed left its record (555): the session resumed runs in 777, the one the listing shows.
   const fresh = await run(null)
   expect([fresh?.name, fresh?.pid, fresh?.tty]).toEqual(['Review: gnss-engine', '777', undefined])
+  /*
+   * The review of this change, 2026-12-25: the killed host's record alone, taken for the session's, gave the row a dead
+   * pid; the store's read of that same measure judged the row dead and removed it with the question its session asked,
+   * at every measure. No pid is taken that the listing does not show running, alone: the row is written as on main,
+   * with none, and stays. Mutation: `runsLive(alive, pid)` taken out of soleLivePid's filter: the row is removed.
+   */
+  for (const [records, listed] of [[['555'], true], [['501', '777'], true], [['777'], false]] as const) {
+    const kept = await run(null, records, listed)
+    expect([records, kept?.name, kept?.pid]).toEqual([records, 'Review: gnss-engine', undefined])
+  }
   // A row that names its session, written with no pid by a walk that ran out before: the pid alone is added.
   expect((await run(JSON.stringify({ ...orch('Orch: alpha'), updated_at: '2026-11-30T10:00:00.000Z' }) + '\n'))?.pid).toBe('777')
-  // Two records that no start orders: neither is taken for the session's process.
-  expect((await run(null, {}))?.pid).toBeUndefined()
   // A row that holds its pid and no name takes the name alone.
   const unnamed = await run(JSON.stringify({ ...orch('Orch: alpha'), role: null, name: null, pid: '501', updated_at: '2026-11-30T10:00:00.000Z' }) + '\n')
   expect([unnamed?.name, unnamed?.pid]).toEqual(['Review: gnss-engine', '501'])

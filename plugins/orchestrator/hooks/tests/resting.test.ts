@@ -1290,10 +1290,10 @@ test('a session whose chain was just handed over is held though a row not proved
     made.dollar.process.run = async (argv: readonly string[], opts?: never) => (argv[0] === 'ps' && argv[1] === '-A' ? { exitCode: 1, stdout: '', stderr: 'denied' } : run(argv, opts))
     return made
   }
-  // A dead row with its pid, the listing failed.
-  expect((await ownRest(unlisted(handedWith({ pid: '999' })).dollar, [], NOW)).kind).toBe('kept')
-  // A row with no pid, written less than an hour ago.
-  expect((await ownRest(handedWith({}).dollar, [], NOW)).kind).toBe('kept')
+  // A dead row with its pid, the listing failed; a row with no pid, written less than an hour ago. The log says which.
+  const unproved = { kind: 'kept', why: 'a chain just written names it, and the session on /dev/ttys050 is not proved running (the process listing failed, or its row holds no pid)' }
+  expect(await ownRest(unlisted(handedWith({ pid: '999' })).dollar, [], NOW)).toEqual(unproved)
+  expect(await ownRest(handedWith({}).dollar, [], NOW)).toEqual(unproved)
   // The reading of a supervising session, past the close bound, the listing failed.
   const net = unlisted(handedWith({ pid: '999' }, NOW - CLOSE_MS))
   net.dollar.session.id = async () => 's-me'

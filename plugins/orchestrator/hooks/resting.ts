@@ -209,7 +209,12 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
     // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged. A chain a
     // session is proved to sit on is no successor's still to come: an auditor's launches write its chain, and it holds
     // nothing. A row not proved live (the listing failed, a row with no pid) proves no session there, and it stays held.
-    if (held === undefined && chainOwnerTty(written, row.tty, tty => !sat.has(tty)) !== null) { out('a chain just written names it, for a successor whose row is not written yet'); continue }
+    const handed = held === undefined ? chainOwnerTty(written, row.tty, tty => !sat.has(tty)) : null
+    if (handed !== null) {
+      out(rows.some(([, other]) => other.tty === handed) ? `a chain just written names it, and the session on ${handed} is not proved running (the process listing failed, or its row holds no pid)`
+        : 'a chain just written names it, for a successor whose row is not written yet')
+      continue
+    }
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, chained: chains.some(chain => parseChain(chain.text).some(entry => entry.tty === row.tty && (tabOf(row) === null || entry.tab_id === tabOf(row)))), orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
