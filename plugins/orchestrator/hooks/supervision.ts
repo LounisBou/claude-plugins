@@ -2366,10 +2366,16 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   const present = new Set([...read.map(entry => entry.id), ...asked.map(entry => entry.id)])
   const now = Date.now()
   const hosted = await hostedSuccessors($, read, local, store.alive, new Set(asked.map(entry => entry.id)))
+  // A replica of a question asked on another machine is due as the pane draws it (replicaDrawn); the rows measured
+  // elsewhere are read only while one is open.
+  const replicas = asked.filter(entry => entry.origin !== undefined && entry.status === 'open')
+  const remote = replicas.length > 0 ? await readRemoteRows($) : []
+  const merged = withRemoteWorkers(withRemote(local, remote, now, REMOTE_STALE_AFTER_MS), remote)
+  const drawn = new Set(replicas.filter(entry => replicaDrawn(entry.sender, entry.origin!.machine, merged)).map(entry => entry.id))
   // A question the coordinator asked itself is never due to it: it holds it in its own turn already.
   const own = await $.session.id()
   const dueBeside = (woken: readonly string[]) => (entry: RoundEntry) =>
-    entry.session !== own && (sessionKey(entry.session) in local || hosted.has(entry.id)) && !woken.includes(entry.id) && isDue(entry, now, paneOpen)
+    entry.session !== own && (sessionKey(entry.session) in local || hosted.has(entry.id) || drawn.has(entry.id)) && !woken.includes(entry.id) && isDue(entry, now, paneOpen)
   if (!read.some(dueBeside(await readWoken($)))) return
   const woken = (await readWoken($)).filter(id => present.has(id))
   const due = read.filter(dueBeside(woken))

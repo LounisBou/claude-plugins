@@ -3521,6 +3521,53 @@ test('a question asked with ask wakes the coordinator once when urgent, and not 
   expect(fx.notices).toEqual([])
 })
 
+// A replica of a question asked on another machine is due as the pane draws it: no row of its asker is on this machine.
+const farReplica = (session: string, name: string, at: string, over: Record<string, unknown> = {}) =>
+  askedObject(session, name, at, { sender: { session, name, role: 'orchestrator', machine: 'far' }, origin: { machine: 'far', address: 'ssh:far' }, ...over })
+
+test('an urgent replica of a question asked on another machine wakes the coordinator once, a module loaded again over the same state saying nothing more', async () => {
+  const { fx, tick } = await wakingCoordinator([])
+  const replica = farReplica('s-far', 'Orch: belt', minutesAgo(1), { urgent: true })
+  fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  await tick()
+  expect(fx.submitted.length).toBe(1)
+  expect(String(fx.submitted[0])).toContain('Orch: belt')
+  await tick()
+  expect(fx.submitted.length).toBe(1)
+  // The ids woken for are a file of the state directory: a module loaded again reads it.
+  const next = coordinatorSession()
+  for (const [path, text] of fx.files) next.files.set(path, text)
+  await mounted(registerSupervision).handlers['turn.complete'](next.dollar, firstTurn, (x: unknown) => x)
+  await next.later.filter(t => t.ms === 30000)[0]!.fn()
+  expect(next.submitted).toEqual([])
+})
+
+test('a replica answered, one withdrawn, and one whose asker has a live row measured on another machine wake nothing', async () => {
+  const { fx, tick } = await wakingCoordinator([])
+  const answered = farReplica('s-a', 'Orch: a', minutesAgo(1), { urgent: true, status: 'answered' })
+  // An asker that ended on its machine reaches this one as its owner's withdrawal, read at the next pull.
+  const withdrawn = farReplica('s-b', 'Orch: b', minutesAgo(2), { urgent: true, status: 'withdrawn' })
+  const hidden = farReplica('s-c', 'Orch: belt', minutesAgo(3), { urgent: true })
+  for (const replica of [answered, withdrawn, hidden]) fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  remoteRow(fx, 'Orch: belt', 'near')
+  await tick()
+  expect(fx.submitted).toEqual([])
+})
+
+test('a replica that is not urgent wakes the coordinator with the pane closed only, as a question asked here', async () => {
+  const replica = farReplica('s-far', 'Orch: belt', minutesAgo(1))
+  const open = await wakingCoordinator([])
+  open.fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  await open.tick()
+  expect(open.fx.submitted).toEqual([])
+  const closed = await wakingCoordinator([], { paneClosed: true })
+  closed.fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  await closed.tick()
+  await closed.tick()
+  expect(closed.fx.submitted.length).toBe(1)
+  expect(String(closed.fx.submitted[0])).toContain('Orch: belt')
+})
+
 test('a question asked with ask claimed by his prompt in its asker\'s tab is not woken for, until that turn\'s end gives it back', async () => {
   const { fx, tick } = await wakingCoordinator([])
   const claimed = askedObject('sa', 'Orch: a', minutesAgo(1), { urgent: true, claimed: { typed: 'B', at: minutesAgo(0) } })
