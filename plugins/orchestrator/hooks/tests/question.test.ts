@@ -433,6 +433,32 @@ test('an orchestrator asks as well, its question stored and shown', async () => 
   expect(answer.result).toContain(`Question 1 of 1** (${stored(files)[0]?.id})`)
 })
 
+// The ✋ is an open question's: the tmux runs that set a window's state, read on a session whose row names its window.
+function windowStates(w: ReturnType<typeof world>, session = 's-me'): string[] {
+  const path = `${MODULE}/store/sessions/${session}`
+  w.files.set(path, JSON.stringify({ ...JSON.parse(w.files.get(path)!), tmux: 'home:@1.%1', chain_owner: 'tmux:/tmp/home.sock:%1' }))
+  const states: string[] = []
+  const run = w.dollar.process.run
+  w.dollar.process.run = async (argv: readonly string[], init?: unknown) => {
+    if (argv.includes('set-option')) states.push(String(argv.at(-1)))
+    return (run as (argv: readonly string[], init?: unknown) => Promise<{ exitCode: number; stdout: string; stderr: string }>)(argv, init)
+  }
+  return states
+}
+
+test('a question answered from the record leaves its asker\'s window as it is; one put to him sets it to asks', async () => {
+  const fields = { ...FULL, urgent: undefined }
+  const before = world()
+  const asking = windowStates(before)
+  await ask(before.dollar, fields)
+  expect(asking).toEqual(['asks'])
+  const first = stored(before.files)[0]!
+  const recorded = world({ files: { [`${ROUND}/q-old.json`]: JSON.stringify({ ...first, id: 'q-old', sender: { ...first.sender, session: 's-old' }, status: 'answered', answer: { text: 'B', by: 'tab', at: '2026-11-10T10:00:00.000Z', settler: 'x' } }) } })
+  const states = windowStates(recorded)
+  expect((await ask(recorded.dollar, fields)).result).toContain('Answered from the record, not asked again')
+  expect(states).toEqual([])
+})
+
 // The operator's answer already recorded (§ 4.7 d): a question of the same project asking the same,
 // answered by him in a tab, the pane or through the coordinator, is answered from it and not asked again.
 test('a question its project already had answered is answered from the newest record, not asked again; a message or a withdrawal is no record', async () => {

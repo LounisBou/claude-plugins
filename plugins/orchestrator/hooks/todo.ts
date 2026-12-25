@@ -69,7 +69,7 @@ export async function whoAmI($: Listing): Promise<{ name: string; role: string }
     return null
   }
   if (!walked.known) {
-    await logLine($, 'todo', 'own name not walked: the walk did not finish, so the name stays unknown')
+    await logLine($, 'todo', 'own name not walked: the walk read no session of its own (unfinished, or on no terminal of its own), so the name stays unknown')
     return null
   }
   const role = roleOf(walked.name)

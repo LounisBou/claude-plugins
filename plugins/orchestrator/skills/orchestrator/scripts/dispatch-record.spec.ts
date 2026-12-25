@@ -1138,7 +1138,8 @@ test('the record times an open row: executable with no agent until one is put on
 
 test('the light-lane trial table reads only a period inside its window, and calls the drawn half owed a review', () => {
   const merged = [{ number: 1, lines: 50 }, { number: 2, lines: 80 }]
-  for (const [since, until] of [[undefined, undefined], ['2026-12-01', '2026-12-20'], ['2026-12-17', '2026-12-30']] as const) {
+  // '' is what the command passes for an option left out.
+  for (const [since, until] of [[undefined, undefined], ['', ''], ['2026-12-17', ''], ['2026-12-01', '2026-12-20'], ['2026-12-17', '2026-12-30']] as const) {
     const out = trialLines([], 'acme/thing', merged, since, until)
     assert.equal(out.length, 1)
     assert.match(out[0] ?? '', /inside its window/)
