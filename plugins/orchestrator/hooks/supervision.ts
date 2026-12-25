@@ -2348,8 +2348,7 @@ async function shownAsked($: Host<'env' | 'fs'>, withdrawn: readonly Asked[], wh
 
 // The questions just due, read in the coordinator's own session: one wake submitted to it for
 // those it was not woken for yet, the pane open as the script reads it. A question whose sender
-// has ended has no one left to answer; a replica of one asked on another machine, which the pane
-// draws, is not woken for. The ids woken for are read again just
+// has ended has no one left to answer, as in the pane. The ids woken for are read again just
 // before the submit, another session may have woken for some meanwhile, and recorded only once
 // the host took it: a submit that fails or is dropped is tried again at the next reading. The
 // ids kept are those the round still holds, so the list never outgrows it.
