@@ -3333,6 +3333,23 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
   check "an empty prompt closes it: that window alone, and its entry leaves the chain that named it" \
     "0|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: typed|0" \
     "$AIHRC|$(grep -cx "closed 1 session on $AIHW" "$WORK/aih-shell.out")|$(aih_bar)|$(grep -c "$AIHWID" "$AIHCHAINS/${AIH0##*/}.jsonl" 2>/dev/null)"
+  # The same reading serves a move and a rotation of such a window from that shell, and neither is
+  # left half done: the move is made whole in that server, as from inside; the rotation, whose
+  # replacement is a tab the app cannot make there, dies before anything is closed. Window 0 is no
+  # such window: its close is its home's, as before, refused here with the server kept.
+  aih_reset
+  AIHA=$(pane_of 1 pane_tty); AIHB=$(pane_of 2 pane_tty)
+  printf '%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' "$AIHA" "$AIHB" >> "$WORK/ps-aih.txt"
+  aih_out() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_BACKEND=applescript bash "$AGENT" "$@" > "$WORK/aih-shell.out" 2>&1; }
+  aih_out move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
+  check "a move from that shell puts a home server's window before another, whole, as from inside" \
+    "0|1|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -cx "moved $AIHB to position 1" "$WORK/aih-shell.out")|$(aih_bar)"
+  aih_out rotate --dir "$WORK" --old-tty "$AIHA" --expect-title 'Agent: one' --title 'Work: one' --prompt p --trust --model haiku --effort low; AIHRC=$?
+  check "a rotation from that shell, whose replacement the app cannot make, dies with the old window untouched" \
+    "1|0|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -c '^closed ' "$WORK/aih-shell.out")|$(aih_bar)"
+  aih_out close --tty "$AIH0" --expect-title 'Orch: x'; AIHRC=$?
+  check "window 0 is not closed as a window from that shell: its close is its home's, refused here, the server kept" \
+    "1|1|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -c 'the server was NOT ended' "$WORK/aih-shell.out")|$(aih_bar)"
   # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
   # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
   aih_reset
