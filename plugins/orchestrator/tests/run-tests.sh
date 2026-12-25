@@ -14160,8 +14160,10 @@ check "an option that takes a value and has none is refused" "refused: --model h
 
 echo "== iterm-agents: the tabs keep the order the operator sees =="
 # Over an app of the probe's own (tests/order-probe.py): no iTerm2, no tmux, no process.
+# In a tmux directory of its own, empty: the ttys the probe invents (/dev/ttys001 and on) are real ones
+# on macOS, and a home server another case left running there would make a window of one of its tabs.
 tabs_order() { rm -rf "$WORK/taborder"; mkdir -p "$WORK/taborder"
-  env -u ORCHESTRATOR_PS_TABLE -u ORCHESTRATOR_BACKEND "$py" "$ROOT/tests/order-probe.py" "$ROOT/skills/iterm-agents/scripts" "$WORK/taborder" "$1" 2>&1; }
+  env -u ORCHESTRATOR_PS_TABLE -u ORCHESTRATOR_BACKEND TMUX_TMPDIR="$WORK/taborder" "$py" "$ROOT/tests/order-probe.py" "$ROOT/skills/iterm-agents/scripts" "$WORK/taborder" "$1" 2>&1; }
 ordered() { res=$(tabs_order "$1"); printf '%s|%s' "$(sfield "$res" before)" "$(sfield "$res" after)"; }
 check "a tab replaced while it runs: the new one takes its place" "A B C D|A B C D" "$(ordered replaced-live)"
 check "the operator's own order holds through a batch of two moves, each closed then woken" "D A C B|D A C B" "$(ordered batch)"
