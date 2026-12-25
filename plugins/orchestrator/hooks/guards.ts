@@ -811,7 +811,7 @@ async function ownScope($: Held, from: { state: string; root: string; tty: strin
   const owner = await chainOwner($)
   if (!owner) {
     // Without the owner no chain entry is counted, and the log says why no agent of its own was seen.
-    await logLine($, 'guards', 'stop gate: ITERM_SESSION_ID is not set: no chain entry is counted')
+    await logLine($, 'guards', 'stop gate: no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset): no chain entry is counted')
   }
   const entries = parseChain(String(chain))
   // The ledger lines of this orchestration's records, read once whichever act needs them first.

@@ -1956,7 +1956,7 @@ test('a stop without ITERM_SESSION_ID is told that no chain entry is counted', a
   const e = stopEvent(PASSING)
   const { answer } = await stop(handlers['classic.Stop'], dollar, e)
   expect(answer).toBe(e)
-  expect(written.some(l => l.includes('ITERM_SESSION_ID is not set: no chain entry is counted'))).toBe(true)
+  expect(written.some(l => l.includes('no chain owner (ITERM_SESSION_ID, or TMUX and TMUX_PANE, unset): no chain entry is counted'))).toBe(true)
 })
 
 test('a sweep that cannot start is said with its own failure', async () => {
