@@ -10851,14 +10851,14 @@ def move_session_owner(session_id, config, write=True):
     if write:
         record = {"type": "session-owner", "accountUuid": target[0], "organizationUuid": target[1],
                   "via": "login", "sessionId": session_id}
-        with open(path, "rb+") as fh:
+        # Appended: the host of a live session writes the same file.
+        with open(path, "ab+") as fh:
             size = fh.seek(0, os.SEEK_END)
             if size:
                 fh.seek(size - 1)
                 lead = b"" if fh.read(1) == b"\n" else b"\n"
             else:
                 lead = b""
-            fh.seek(0, os.SEEK_END)
             fh.write(lead + json.dumps(record).encode() + b"\n")
     return plan
 
