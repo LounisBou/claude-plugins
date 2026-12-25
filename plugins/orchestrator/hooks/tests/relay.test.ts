@@ -2519,6 +2519,18 @@ test('a close its owner makes reaches an open replica at the next pull, and the 
   expect(only(told).text).toContain(`(entry ${id}) — moot now`)
 })
 
+// A wake for a replica records it as shown, as the round's listing does: its close elsewhere is then told.
+test('a replica the coordinator was woken for, closed by its owner, is told settled at the next pull, once', async () => {
+  const { sender, coordinator, id } = await askedAcross()
+  await pullRemoteAsked(coordinator.dollar)
+  coordinator.files.set(`${HOME}/.claude/claude-orchestrator/round-woken.json`, JSON.stringify([id]))
+  await settle(sender.dollar, { id, outcome: 'withdrawn', text: 'moot now', author: null, work: null })
+  await pullAgain(coordinator, 1)
+  const told = coordinator.sent.filter(s => s.text.startsWith('[module] Settled'))
+  expect(told.length).toBe(1)
+  expect(only(told).text).toContain(`(entry ${id}) — moot now`)
+})
+
 for (const [label, name] of [['with its reference', 'Coord: ops [abc]'], ['by its bare name', 'Coord: ops']] as const) {
   test(`a close pulled by the coordinator's own module, recorded ${label}, is submitted to that session and sent to nobody`, async () => {
     const { sender, coordinator, id } = await askedAcross()

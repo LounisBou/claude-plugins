@@ -2348,7 +2348,9 @@ async function shownAsked($: Host<'env' | 'fs'>, withdrawn: readonly Asked[], wh
 
 // The questions just due, read in the coordinator's own session: one wake submitted to it for
 // those it was not woken for yet, the pane open as the script reads it. A question whose sender
-// has ended has no one left to answer, as in the pane. The ids woken for are read again just
+// has ended has no one left to answer, as in the pane. A replica of a question asked on another
+// machine is woken for with the pane closed only, urgent or not (the operator's ruling,
+// 2026-12-25). The ids woken for are read again just
 // before the submit, another session may have woken for some meanwhile, and recorded only once
 // the host took it: a submit that fails or is dropped is tried again at the next reading. The
 // ids kept are those the round still holds, so the list never outgrows it.
@@ -2367,10 +2369,16 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   const present = new Set([...read.map(entry => entry.id), ...asked.map(entry => entry.id)])
   const now = Date.now()
   const hosted = await hostedSuccessors($, read, local, store.alive, new Set(asked.map(entry => entry.id)))
+  // A replica is due as the pane draws it (replicaDrawn) and with the pane closed only: open, the pane shows it and
+  // he answers there. The rows measured elsewhere are read only then.
+  const replicas = asked.filter(entry => entry.origin !== undefined && entry.status === 'open')
+  const remote = replicas.length > 0 && !paneOpen ? await readRemoteRows($) : []
+  const merged = withRemoteWorkers(withRemote(local, remote, now, REMOTE_STALE_AFTER_MS), remote)
+  const drawn = new Set(replicas.filter(entry => !paneOpen && replicaDrawn(entry.sender, entry.origin!.machine, merged)).map(entry => entry.id))
   // A question the coordinator asked itself is never due to it: it holds it in its own turn already.
   const own = await $.session.id()
   const dueBeside = (woken: readonly string[]) => (entry: RoundEntry) =>
-    entry.session !== own && (sessionKey(entry.session) in local || hosted.has(entry.id)) && !woken.includes(entry.id) && isDue(entry, now, paneOpen)
+    entry.session !== own && (sessionKey(entry.session) in local || hosted.has(entry.id) || drawn.has(entry.id)) && !woken.includes(entry.id) && isDue(entry, now, paneOpen)
   if (!read.some(dueBeside(await readWoken($)))) return
   const woken = (await readWoken($)).filter(id => present.has(id))
   const due = read.filter(dueBeside(woken))
