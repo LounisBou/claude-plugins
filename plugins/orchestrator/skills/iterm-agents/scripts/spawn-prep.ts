@@ -169,7 +169,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     noneOf([['--successor', successor], ['--auditor', auditor], ['--coordinator-successor', coordinator], ['--wake', wake],
       ['--tier', !!tier], ['--inherit-model', inherit], ['--left-of', !!leftOf], ['--right-of', !!rightOf],
       ['--resident', resident], ['--brief', !!brief], ['--orchestrator', !!orchestrator], ['--no-remote-control', noRemote]],
-    flag => `spawn: refused: ${flag} is not an opening's: an opened session runs under its own name, on the model and the effort its order names or the host's default, lands immediately right of you, joins no chain, reads its brief from its prompt and comes up under remote control`)
+    flag => `spawn: refused: ${flag} is not an opening's: an opened orchestrator runs under its own name, on the model and the effort its order names or the host's default, lands immediately right of you, joins no chain, reads its brief from its prompt and comes up under remote control`)
     if (!!model !== !!effort) {
       refuse("spawn: refused: an opening types the model and the effort the order names, --model <id> --effort <level>, or neither (the host's default applies)")
     }
