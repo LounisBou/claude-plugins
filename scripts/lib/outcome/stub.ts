@@ -38,7 +38,7 @@ export function silentMeter(): Meter {
   }
 }
 
-/** The intent matches when the change touches at least half the reference's files; no finding. */
+/** The intent matches when the change and the reference share at least half of the files either touches; no finding. */
 export function filesJudge(): Judge {
   return {
     async intent({ diff, reference }) {

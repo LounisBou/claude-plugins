@@ -38,7 +38,7 @@ const PR_CAP = 150
 // The operator questions a row lists as held open, at most this many: a wait file vouches for one.
 export const HELD_CAP = 1
 
-// What a row's and an ask's blocks are cut to: a control character a space, then BLOCKS_CAP. The
+// What the blocks of a row's workers and held questions, and of a left entry, are cut to: a control character a space, then BLOCKS_CAP. The
 // receiver refuses a line holding a control character, and the question a row says it holds is
 // matched to its entry by these very words.
 export function cleanBlocks(blocks: string): string {

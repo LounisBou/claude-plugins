@@ -36,7 +36,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
 // `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`).
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
-// `live`: the names of the agents the launcher lists running, among those a line names (every one when its listing could not be read);
+// `live`: the names the launcher lists running (every one a line names when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
 // `listed`: whether that listing was read, so an agent it does not list is gone.
 // `wanted`: whether the sweep asks the file to hold a repository (`prs.wanted`).
@@ -361,7 +361,7 @@ export function mergeRefusal(line: string): string {
 
 // What the declared wait asks before it takes a done or a deferred: the refusal while a pull request
 // is in anomaly (no agent, not Ready, no wait of its own, or in conflict), else, for a done alone, while
-// one waits on the operator's merge (`waitingOnMerge`), else null. Handed to wait.ts by register.ts.
+// one waits on the operator's merge (`waitingOnMerge`), else null.
 export async function holdsDone($: Held, wait: DeclaredWait): Promise<string | null> {
   if (wait.kind !== 'done' && wait.kind !== 'deferred') return null
   const reading = await boundedReading($, await $.session.id())

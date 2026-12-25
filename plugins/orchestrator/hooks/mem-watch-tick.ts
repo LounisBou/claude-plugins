@@ -14,7 +14,7 @@ import { withLockOver, writeAtomicOver } from '../core/store-io.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import {
   culpritsOf, culpritsText, endedText, endOrphans, figuresOf, gib, limitsOf, pushText, readProcs, readReading, REFUSED_FILE, stateOf, steadyOf, targetsText,
-  type Ended, type Probe, type State, type Target,
+  type Ended, type Probe, type Proc, type State, type Target,
 } from './mem-watch.ts'
 import { CHILD_CWD, configDir, logLine, moduleDir, storeIo, writeAtomic } from './module-io.ts'
 import { atRestPastCache, sessionKey, sessionNameOf } from './supervision.ts'
@@ -40,7 +40,7 @@ export const NOTHING_TOLD: Told = { state: 'calm', at: 0, below: 0, pending: nul
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
 type Machine = { push: Told; loggedAt: number; refusedSeen: string }
 /** `lines`: how many lines this session submitted, so a drop answered late knows whether a later line was said. */
-export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, number> | null; lines: number; coordinator: boolean }
+export type Memory = { armed: { sessionId: string } | null; told: Told; before: Map<number, Proc> | null; lines: number; coordinator: boolean }
 
 /*
  * What is said of a reading in `seen`: a rise above the state last said at once, a fall once three readings of the
@@ -143,7 +143,7 @@ export async function memTick($: Held, memory: Memory, now: number = Date.now())
   // The processes are read only while not calm; what grew is measured against the reading before, from the second on.
   const before = memory.before
   const procs = state === 'calm' ? [] : await readProcs(probe)
-  memory.before = state === 'calm' ? null : new Map(procs.map(proc => [proc.pid, proc.kb]))
+  memory.before = state === 'calm' ? null : new Map(procs.map(proc => [proc.pid, proc]))
   const refused = String(await $.fs.read(`${dir}/${REFUSED_FILE}`).catch(() => '')).trim().split('\n').pop() ?? ''
   const io = storeIo($)
   // The machine's file: one log line a minute, and the push claimed by the first session that reads it due.

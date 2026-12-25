@@ -260,7 +260,7 @@ function apiJson(gh: Gh, url: string): Record<string, unknown> {
   return data
 }
 
-/** (workflow path, head sha) of a run: a run never changes, so it is kept for good. */
+/** (workflow path, head sha) of a run, kept once read: a run never changes. */
 function readRun(repo: string, run: string, cacheDir: string, gh: Gh): [string, string] {
   const slot = entryPath(cacheDir, 'run', repo, run)
   const kept = load(slot)

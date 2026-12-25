@@ -7110,6 +7110,19 @@ check "verify of a home tab reads the host in window 0 of its server" "a-host ru
   "$(vhome "$WORK/vhome/ps.txt" 2>&1)|$(vhome "$WORK/vhome/ps.txt" >/dev/null 2>&1; echo $?)"
 check "verify of a home tab whose window 0 runs no host is not running" "1" \
   "$(vhome "$WORK/vhome/ps-dead.txt" >/dev/null 2>&1; echo $?)"
+# A read that failed is no « not running »: the answer the coordinator reads as a dead session (exit 1, nothing on
+# stderr) is given only once the tab's processes, and the panes of a home server, were read.
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = list-panes ] && exit 1; done\nexit 0\n' > "$WORK/vhome/tmux-deaf"
+chmod +x "$WORK/vhome/tmux-deaf"
+printf '/dev/ttys970 6000 %s -u -L orch-vhome attach -t home\n/dev/ttys971 6001 a-host --name Orch\n' "$WORK/vhome/tmux-deaf" > "$WORK/vhome/ps-deaf.txt"
+vdeaf() { ORCHESTRATOR_TMUX="$WORK/vhome/tmux-deaf" ORCHESTRATOR_HOST_CLI=a-host ORCHESTRATOR_PS_TABLE="$WORK/vhome/ps-deaf.txt" \
+  CLAUDE_CONFIG_DIR="$WORK/hostcfg" bash "$AGENT" verify --tty /dev/ttys970 "$@"; }
+check "verify of a home tab whose server does not list its panes fails, and says so: its host is not read as gone" "said|exit 1" \
+  "$([ -n "$(vdeaf 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vdeaf >/dev/null 2>&1; echo "exit $?")"
+vunread() { ORCHESTRATOR_HOST_CLI=a-host ORCHESTRATOR_PS_TABLE="$WORK/no-such-ps-table" CLAUDE_CONFIG_DIR="$WORK/hostcfg" \
+  bash "$AGENT" verify --tty /dev/ttys901 "$@"; }
+check "verify fails, and says so, when the process table cannot be read, with a pid and without" "said|exit 1|said|exit 1" \
+  "$([ -n "$(vunread --pid 5100 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vunread --pid 5100 >/dev/null 2>&1; echo "exit $?")|$([ -n "$(vunread 2>&1 >/dev/null)" ] && echo said || echo silent)|$(vunread >/dev/null 2>&1; echo "exit $?")"
 # A host on the tab's own tty is not the home's host: only window 0 of the server is read.
 printf '/dev/ttys970 6000 %s -u -L orch-vhome attach -t home\n/dev/ttys970 6004 a-host --name Stray\n/dev/ttys971 6003 -zsh\n' \
   "$WORK/vhome/tmux" > "$WORK/vhome/ps-tab-host.txt"
@@ -10723,6 +10736,31 @@ check "the chain of a tab carrying the client of a live home server is kept when
 prune_seed
 check "and pruned when the host on window 0 is not an orchestrator's" "absent" \
   "$(printf '/dev/ttys016 tmux -L orch-abc123 attach\n/dev/ttys950 claude --name Agent: home\n' > "$WORK/ps-prune-home.txt"; prune_home 0 | tail -1)"
+# A home server that cannot be read is no dead owner: tmux did not list its panes, or the process table did not say
+# whose client the tab carries. Its orchestrator runs, and its chain is kept.
+prune_seed
+printf '/dev/ttys016 tmux -L orch-abc123 attach\n/dev/ttys950 claude --name Orch: home\n' > "$WORK/ps-prune-home.txt"
+prune_unread() { ORCHESTRATOR_STATE_DIR="$PRSTATE" ORCHESTRATOR_SELF_TTY=/dev/ttys801 ORCHESTRATOR_PS_TABLE="$WORK/ps-prune-home.txt" "$py" -c "
+import sys; sys.path.insert(0, sys.argv[1])
+import iterm_agent as ia
+if sys.argv[2] == 'tmux':
+    ia.home_panes = lambda socket: (None, 'tmux could not be asked (timed out after 5s)')
+else:
+    rows = ia.ps_rows
+    def unread(tty, strict=False):
+        if tty != '/dev/ttys016':
+            return rows(tty, strict)
+        if strict:
+            raise OSError('ps timed out')
+        return []
+    ia.ps_rows = unread
+ia.chain_append('/dev/ttys804', 'T', '/dev/ttys902', 'S-B')" "$ROOT/skills/iterm-agents/scripts" "$1" 2>&1
+  [ -e "$PRSTATE/chains/ttys016.jsonl" ] && echo present || echo absent; }
+check "the chain of a tab carrying the client of a home server is kept when tmux does not list the server's panes" "present" \
+  "$(prune_unread tmux | tail -1)"
+prune_seed
+check "and kept when the processes of its tab cannot be read" "present" \
+  "$(prune_unread ps | tail -1)"
 prune_seed
 check "and prunes nothing when the process table cannot be read" \
   "ttys015.jsonl,ttys016.jsonl,ttys801.jsonl,ttys802.jsonl,ttys803.jsonl,ttys804.jsonl" "$(prune_run "$WORK/no-such-ps-table")"

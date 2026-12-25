@@ -1,6 +1,6 @@
 // hooks/observe.ts
 // The orchestrator's journal writer (core's journal.ts and learning.ts), shared by the audit trail
-// (audit.ts) and the one observation left, /coordinator-end with an item open (commands.ts): one
+// (audit.ts) and the two observations left, /coordinator-end with an item open (commands.ts) and a lens read by the generic method (lens-ids.ts): one
 // escape per call let through, under its stable code. It imports no guard, so a guard imports it. An observer: a journal that cannot be written is one
 // line in the module's log, and the call goes on.
 import { appendEventOver, randomPart, type JournalIo } from '../core/journal.ts'
@@ -11,7 +11,7 @@ import { messageOf, type Host } from './host.ts'
 import { configDir, logLine, moduleDir, storeIo } from './module-io.ts'
 import { parseSessionRow, sessionKey } from './supervision.ts'
 
-// The stable code of the observation left, as the journal holds it.
+// The stable code of /coordinator-end with an item open, as the journal holds it.
 export const END_TODO_OPEN_CODE = 'orchestrator.coordinator-end.todo-open'
 
 export type Held = Host<'plugin' | 'env' | 'process' | 'fs' | 'session' | 'clock'>

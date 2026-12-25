@@ -1,13 +1,13 @@
 // hooks/guards.ts
-// The guards in-process, and the walks they walk. The context gate,
-// hooks/context-gate.sh ported: on every prompt of a session the
+// The guards in-process, and the walks they walk. The context gate:
+// on every prompt of a session the
 // orchestration named, the fill the gauge measured, said to the model past the
 // gate — never a line the user must relay. The kill guard beside it, on every
 // Bash call of a session the launcher spawned: every kill by name or pattern
 // refused, since a session kills only what it started, by pid. A forced push is
 // the forge's to refuse (github's `/github:protect`), never a reading of the
 // command's text here. And
-// the turn end: an orchestrator's, an auditor's or a coordinator's that nothing
+// the turn end: an orchestrator's or a coordinator's that nothing
 // will wake is refused once; an orchestrator's then arms the module's tick on the
 // busy agents and the pull requests, shows the idle agents' pull requests on their
 // windows, and sweeps the checkouts.
@@ -215,7 +215,7 @@ function hostNamesReader($: Held, timeoutMs: () => number): HostNames {
   }
 }
 
-// read_name() ported (session_name.py:81-92) on the identity rule: the tty
+// The session's name on the identity rule: the tty
 // first — a session with none (a headless run) is named by nobody — then the
 // host process on it, named by its record, else its launch name, else the
 // transcript's last rename. The walk itself is session-name.ts's pure core;
@@ -246,8 +246,8 @@ async function ownOf($: Held): Promise<Own> {
 }
 
 // prompt.submit's input carries no transcript path — that field belongs to the
-// settings hook's payload — so the transcript is found the gauge's own way
-// (context-gate.sh's reader): by session id under the projects directory,
+// settings hook's payload — so the transcript is found the gauge's own way:
+// by session id under the projects directory,
 // $.session.id() being the transcript file's name. A miss returns '': the
 // rename fallback then names nothing, and a transcript nobody wrote holds no
 // assistant entry either.
@@ -568,7 +568,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         const dir = launchDir(command)
         // A succession names no --dir: its own retry clears the refusal it met.
         const kept = dir === null && !owesNoDir(command) ? null : await recallRefusal($, await $.session.id())
-        // A directory the command line does not spell (a shell variable, a script that names none) cannot be told from
+        // A directory the command line does not spell (a shell variable, or none in the refused launch's own line) cannot be told from
         // another: the launch gone through answers the refusal. His words, 2026-12-24, asked about a launch refused for a
         // title its orchestrator had mistyped and run again right within the minute: « ne me repose plus ce genre de question ».
         const unread = (given: string | null): boolean => given === null || /[$`]/.test(given)
@@ -598,7 +598,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
     return fallback ?? next(e)
   })
 
-  // The turn end. An orchestrator, an auditor or a coordinator that declared no wait and has
+  // The turn end. An orchestrator or a coordinator that declared no wait and has
   // nothing of its own running (no busy agent, no task or wake-up the host lists) is refused once;
   // an auditor is not, nor a session that handed over, nor one whose last wait still stands (stillWaits, in a turn
   // the coordinator's round wake opened: that wait is then the turn's own), nor one whose task
@@ -623,7 +623,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // The scope first, from the session itself: the launcher's listing is a call to
       // the terminal, and every agent's, auditor's and hand-started session would pay it.
       const transcript = String(e.transcript_path ?? '') || await transcriptPathOf($, sessionId)
-      // One deadline over the whole handler, the name walk included: its reads are bounded.
+      // The handler's deadline, the name walk included: its reads are bounded. A worker's light CI check below opens its own.
       const until = Date.now() + await stopDeadline($)
       const { tty, name, pid } = await readName($, transcript, sessionId, until)
       if (!tty) {
@@ -869,10 +869,9 @@ async function armTickAtStart($: Ticking, tick: TickMemory): Promise<void> {
   await armOwnTick($, tick, { ...scope, state }, sessionId, pid, until)
 }
 
-// --- the sweep (stop_gate.py:595-642) -----------------------------------------------------
+// --- the sweep ----------------------------------------------------------------------------
 
-// What the sweep leaves of the deadline for the stop's own answer (the python's
-// SWEEP_MARGIN).
+// What the sweep leaves of the deadline for the stop's own answer.
 const SWEEP_MARGIN = 3.0
 // How far past its deadline the run's answer may come before the module itself is read as having been suspended:
 // a machine asleep stops the sweep and the module together, and both deadlines fire at the wake, when the sweep
@@ -882,7 +881,7 @@ const TOLD_TIMEOUT_MS = 2000
 
 const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
 
-// sweep_due()/sweep() ported: `workspace.sh sweep` within what is left of the deadline,
+// The sweep: `workspace.sh sweep` within what is left of the deadline,
 // at most once per interval, everything it does a log line — never a refusal, never a
 // held stop. The stamp keeps the shell gate's own name, `sweep.stamp`, so a stamp it
 // wrote still holds the interval across the cutover: its token is a time, the same
@@ -901,11 +900,9 @@ async function runSweep($: Held, stateRoot: string, root: string, keptSaid: Set<
     if (mtimeMs !== null && Date.now() - mtimeMs < every) return
     await writeAtomic($, `${stateRoot}/sweep.stamp`, `${Math.floor(Date.now() / 1000)}\n`)
     // The script's own `--deadline` self-limits between items, the real bound; the
-    // timeoutMs is the engine's kill of what ignores it (the python killed the process
-    // group itself), and the race keeps the stop's answer inside the deadline whatever
-    // happens. A run that cannot start is said as its own failure (the python's except
-    // naming it, stop_gate.py:642); a run that overruns the bound is one line — it did
-    // not finish.
+    // timeoutMs is the engine's kill of what ignores it, and the race keeps the stop's
+    // answer inside the deadline whatever happens. A run that cannot start is said as its
+    // own failure; a run that overruns the bound is one line — it did not finish.
     const ms = Math.round((left + 1.5) * 1000)
     const launched = Date.now()
     let outcome: { exitCode: number; stdout?: string; stderr?: string } | DegradedPass
@@ -998,7 +995,7 @@ async function stopDeadline($: Held): Promise<number> {
 
 // The race without the meaning: null when the work lost the race, threw, or the
 // deadline was already spent. Each caller decides what that costs — loud (one line, the
-// stop passes) or quiet (a fallback), as stop_gate.py's reads were.
+// stop passes) or quiet (a fallback).
 async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promise<T | null> {
   const left = until - Date.now()
   if (left <= 0) return null
@@ -1021,7 +1018,7 @@ type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: st
  * their next bound falls (busyWake), null when none is; `told`, the bounds told per agent turn;
  * `watch`, whether its pull requests are read at each tick (prWake, every PR_FILE_INTERVAL_MS);
  * `anomalies`, what prWake told, kept in the session's store (wokenKey); `kept`, the session whose store was
- * read and the list it holds, null before the first tick that watches.
+ * read and the list it holds, null before that store is first read.
  */
 type TickMemory = {
   timer: { cancel(): void } | null; told: Map<string, number>; own: string | null
@@ -1168,8 +1165,8 @@ async function markReloadFailed($: Held, sessionId: string): Promise<void> {
 }
 
 // The reload of a newer install, decided by the module's tick or a beat of a session that takes no turn after the install:
-// the prompt's own decision, on the same memory and record. The conditions are the prompt's: the role, the generation's
-// life (or the coordinator's and the auditor's).
+// the prompt's own decision, on the same memory and record, for a coordinator, an auditor and an orchestrator whose
+// generation has lived. A session with no role and a resident worker reload at their prompt alone.
 async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   const sessionId = await $.session.id()
   if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
@@ -1289,7 +1286,6 @@ function runUntil($: Held, argv: readonly string[], until: number, cwd?: string)
   return $.process.run(argv, { timeoutMs, cwd: cwd ?? CHILD_CWD })
 }
 
-// A quiet read's fallback shape.
 // The wait file of each session the store holds, by its tty: what an agent's turn end said it waits on.
 async function agentWaits($: Held): Promise<Map<string, AgentWait>> {
   const store = await storeOf($)
@@ -1318,7 +1314,7 @@ async function mustRun($: Held, argv: readonly string[], what: string, until: nu
   return String(done.stdout ?? '')
 }
 
-// pull_request_of()'s reads (stop_gate.py:250-275; the launcher's host_cli_cwd): the
+// An idle agent's pull request, read as the launcher's host_cli_cwd reads: the
 // host process on the agent's tty by the identity rule (hostOn: its record, else its
 // basename), that process's working directory, that checkout's branch, then one gh read
 // run in that checkout — the only network the turn end pays, for an idle agent alone. Any

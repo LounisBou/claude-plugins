@@ -13,8 +13,9 @@ export const LOG_CAP = 2 * 1024 * 1024
 // A line never holds its handler past this: the append is one short write.
 export const LOG_TIMEOUT_MS = 5000
 
-// The root of the module's own files — its store, its measure files, this log: the config dir's
-// claude-orchestrator, or the directory ORCHESTRATOR_MODULE_DIR names. The override is for a
+// The root of the module's own files — its store, its measure files, this log: the directory
+// ORCHESTRATOR_MODULE_DIR names, else the data root of the config dir's claude-orchestrator
+// (module-io.ts moduleDir). The override is for a
 // harness that drives a host on the machine's own config dir, where the login is: its rows,
 // measures and lines stay in its sandbox, never among the operator's. The caller reads the
 // variable by its literal name, as the host lists what a module reads, and hands it to core's
