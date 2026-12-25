@@ -921,7 +921,8 @@ export async function settle($: Held, request: SettleRequest, now: Date = new Da
   if (request.work !== null && me.role !== NO_ROLE) {
     const own = done.asker.session === me.session
     const made = await callTodo($, { ...request.owner, action: 'add', words: request.work, ...(own ? {} : { to: currentSessionName(done.asker.name) }) }, now)
-    said.push(made.isError ? `The work it asks is not recorded: ${made.result}` : made.result)
+    // A to-do written and not sent answers as an error that starts with what it recorded: said as it is.
+    said.push(made.isError && !made.result.startsWith('Recorded as to-do') ? `The work it asks is not recorded: ${made.result}` : made.result)
   }
   return { result: said.join(' ') }
 }

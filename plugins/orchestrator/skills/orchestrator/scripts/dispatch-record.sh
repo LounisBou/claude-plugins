@@ -55,10 +55,10 @@
 # change window`, the time to the second, `Z` only): it falls once that time has passed, read on the clock by
 # the takeover and by the « Sujets prêts sans worker » line. The reason is required at `open` and `blocker`
 # (the row's `why`, which the takeover prints beside the date); a reason that names a measure,
-# a figure or a question id is refused toward `measure`, but on a deferred row or a defect row with no
+# a figure or a question id is refused toward `measure`, but on a deferred row or a row with no
 # agent, which take none. A blocker that waits on a measure is `measure <what>`
 # (free words): it never falls by itself; the orchestrator sets it to `none` or closes the row. A
-# defect row (class `defect`, `fix` or `bugfix`) with no agent takes none, and no date either, at `open` or
+# row with no agent takes none, whatever its class but a planned reading, and no date either, at `open` or
 # `blocker`: it gets an agent, whose first phase is the measure, or waits on an artifact the module reads (`PR … merged`,
 # `row … closed`, `release installed`). No row with no agent takes a date, whatever its class, but a reading planned at an instant
 # (class `measure`, `investigation` or `proof`): a date alone is that, and the operator's deferral (`defer`). The module names a defect row nobody is on, at each turn end

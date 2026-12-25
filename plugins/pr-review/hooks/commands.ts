@@ -18,7 +18,7 @@ export const REMEDIES: Record<number, string> = {
   11: 'a system tool is missing: install the one named above (python3 3.9+, curl, gh)',
   12: 'no GitHub token: run /pr-review:install, which opens the GitHub login in the browser',
   13: 'not a GitHub repository clone: run from one, or check the origin remote',
-  14: 'the GitHub sign-in is started: enter the code printed above in the browser, then run /pr-review:install again',
+  14: 'the GitHub sign-in is started: follow the lines above',
 }
 
 export function report(run: { exitCode: number; stdout: string; stderr: string }): string {
