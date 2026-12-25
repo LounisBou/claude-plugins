@@ -37,6 +37,18 @@ export type DeckOrchestrator = DeckSession & {
 }
 export type DeckSleeping = { name: string; since: string | null; dir: string | null; prs: string[] }
 export type DeckRound = { open: number; urgent: number; oldest_since: string | null }
+// What waits on the operator, as the « Questions » and « Décisions » tabs of /supervision list it, the oldest first.
+export type DeckForYou = {
+  kind: 'dialog' | 'question' | 'merge' | 'trial'
+  what: string
+  detail: string | null         // a question dialog's question
+  blocks: string | null
+  since: string | null
+  tab: string                   // the name of the session it comes from
+  machine: string | null        // null when local
+  url: string | null            // a merge's pull request
+  answerable: boolean           // answered from the coordinator's pane; false for one answered in its own tab
+}
 export type Deck = {
   version: number
   generated_at: string
@@ -47,6 +59,7 @@ export type Deck = {
   unattached_agents: DeckAgent[]
   sleeping: DeckSleeping[]
   round: DeckRound
+  for_you?: DeckForYou[]        // absent from a file written before it was listed
   // Every listed session's usage summed, the remote ones excepted.
   usage_totals: DeckUsage
   usage_basis: { currency: 'USD'; prices: 'api-list-equivalent'; timezone: 'Europe/Paris' }
@@ -82,9 +95,13 @@ const deck = shape<Deck>({
   unattached_agents: list(agent),
   sleeping: list(shape<DeckSleeping>({ name: text, since: orNull(text), dir: orNull(text), prs: list(text) })),
   round: shape<DeckRound>({ open: figure, urgent: figure, oldest_since: orNull(text) }),
+  for_you: orAbsent(list(shape<DeckForYou>({
+    kind: one('dialog', 'question', 'merge', 'trial'), what: text, detail: orNull(text), blocks: orNull(text), since: orNull(text),
+    tab: text, machine: orNull(text), url: orNull(text), answerable: flag,
+  }))),
   usage_totals: usage,
   usage_basis: shape<Deck['usage_basis']>({ currency: one('USD'), prices: one('api-list-equivalent'), timezone: one('Europe/Paris') }),
-})
+} as { [K in keyof Deck]: Check<Deck[K]> })
 
 /** Whether a value is a period's usage as the deck holds it: a session row carries one. */
 export function isDeckUsage(value: unknown): value is DeckUsage {

@@ -6,6 +6,7 @@
 import type { Host } from './host.ts'
 import { moduleDir, writeAtomic } from './module-io.ts'
 import { HOME_SHAPE, machineLabel } from './remote-row.ts'
+import type { SessionRow } from './supervision.ts'
 
 export type RemoteSession = {
   id: string
@@ -59,6 +60,14 @@ export function parseSessionLine(line: string, machine: string): RemoteSession |
     id, name, machine: machineLabel(machine), repo: typeof repo === 'string' && REPO.test(repo) ? repo : null,
     context_percent, context_tokens, window, updated_at, home: homed ? socket : null, tmux: homed ? tmux : null,
   }
+}
+
+/** The rows with those sessions added, each a row of no role on its machine, as the pane draws them. */
+export function withRemoteSessions(rows: Record<string, SessionRow>, sessions: readonly RemoteSession[]): Record<string, SessionRow> {
+  return { ...rows, ...Object.fromEntries(sessions.map((one): [string, SessionRow] => [`remote/${one.machine}/${one.id}`, {
+    role: null, name: one.name, repo: one.repo, context_percent: one.context_percent, context_tokens: one.context_tokens, window: one.window,
+    model: '', busy: false, updated_at: one.updated_at, machine: one.machine,
+  }])) }
 }
 
 async function dirOf($: Host<'env' | 'fs'>): Promise<string> {

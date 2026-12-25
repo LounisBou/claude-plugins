@@ -3,9 +3,10 @@
 // kept one file a machine, and listed in the deck with the machine they run on.
 import { expect, test } from 'claude-code/testing'
 import { deckOf } from '../deck.ts'
-import { keepRemoteSessions, parseSessionLine, readRemoteSessions, SESSION_LINE, SESSIONS_STALE_AFTER_MS, type RemoteSession } from '../remote-session.ts'
+import { keepRemoteSessions, parseSessionLine, readRemoteSessions, SESSION_LINE, SESSIONS_STALE_AFTER_MS, withRemoteSessions, type RemoteSession } from '../remote-session.ts'
 import { parseDeck } from '../../core/deck.ts'
 import { pulledObjects } from '../remote-pull.ts'
+import { paneRows } from '../supervision.ts'
 import type { Host } from '../../core/host.ts'
 
 const NOW = Date.parse('2026-10-28T14:00:00Z')
@@ -78,4 +79,9 @@ test('the deck lists it among the unattached agents, its machine named, in a fil
     context: { percent: 37, tokens: 374428, window: 1000000, past_gate: true }, waiting: null, updated_at: AT, usage: null,
   }])
   expect(parseDeck(JSON.stringify(deck))).toEqual(deck)
+})
+
+test('the pane draws it from the same rows as the deck, with its machine', () => {
+  const rows = withRemoteSessions({}, [SESSION])
+  expect(paneRows(rows).map(row => [row.key, row.name, row.head])).toEqual([['remote/server/s-1', 'Photos', 'no role · remote server']])
 })

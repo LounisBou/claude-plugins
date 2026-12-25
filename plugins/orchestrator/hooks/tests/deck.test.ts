@@ -13,6 +13,7 @@ import { logLineOf, lockRun, ownerRun } from './fakes.ts'
 import { beatDeck, register as registerBeat, DECK_BEAT_MS } from '../deck-beat.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun, ProcessRunResult } from '../../core/host.ts'
+import { parseDeck } from '../../core/deck.ts'
 import { GOLDEN_DECK } from './golden-deck.ts'
 
 type Deck = ReturnType<typeof deckOf>
@@ -64,6 +65,22 @@ function input(over: Partial<DeckInput> = {}): DeckInput {
 }
 
 // --- the shape ------------------------------------------------------------------------
+
+test('the deck lists what waits on the operator as the supervision does, in a file its reader takes', () => {
+  const at = { blocks: null, since: AT, tab: 'Orch: belt', machine: null }
+  const deck = deckOf(input({ waiting: [
+    { kind: 'question', what: 'Which label?', ...at, blocks: 'the form', answerable: true },
+    { kind: 'dialog', what: 'question', detail: 'Which one?', ...at },
+    { kind: 'merge', what: 'app#12 · Ready', link: { href: 'https://github.com/acme/app/pull/12', text: 'app#12' }, ...at },
+  ] }))
+  expect(deck.for_you).toEqual([
+    { kind: 'question', what: 'Which label?', detail: null, blocks: 'the form', since: AT, tab: 'Orch: belt', machine: null, url: null, answerable: true },
+    { kind: 'dialog', what: 'question', detail: 'Which one?', blocks: null, since: AT, tab: 'Orch: belt', machine: null, url: null, answerable: false },
+    { kind: 'merge', what: 'app#12 · Ready', detail: null, blocks: null, since: AT, tab: 'Orch: belt', machine: null, url: 'https://github.com/acme/app/pull/12', answerable: false },
+  ])
+  expect(parseDeck(deckText(deck))).toEqual(deck)
+  expect('for_you' in deckOf(input())).toBe(false)
+})
 
 test('the deck names its version, its machine and its coordinator', () => {
   const deck = deckOf(input())

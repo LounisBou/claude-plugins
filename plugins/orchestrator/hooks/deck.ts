@@ -10,6 +10,7 @@
 import { DECK_VERSION, type Deck, type DeckAgent, type DeckContext, type DeckOrchestrator, type DeckPeriod, type DeckSession, type DeckSleeping, type DeckUsage } from '../core/deck.ts'
 import { tripGate } from './gauge-core.ts'
 import { chainOwnerTty } from './relay.ts'
+import type { Waiting } from './for-you-pane.ts'
 import type { RemoteRow } from './remote-row.ts'
 import type { RemoteSession } from './remote-session.ts'
 import type { RoundEntry } from './round.ts'
@@ -29,6 +30,7 @@ export type DeckInput = {
   remote: readonly RemoteRow[]
   sessions?: readonly RemoteSession[]   // those of no role on the other machines
   round: readonly RoundEntry[]
+  waiting?: readonly Waiting[]          // what the supervision's tabs list as waiting on the operator
   chains: readonly { name: string; mtimeMs: number; text: string }[]
   prs: ReadonlyMap<string, string[]>    // store key of a local orchestrator → its pull requests in flight
   sleepingText: string
@@ -123,6 +125,12 @@ export function deckOf(input: DeckInput): Deck {
       urgent: open.filter(entry => entry.urgent).length,
       oldest_since: open.map(entry => entry.since).sort()[0] ?? null,
     },
+    ...(input.waiting === undefined ? {} : {
+      for_you: input.waiting.map(one => ({
+        kind: one.kind, what: one.what, detail: one.detail ?? null, blocks: one.blocks, since: one.since,
+        tab: one.tab, machine: one.machine, url: one.link?.href ?? null, answerable: one.answerable === true,
+      })),
+    }),
     usage_totals: totalsOf(listed.map(s => s.usage), starts, input.now),
     usage_basis: { currency: 'USD', prices: 'api-list-equivalent', timezone: USAGE_TIMEZONE },
   }
