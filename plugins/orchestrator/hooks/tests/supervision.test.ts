@@ -649,6 +649,24 @@ test('a liveness read that fails withdraws no question asked with ask', async ()
   }
 })
 
+// A read of the store that judges dead a session that lives (a listing that answered without its pid) withdraws its
+// question, and nothing told the session: the row it writes again, where none stands, opens the question again.
+test('a session judged dead while it lives has the question the read withdrew open again when it writes its row again', async () => {
+  const chains = mounted(register)
+  const machine = { alive: ['501'] }
+  const { dollar, files } = fakeDollar(machine)
+  await drive(chains, 'session.measure', dollar, MEASURED)
+  expect((await readSessions(dollar))['sessions/s-one']?.pid).toBeDefined()
+  openAsked(files, 'q-mine', 's-one')
+  machine.alive = ['777']
+  await readSessions(dollar)
+  expect([files.has(`${SESSIONS}/s-one`), askedOf(files, 'q-mine').status]).toEqual([false, 'withdrawn'])
+  machine.alive = ['501']
+  await drive(chains, 'session.measure', dollar, MEASURED)
+  const after = askedOf(files, 'q-mine')
+  expect([files.has(`${SESSIONS}/s-one`), after.id, after.status, after.answer, after.ask, after.sender.session]).toEqual([true, 'q-mine', 'open', null, 'Which merges first?', 's-one'])
+})
+
 test('a row idle past the stale bound with no pid is removed, and its sender keeps its open entries', async () => {
   const { dollar, files } = fakeDollar({ alive: ['501'] })
   const idle = new Date(Date.now() - 2 * 3600000).toISOString()
