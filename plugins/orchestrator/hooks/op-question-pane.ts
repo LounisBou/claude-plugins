@@ -122,7 +122,7 @@ export function shortAnswer(answer: string, whole: string = answer): string[] {
 const cellsOf = (row: string): string[] => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim())
 /** The answer with each Markdown table as a list, a row an item naming its columns: the host draws a table at a width of its own, broken in a card. Code blocks are left as they are. */
 export function listedTables(answer: string): string {
-  return answer.split(/(^```[\s\S]*?^```)/m).map((part, i) => (i % 2 === 1 ? part : part.replace(/^ *\|.*\| *\n *\|[-:| ]+\| *(?:\n *\|.*\| *)*/gm, table => {
+  return answer.split(/(^```[\s\S]*?^```)/m).map((part, i) => (i % 2 === 1 ? part : part.replace(/^ *\|.*\| *\n *\|[-:| ]+\| *(?:\n *\|.*\| *)+/gm, table => {
     const [head = '', , ...rows] = table.split('\n')
     const names = cellsOf(head)
     return rows.map(row => `- ${cellsOf(row).map((cell, at) => (names[at] ? `**${names[at]}** : ${cell}` : cell)).join(' · ')}`).join('\n')
