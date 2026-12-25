@@ -3576,6 +3576,32 @@ test('a replica answered, one withdrawn, and one whose asker has a live row meas
   expect(fx.submitted).toEqual([])
 })
 
+test('a replica whose asker the rows of the other machines could not be read for is woken for, as the pane draws it then', async () => {
+  const { fx, tick } = await wakingCoordinator([])
+  const replica = farReplica('s-c', 'Orch: belt', minutesAgo(1), { urgent: true })
+  fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  // A live row of its asker measured elsewhere would hide it: the read of those rows fails, so nothing hides it.
+  remoteRow(fx, 'Orch: belt', 'near')
+  const list = fx.dollar.fs.list
+  fx.dollar.fs.list = async (dir: string) => (dir === REMOTE_DIR ? Promise.reject(new Error('EIO')) : list(dir))
+  await tick()
+  expect(fx.submitted.length).toBe(1)
+  expect(String(fx.submitted[0])).toContain('Orch: belt')
+})
+
+test('two replicas and a question asked here, due together, are one wake that names the three', async () => {
+  const { fx, tick } = await wakingCoordinator([entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })])
+  for (const replica of [farReplica('s-b', 'Orch: b', minutesAgo(2), { urgent: true }), farReplica('s-c', 'Orch: c', minutesAgo(3), { urgent: true })]) {
+    fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
+  }
+  await tick()
+  await tick()
+  expect(fx.submitted.length).toBe(1)
+  const wake = String(fx.submitted[0])
+  expect(wake).toContain('3 questions of the round are now due in this tab')
+  for (const name of ['Orch: a', 'Orch: b', 'Orch: c']) expect(wake).toContain(name)
+})
+
 test('a replica that is not urgent wakes the coordinator with the pane closed only, as a question asked here', async () => {
   const replica = farReplica('s-far', 'Orch: belt', minutesAgo(1))
   const open = await wakingCoordinator([])
