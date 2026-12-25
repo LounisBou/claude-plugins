@@ -12,7 +12,7 @@ const NAME = 'Orch: far'
 const SOCKET = 'orch-0a0b0c0d'
 
 // A state directory holding the remote row `over` changes, its machine mapped, and a process table that shows `table`.
-async function show(args: readonly string[], options: { over?: Record<string, unknown>; table?: string } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
+async function show(args: readonly string[], options: { over?: Record<string, unknown>; table?: string; session?: Record<string, unknown>; ran?: string[] } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'view-show-'))
   const row = {
     name: NAME, role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null,
@@ -20,13 +20,17 @@ async function show(args: readonly string[], options: { over?: Record<string, un
   }
   mkdirSync(join(root, 'store', 'remote-rows'), { recursive: true })
   writeFileSync(join(root, 'store', remoteKey(NAME)), JSON.stringify(row))
+  if (options.session) {
+    mkdirSync(join(root, 'store', 'remote-sessions'), { recursive: true })
+    writeFileSync(join(root, 'store', 'remote-sessions', 'mini.json'), JSON.stringify({ at: new Date().toISOString(), sessions: [options.session] }))
+  }
   writeFileSync(join(root, 'remote-machines.json'), JSON.stringify({ version: 1, machines: { mini: 'me@mini' } }))
   const host = nodeHost(root, { HOME: root, ORCHESTRATOR_STATE_DIR: root, ORCHESTRATOR_MODULE_DIR: root })
   const table = (options.table ?? '').replaceAll('<root>', root)
   const $ = {
     ...host,
     clock: { ...host.clock, sleep: () => Promise.resolve() },
-    process: { run: (argv: readonly string[]) => Promise.resolve(argv[0] === 'ps' && table !== '' ? { exitCode: 0, stdout: table, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'none' }) },
+    process: { run: (argv: readonly string[]) => (argv[0]?.endsWith('ssh') && options.ran?.push(argv.join(' ')), Promise.resolve(argv[0] === 'ps' && table !== '' ? { exitCode: 0, stdout: table, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'none' })) },
   }
   const out: string[] = []
   const err: string[] = []
@@ -45,12 +49,21 @@ describe('view-show', () => {
   })
 
   it('refuses a name no remote row carries, and an orchestrator in no home server', async () => {
-    assert.deepEqual((await show(['Orch: other'])).err, ['view-show: no remote orchestrator is named Orch: other'])
+    assert.deepEqual((await show(['Orch: other'])).err, ['view-show: no remote session is named Orch: other'])
     const homeless = await show([NAME], { over: { home: undefined } })
     assert.deepEqual([homeless.code, homeless.err], [1, [`view-show: ${NAME} runs in no home server of mini: it has no view`]])
   })
 
+  it('shows a session of no role by its name, its window selected on its server first', async () => {
+    const ran: string[] = []
+    const table = `600 ttys018 1 /bin/sh <root>/views/mini-${SOCKET}.sh\n`
+    const session = { id: 's-1', name: 'Photos', machine: 'mini', repo: null, context_percent: 1, context_tokens: 1, window: 100, updated_at: new Date().toISOString(), home: SOCKET, tmux: 'home:@7.%9' }
+    assert.deepEqual(await show(['Photos'], { table, session, ran }), { code: 0, out: ['/dev/ttys018'], err: [] })
+    assert.match(ran[0] ?? '', new RegExp(`me@mini zsh -lc "tmux -L ${SOCKET} select-window -t home:@7"$`))
+    assert.deepEqual((await show(['Photos'], { table, session: { ...session, home: null, tmux: null } })).err, ['view-show: Photos runs in no home server of mini: it has no view'])
+  })
+
   it('refuses any other call than one name', async () => {
-    for (const args of [[], [NAME, 'more']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote orchestrator's name>"])
+    for (const args of [[], [NAME, 'more']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote session's name>"])
   })
 })

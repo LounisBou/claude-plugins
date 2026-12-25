@@ -10,7 +10,9 @@
 import { DECK_VERSION, type Deck, type DeckAgent, type DeckContext, type DeckOrchestrator, type DeckPeriod, type DeckSession, type DeckSleeping, type DeckUsage } from '../core/deck.ts'
 import { tripGate } from './gauge-core.ts'
 import { chainOwnerTty } from './relay.ts'
+import type { Waiting } from './for-you-pane.ts'
 import type { RemoteRow } from './remote-row.ts'
+import type { RemoteSession } from './remote-session.ts'
 import type { RoundEntry } from './round.ts'
 import type { SessionRow } from './supervision.ts'
 import { periodStarts, USAGE_TIMEZONE } from './usage.ts'
@@ -26,7 +28,9 @@ export type DeckInput = {
   now: number
   local: Record<string, SessionRow>
   remote: readonly RemoteRow[]
+  sessions?: readonly RemoteSession[]   // those of no role on the other machines
   round: readonly RoundEntry[]
+  waiting?: readonly Waiting[]          // what the supervision's tabs list as waiting on the operator
   chains: readonly { name: string; mtimeMs: number; text: string }[]
   prs: ReadonlyMap<string, string[]>    // store key of a local orchestrator → its pull requests in flight
   sleepingText: string
@@ -93,6 +97,13 @@ export function deckOf(input: DeckInput): Deck {
     const orchestrator = owner ? byTty.get(owner) : undefined
     ;(orchestrator ? orchestrator.agents : unattached).push(session(key, row))
   }
+  // One of no role on another machine, the operator's to talk to there: its machine says where.
+  for (const one of input.sessions ?? []) {
+    unattached.push({
+      key: `remote/${one.machine}/${one.id}`, name: one.name, tty: null, tmux: null, machine: one.machine, repo: one.repo,
+      context: contextOf(one, input.gate), waiting: null, updated_at: one.updated_at, usage: null,
+    })
+  }
 
   const open = input.round.filter(entry => entry.status === 'open' && entry.kind === 'operator')
   const coordinator = coordinatorRow ? session(coordinatorRow[0], coordinatorRow[1]) : null
@@ -114,6 +125,12 @@ export function deckOf(input: DeckInput): Deck {
       urgent: open.filter(entry => entry.urgent).length,
       oldest_since: open.map(entry => entry.since).sort()[0] ?? null,
     },
+    ...(input.waiting === undefined ? {} : {
+      for_you: input.waiting.map(one => ({
+        kind: one.kind, what: one.what, detail: one.detail ?? null, blocks: one.blocks, since: one.since,
+        tab: one.tab, machine: one.machine, url: one.link?.href ?? null, answerable: one.answerable === true,
+      })),
+    }),
     usage_totals: totalsOf(listed.map(s => s.usage), starts, input.now),
     usage_basis: { currency: 'USD', prices: 'api-list-equivalent', timezone: USAGE_TIMEZONE },
   }

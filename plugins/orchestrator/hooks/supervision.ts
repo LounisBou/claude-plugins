@@ -21,6 +21,7 @@
 // own transcript-window reader, while the figures
 // cross as a plain import (currentReading, no $ argument) and the name runs
 // over the walk's pure core with readers built here.
+import { readRemoteSessions, withRemoteSessions, REMOTE_SESSIONS_DIR, type RemoteSession } from './remote-session.ts'
 import { currentReading } from './gauge.ts'
 import { askerOf, readingOfAgent } from './review-close.ts'
 import { parseChain } from '../core/chain-entries.ts'
@@ -781,6 +782,19 @@ export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
 // files of the dead and the empty ones are removed as they are met — $.fs has
 // no remove, rm does — so the store does not grow with every session the
 // machine ever ran.
+/**
+ * Every session open here and on the other machines, read once: the one source of the supervision's tabs and of the deck.
+ * `rows` holds them all, those of the other machines with their `machine`.
+ */
+export type OpenSessions = { local: Record<string, SessionRow>; remote: RemoteRow[]; sessions: RemoteSession[]; rows: Record<string, SessionRow>; alive: StoreRead['alive'] }
+export async function readOpenSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<OpenSessions> {
+  const { rows: local, alive } = await readStore($)
+  const remote = await readRemoteRows($)
+  const now = Date.now()
+  const sessions = await readRemoteSessions($, now)
+  return { local, remote, sessions, alive, rows: withRemoteSessions(withRemoteWorkers(withRemote(local, remote, now, REMOTE_STALE_AFTER_MS), remote), sessions) }
+}
+
 export async function readSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<Record<string, SessionRow>> {
   return (await readStore($)).rows
 }
@@ -2477,7 +2491,7 @@ let shownPane: PaneMemory = freshPane()
 // directories below, not every one the module writes in, are listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
-export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
+export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR, REMOTE_SESSIONS_DIR]
 export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promise<string[]> {
   const store = await storeOf($)
   const state = await dataDir($)
@@ -3149,21 +3163,18 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (coordinator && isMove && pane.reading && started - pane.reading.at < 2 * PANE_REFRESH_MS) {
         ({ blocks, fleet, owners, none, prose, asked, pending, failed, delivering, still, folds, away } = pane.reading.read)
       } else if (coordinator) {
-        const store = await readStore($)
-        const local = store.rows
-        const remote = await readRemoteRows($)
-        const merged = withRemoteWorkers(withRemote(local, remote, Date.now(), REMOTE_STALE_AFTER_MS), remote)
+        const { local, remote, rows: merged, alive } = await readOpenSessions($)
         // The workers a remote orchestrator's sender read, by its row's key: the agents its standstill lines name.
         const crews = new Map(remote.map(row => [remoteKey(row.name), workerViews(row)] as const))
-        // Every session of a role but the implementer agents, which are there while they wait on the operator
+        // Every session the deck lists but the implementer agents, which are there while they wait on the operator
         // (a permission dialog); the pane's own marked as itself.
-        const supervised = Object.entries(merged).filter(([, row]) => row.role !== null && (row.role !== 'worker' || row.waiting === 'operator'))
+        const supervised = Object.entries(merged).filter(([, row]) => (row.role === null ? Boolean(row.name) && Boolean(row.tty || row.machine) : row.role !== 'worker' || row.waiting === 'operator'))
         const ownKey = sessionKey(await $.session.id())
         blocks = paneRows(Object.fromEntries(supervised)).map(row => (row.key === ownKey ? { ...row, head: `${row.head} (${WORDS.self})` } : row))
         const home = (await $.env.get('HOME') ?? '').replace(/\/+$/, '')
         pane.gaps ??= new Set()
         fleet = new Map(await Promise.all((asking ? [] : supervised).map(async ([key, row]) => {
-          const read = await fleetOf($, row, home, store.alive, pane.gaps ?? new Set())
+          const read = await fleetOf($, row, home, alive, pane.gaps ?? new Set())
           // A remote row's sender read its agents: the wait it carries is the one of an orchestration that stands still.
           const lines = row.role !== 'orchestrator' ? null : read.views ? standstillLines(row, read.views) : row.machine ? standstillLines(row, crews.get(key) ?? []) : null
           if (lines !== null) still.set(key, lines)
@@ -3188,7 +3199,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         // One moved to a successor by its name alone is drawn while a live record of that name hosts it.
         // A replica of one asked on another machine, unless a live row of its asker's name was measured elsewhere (replicaDrawn).
         const allAsked = await readAsked($)
-        const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, store.alive, new Set(allAsked.map(entry => entry.id)))
+        const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, alive, new Set(allAsked.map(entry => entry.id)))
         const localAsked = allAsked.filter(entry => entry.origin !== undefined
           ? replicaDrawn(entry.sender, entry.origin.machine, merged)
           : sessionKey(entry.sender.session) in local || hostedAsked.has(entry.id))
@@ -4694,7 +4705,8 @@ async function withRemoteWorkersRead($: Host<'env' | 'fs'>, rows: readonly Remot
 // next change writes it.
 export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<void> {
   const state = await dataDir($)
-  const local = await readSessions($)
+  const open = await readOpenSessions($)
+  const { local, remote, sessions } = open
   const chainDir = `${state}/chains`
   const listed: readonly { name: string; kind: string; mtimeMs?: number }[] = await $.fs.list(chainDir).catch(() => [])
   const chains = []
@@ -4709,15 +4721,16 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   const asked: Asked[] = []
   const entries = await readRound($, text => {
     const entry = parseAsked(text)
-    if (entry && !entry.claimed) asked.push(entry)
+    if (entry) asked.push(entry)
   })
   const now = Date.now()
   const deck = deckOf({
     machine: await machineOf($), now, local, chains, prs,
-    remote: await readRemoteRows($),
+    remote, sessions,
     // The relay's entries and the questions asked with `ask`, each its own object in the round; one
     // his prompt claimed in its asker's tab is gone from the round, as the pane and the wake read it.
-    round: [...entries.map(read => read.entry), ...asked.map(askedAsEntry)],
+    round: [...entries.map(read => read.entry), ...asked.filter(entry => !entry.claimed).map(askedAsEntry)],
+    waiting: (await readWaiting($, { open, asked })).entries,
     sleepingText: String(await $.fs.read(`${await stateDir($)}/sleeping.json`).catch(() => '')),
     gate: await gateEnv($),
   })

@@ -4429,14 +4429,15 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
   expect(pane.fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Sessions', focus: true }])
 })
 
-test('another coordinator is listed without the mark, and an implementer agent or a row of no role is not listed', async () => {
+test('another coordinator is listed without the mark, a named session of no role too, and an implementer agent or an unnamed row is not', async () => {
   const pane = fleet({
     other: coordRow({ name: 'Coord: other', pid: '900', tty: '/dev/ttys002' }),
     g: fleetRow('Agent: belt', { role: 'worker' }),
     n: fleetRow('somebody', { role: null }),
+    u: fleetRow('nobody', { role: null, name: null }),
   }, {})
   await pane.open()
-  expect(shown(await pane.draw()).filter(line => line.startsWith('●'))).toEqual(['● Coord: other · coordinator · plan 2 · 21% · 3m'])
+  expect(shown(await pane.draw()).filter(line => line.startsWith('●'))).toEqual(['● somebody · no role · plan 2 · 30% · 3m', '● Coord: other · coordinator · plan 2 · 21% · 3m'])
 })
 
 test('each role counts its own live agents: 2 reads 2 agents, none draws no count', async () => {

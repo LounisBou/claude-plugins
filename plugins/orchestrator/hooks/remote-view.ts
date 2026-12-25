@@ -22,6 +22,7 @@
 // checked the same way, machine-add.sh); a machine none proves is a logged line, never
 // a guess. The home servers of every machine the file maps are listed over ssh, so a view rests on
 // its server, not on a fresh row.
+import { TMUX_WINDOW } from './remote-session.ts'
 import { HOME_SHAPE, machineLabel, type RemoteRow } from './remote-row.ts'
 import { CHILD_CWD, logLine, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { updateOver, withLockOver } from '../core/store-io.ts'
@@ -726,6 +727,20 @@ export async function showView($: ViewHost, row: ViewHome, options: Pick<ViewsOp
     await $.clock.sleep(SHOWN_POLL_MS)
   }
   return { said }
+}
+
+/**
+ * The window of a session of no role made its home server's current one, so that the view shows it: the
+ * view attaches to the server's own session, which shows one window to all. A window that cannot be
+ * shown leaves the view as it is, in one log line.
+ */
+export async function showWindow($: ViewHost, home: ViewHome, tmux: string): Promise<void> {
+  const window = TMUX_WINDOW.exec(tmux)?.[1]
+  const machines = parseMachines(await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`).then(String, () => ''))
+  const dest = typeof machines === 'string' ? undefined : machines.get(home.machine.toLowerCase())
+  if (window === undefined || dest === undefined || home.home === undefined || !HOME_SHAPE.test(home.home)) return
+  const run = await $.process.run(readArgv(dest, `tmux -L ${home.home} select-window -t ${VIEW_SESSION}:${window}`), { timeoutMs: CHECK_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
+  if (run?.exitCode !== 0) await logLine($, 'views', `the window ${window} of ${home.name} on ${home.machine} was not selected (${run ? `exit ${run.exitCode}` : 'no answer'})`)
 }
 
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file

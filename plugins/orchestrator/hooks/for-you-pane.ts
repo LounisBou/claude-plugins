@@ -8,9 +8,9 @@
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
 // answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
-import { DIALOG_BLOCKS, hostsOf, readRemoteRows, readSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords } from './supervision.ts'
+import { DIALOG_BLOCKS, hostsOf, readOpenSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
-import { askedAsEntry, askedGroups, readAsked } from './question.ts'
+import { askedAsEntry, askedGroups, readAsked, type Asked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
 import { parsePrFile } from './pr-file-format.ts'
@@ -18,7 +18,7 @@ import { prFilePath } from '../core/pr-file.ts'
 import { when } from './op-question-pane.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
-import { REMOTE_STALE_AFTER_MS, replicaDrawn, withRemote, withRemoteWorkers } from './remote-row.ts'
+import { replicaDrawn } from './remote-row.ts'
 import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
@@ -83,8 +83,11 @@ export const cardsWindow = ownWindow('cards', 'top')
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-/** Everything that waits on him now, the oldest first, with the other machines and the sources not read. */
-export async function readWaiting($: Held): Promise<ForYou> {
+/**
+ * Everything that waits on him now, the oldest first, with the other machines and the sources not read. `known`: what the
+ * caller has just read of the store and of the round, never read twice.
+ */
+export async function readWaiting($: Held, known?: { open: OpenSessions; asked: readonly Asked[] }): Promise<ForYou> {
   const entries: Waiting[] = []
   const unread: string[] = []
   const machines = new Map<string, string>()
@@ -94,9 +97,7 @@ export async function readWaiting($: Held): Promise<ForYou> {
   }
   const root = await dataDir($)
   try {
-    const local = await readSessions($)
-    const remote = await readRemoteRows($)
-    const rows = withRemoteWorkers(withRemote(local, remote, Date.now(), REMOTE_STALE_AFTER_MS), remote)
+    const { local, rows } = known?.open ?? await readOpenSessions($)
     const merges = new Map<string, Waiting>()
     // A session publishes its pull requests between its turns only: one the machine's file says ended waits on him no more.
     const prFile = await textOf($, prFilePath(root))
@@ -134,7 +135,7 @@ export async function readWaiting($: Held): Promise<ForYou> {
       }
     }
     // The coordinator's pane's rule, read only: its asker has a row, or, moved to a successor, a record the host runs.
-    const open = (await readAsked($)).filter(asked => asked.status === 'open')
+    const open = (known?.asked ?? await readAsked($)).filter(asked => asked.status === 'open')
     const moved = open.filter(asked => asked.origin === undefined && asked.movedFrom !== undefined && !(sessionKey(asked.sender.session) in local))
     const ids = new Set(moved.map(asked => asked.id))
     const hosted = moved.length === 0 ? new Set<string>() : (await hostsOf($, moved.map(askedAsEntry), undefined, ids)).hosted
