@@ -56,7 +56,7 @@ import {
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
 import { newViewsMemory, openView, syncViews, type ViewHome } from './remote-view.ts'
 import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
-import { deckOf, deckText, deckIsNews, DECK_FILE, type Deck, type DeckUsage } from './deck.ts'
+import { deckOf, deckLists, deckText, deckIsNews, DECK_FILE, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
 import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
 import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
@@ -4736,7 +4736,6 @@ const USAGE_READ_MS = 60 * 1000
 // A transcript not found is looked for again after this long, never on every read: a session's
 // first hook can run before the host has written its transcript.
 export const TRANSCRIPT_RETRY_MS = 60 * 1000
-const USAGE_ROLES: ReadonlySet<string> = new Set(['coordinator', 'orchestrator', 'worker'])
 
 // Starts the read when none runs, and answers the running one: its promise never rejects. A
 // hook never awaits it; a test does, with its own clock.
@@ -4750,13 +4749,13 @@ export function refreshUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   return usageRead
 }
 
-// One read: the session's row says whether the deck lists it (its role); its transcript is
+// One read: the session's row says whether the deck lists it (deck.ts, deckLists); its transcript is
 // found once, and a miss is looked for again at most once per TRANSCRIPT_RETRY_MS, so a read
 // in between never lists the projects directory. True when the row was written.
 async function readOwnUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, clock: () => number): Promise<boolean> {
   const id = String(await $.session.id())
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(id)}`).catch(() => '')))
-  if (!row || !USAGE_ROLES.has(String(row.role))) return false
+  if (!row || !deckLists(row)) return false
   if (!ownBook || ownBook.id !== id) ownBook = { id, main: undefined, missedAt: 0, book: newBook() }
   const own = ownBook
   if (own.main === null && clock() - own.missedAt >= TRANSCRIPT_RETRY_MS) own.main = undefined
