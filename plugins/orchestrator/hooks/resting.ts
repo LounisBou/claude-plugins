@@ -165,6 +165,7 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
   const asking = await withOperator($, now)
   // `spawn --successor` moves a chain before its successor's row is written (ledger.ts handedChain, the same bound).
   const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
+  const sat = new Set(rows.flatMap(([, row]) => (row.tty ? [row.tty] : [])))
   const found: Resting[] = []
   for (const [session, row] of rows) {
     if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty) || asking.has(`sessions/${session}`)) continue
@@ -181,8 +182,9 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
     if (waiting === 'operator' || (!dated && waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) continue
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = row.role === null ? launcher : (owner === null ? undefined : orchestrators.get(owner)) ?? launcher
-    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
-    if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
+    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged. A chain a live
+    // session sits on is no successor's still to come: an auditor's launches write its chain, and it holds nothing.
+    if (held === undefined && chainOwnerTty(written, row.tty, tty => !sat.has(tty)) !== null) continue
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, chained: chains.some(chain => parseChain(chain.text).some(entry => entry.tty === row.tty && (tabOf(row) === null || entry.tab_id === tabOf(row)))), orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),

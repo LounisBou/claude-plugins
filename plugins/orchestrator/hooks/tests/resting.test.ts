@@ -1240,6 +1240,34 @@ test('a review session no live session holds ends itself on its own reading, wit
   expect(logs.at(-1)).toContain('Review: pti-default-alert-policie on /dev/ttys006 (session s-done) ends itself after 10 min at rest, no live session holds it')
 })
 
+/*
+ * Seen 2026-12-24 on IznoServer: « Work: source refused 2 » and « Work: off service state 2 », launched by « Audit:
+ * TorrentMate », ended themselves after 50 and 20 min with nothing of their own running. An auditor holds nothing, so
+ * nobody held them, and each launch of the auditor wrote its chain anew less than five minutes before one of their
+ * readings: seven readings out of seven. A chain just written holds a session for a successor that has no row yet, and
+ * the auditor's row is there. Mutation: `tty => !sat.has(tty)` removed from restingSessions: the first is kept.
+ */
+test('a session launched by an auditor ends itself at its ten minutes though the auditor\'s chain was just written, one handed to a successor with no row yet is still kept', async () => {
+  const made = world()
+  const row = `${DATA}/store/sessions/s-other`
+  made.files.set(row, JSON.stringify({ ...JSON.parse(made.files.get(row)!) as object, role: 'auditor', name: 'Audit: payments' }))
+  made.written.set(`${DATA}/chains/ttys003.jsonl`, NOW)
+  const { dollar, commands, logs } = resting(made, 's-theirs', '504', 'Work: theirs')
+  const due = await ownRest(dollar, [], NOW)
+  expect(due.kind).toBe('ends')
+  if (due.kind !== 'ends') return
+  await endOwn(dollar, due.one, NOW)
+  expect(commands).toEqual(['exit'])
+  expect(logs.at(-1)).toContain('Work: theirs on /dev/ttys004 (session s-theirs) ends itself after 10 min at rest, no live session holds it')
+  // The succession: the chain that names it moved under a tty no row sits on yet.
+  const handed = resting(world(), 's-mine', '502', 'Work: mine')
+  handed.written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+  handed.files.set(`${DATA}/chains/ttys050.jsonl`, handed.files.get(`${DATA}/chains/ttys001.jsonl`)!)
+  handed.files.delete(`${DATA}/chains/ttys001.jsonl`)
+  expect((await ownRest(handed.dollar, [], NOW)).kind).toBe('kept')
+  expect((await ownRest(handed.dollar, [], NOW + HANDED_MS)).kind).toBe('ends')
+})
+
 test('what keeps a launched session open: a turn, a rest short of the bound, the operator\'s answer, a resident\'s place, a role that waits', async () => {
   const kind = async (id: string, pid: string, name: string, change: (made: ReturnType<typeof world>) => void = () => undefined, inFlight: readonly string[] | null = []) => {
     const made = world()
