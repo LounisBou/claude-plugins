@@ -161,6 +161,7 @@ hooks/host.ts                        the part of the host's API the strict hooks
 hooks/register.ts                    the hooks module's entry point: mounts the domains, the gauge before the store that reads its figure
 hooks/gauge-core.ts                  the measurement rules, pure: the double gate, the measure file, when a newer installed commit is acted on (the plugins reloaded at the turn's end, the home servers reloaded)
 hooks/coordinator-record.ts            re-registers a resumed coordinator's record on its own pid and tty, when the record names it
+hooks/deck-beat.ts                   writes the machine's deck again about once a minute while every session rests
 hooks/gate-recheck.ts                re-runs github's Ready gate on a pull request an open question names
 hooks/resume.ts                      relaunches a keeper's turn dead on the connection, one pending at a time, further apart while turns keep dying
 hooks/gauge.ts                       measures the context into one file per session, and announces model drift

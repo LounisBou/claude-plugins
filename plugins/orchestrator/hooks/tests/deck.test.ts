@@ -10,6 +10,7 @@ import type { RemoteRow } from '../remote-row.ts'
 import type { RoundEntry } from '../round.ts'
 import { periodStarts } from '../usage.ts'
 import { logLineOf, lockRun, ownerRun } from './fakes.ts'
+import { beatDeck, register as registerBeat, DECK_BEAT_MS } from '../deck-beat.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun, ProcessRunResult } from '../../core/host.ts'
 import { GOLDEN_DECK } from './golden-deck.ts'
@@ -425,6 +426,37 @@ test('writeDeck writes deck.json in one rename, with the store, the remote rows 
   expect(deck.orchestrators[0]?.agents.map(a => a.name)).toEqual(['Agent: one'])
   expect(deck.round.open).toBe(1)
   expect([...fx.files.keys()].some(k => k.includes('.tmp-'))).toBe(false)
+})
+
+test('a beat writes the deck a minute old or missing, and leaves a younger one', async () => {
+  const fx = fake()
+  let now = 1 + DECK_REFRESH_MS
+  fx.dollar.clock.now = async () => now
+  expect(await beatDeck(fx.dollar)).toBe(true)
+  expect(fx.renames).toEqual([DECK])
+  // The fake dates every file at 1 ms.
+  now = DECK_REFRESH_MS
+  expect(await beatDeck(fx.dollar)).toBe(false)
+  expect(fx.renames).toEqual([DECK])
+})
+
+test('a session start arms one beat, a second start replacing it, and the beat writes with no turn under way', async () => {
+  const start = hooksOn(capture<Host<Noun>>(registerBeat), 'session.start').at(-1)!.handler
+  const fx = fake()
+  const beats: { ms: number; run: () => void; cancelled: boolean }[] = []
+  fx.dollar.clock.now = async () => 1 + DECK_REFRESH_MS
+  fx.dollar.clock.every = (ms: number, run: () => void) => {
+    const beat = { ms, run, cancelled: false }
+    beats.push(beat)
+    return { cancel: () => { beat.cancelled = true } }
+  }
+  await start(fx.dollar, { cwd: '/work' }, async () => undefined)
+  await start(fx.dollar, { cwd: '/work' }, async () => undefined)
+  expect(beats.map(({ ms, cancelled }) => [ms, cancelled])).toEqual([[DECK_BEAT_MS, true], [DECK_BEAT_MS, false]])
+  expect(fx.renames).toEqual([])
+  beats[1]!.run()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(fx.renames).toEqual([DECK])
 })
 
 // A question asked with `ask` is its own object in the round, not a relay entry: the deck counts it
