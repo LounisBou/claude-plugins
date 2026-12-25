@@ -467,6 +467,31 @@
       ],
       "unknown": "refuse"
     },
+    "switch": {
+      "options": [
+        {
+          "flag": "--tty",
+          "dest": "tty",
+          "kind": "value"
+        },
+        {
+          "flag": "--expect-title",
+          "dest": "expect",
+          "kind": "value"
+        },
+        {
+          "flag": "--plan",
+          "dest": "plan",
+          "kind": "value"
+        },
+        {
+          "flag": "--trust",
+          "dest": "trust",
+          "kind": "flag"
+        }
+      ],
+      "unknown": "refuse"
+    },
     "words": {
       "options": [
         {

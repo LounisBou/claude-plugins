@@ -24,6 +24,7 @@ import collections
 import contextlib
 import datetime
 import errno
+import functools
 import glob
 import io
 import json
@@ -2946,8 +2947,8 @@ def home_of_window0(tty):
 
 
 _home_windows = {}
-# Whether this run is a close or a screen by a caller in no tmux (over ssh, a cron): the one
-# caller outside a home server that an agent's window of it is found for.
+# Whether this run is a close or a screen by a caller in no tmux (over ssh, a cron), the one
+# caller outside a home server that an agent's window of it is found for: set once, by `main`.
 FROM_NO_TMUX = False
 
 
@@ -8014,10 +8015,8 @@ def cmd_screen(args):
     means reading what it is stopped on. The typed-command era read this through a
     scripting bridge; dropping that bridge dropped the reading with it, and the round that
     followed spent its sessions parked on a question nobody could see."""
-    global FROM_NO_TMUX
     if not args.tty:
         die("screen: --tty is required")
-    FROM_NO_TMUX = not tmux_owner()
 
     term, tty = terminal_for(args.tty), args.tty
     if term is ITERM:
@@ -9508,13 +9507,12 @@ def close_watch(host_tty, expect):
 
 
 def cmd_close(args):
-    global CLOSE_PROVED, FROM_NO_TMUX
+    global CLOSE_PROVED
     if args.bench or args.socket:
         close_bench(args)
         return
     if not args.tty:
         die("close: --tty is required")
-    FROM_NO_TMUX = not tmux_owner()
     # A title given empty, an unset variable's, would match every tab and close whatever
     # holds the tty now.
     if args.expect is not None and not args.expect.strip():
@@ -9585,6 +9583,12 @@ def cmd_close(args):
         guarded = bool(host_clis_on(host_tty, strict=True))
     except Exception:
         guarded = True
+    # An agent's window found from no tmux is closed by its name, as a rotation closes a window.
+    if FROM_NO_TMUX and not args.expect and home_window_home(args.tty)[0] \
+            and not home_window_home(args.tty)[1]:
+        name = terminal_for(args.tty).window_of(args.tty, "close").name
+        if stable_title(name):
+            die(title_required("close", args.tty, name, "closed"))
     # A window's own refusals (window 0, its name, another session's window) come before the
     # wait: a close they refuse waits for nothing, and reads no stranger's prompt.
     if guarded and not socket and isinstance(terminal_for(host_tty), TmuxTerminal):
@@ -9817,6 +9821,13 @@ def write_cost(spent):
               % (spent[1], spent[0], exc), file=sys.stderr)
 
 
+def title_required(what, tty, name, left):
+    """The refusal of a window of a home session named by its tty alone, which another agent may
+    hold by the time the command runs: its name, fixed at its making, tells it from a stranger."""
+    return ("%s: refused: --expect-title is required for a window of a home session: give the name "
+            "`list` printed for %s (the window is named '%s'); nothing was %s" % (what, tty, name, left))
+
+
 def no_session(what, tty):
     """The refusal of a tty with no session behind it. A rotation's names the way out: its old
     worker is gone, and the fresh one is spawned by brief.sh rotation, not by the rotation."""
@@ -9924,9 +9935,7 @@ def cmd_rotate(args):
     # iTerm tab's title is rewritten by a working host, so a tab goes without and is said.
     if not args.expect:
         if window and stable_title(title or ""):
-            die("rotate: refused: --expect-title is required for a window of a home session: "
-                "give the name `list` printed for %s (the window is named '%s'); nothing was "
-                "spawned" % (args.old_tty, title or ""))
+            die(title_required("rotate", args.old_tty, title or "", "spawned"))
         if not DRY_RUN:
             print("rotate: warning: no --expect-title: the session on %s is told from "
                   "another's by its id alone" % args.old_tty, file=sys.stderr)
@@ -10739,10 +10748,12 @@ def organization_of_transcript(path):
     return found
 
 
+@functools.lru_cache(maxsize=None)
 def stored_login_organization(config):
     """The organization of the login the host itself holds for configuration directory `config`
     ("" is plan 1's, the home's): `storedLoginOrganizationUuid` of its `auth status`, which reads the
-    stored credential the host checks a session against, or None when it says none."""
+    stored credential the host checks a session against, or None when it says none. Asked once a
+    command for a directory: a second or more each time."""
     env = dict(os.environ)
     if config:
         env["CLAUDE_CONFIG_DIR"] = config
@@ -10843,14 +10854,14 @@ def move_session_owner(session_id, config, write=True):
     if write:
         record = {"type": "session-owner", "accountUuid": target[0], "organizationUuid": target[1],
                   "via": "login", "sessionId": session_id}
-        with open(path, "rb+") as fh:
+        # Appended: the host of a live session writes the same file.
+        with open(path, "ab+") as fh:
             size = fh.seek(0, os.SEEK_END)
             if size:
                 fh.seek(size - 1)
                 lead = b"" if fh.read(1) == b"\n" else b"\n"
             else:
                 lead = b""
-            fh.seek(0, os.SEEK_END)
             fh.write(lead + json.dumps(record).encode() + b"\n")
     return plan
 
@@ -11063,6 +11074,12 @@ def cmd_resume_line(args):
     iterm_restart.resume_line(sys.modules[__name__], args.pid)
 
 
+def cmd_switch(args):
+    """The move of a session to the other plan's account, in its pane, which is iterm_restart.py's."""
+    import iterm_restart
+    iterm_restart.switch(sys.modules[__name__], args)
+
+
 COMMANDS = {
     "list": cmd_list, "spawn": cmd_spawn, "verify": cmd_verify, "close": cmd_close,
     "move": cmd_move, "rotate": cmd_rotate,
@@ -11070,7 +11087,7 @@ COMMANDS = {
     "home": cmd_home, "home-release": cmd_home_release, "takeover": cmd_takeover,
     "home-watch": cmd_home_watch, "pair": cmd_pair, "bench-open": cmd_bench_open,
     "home-reload": cmd_home_reload, "restart": cmd_restart, "resume-line": cmd_resume_line,
-    "words": cmd_words,
+    "words": cmd_words, "switch": cmd_switch,
 }
 
 
@@ -11086,9 +11103,11 @@ def main():
     if not isinstance(request, dict) or request.get("version") != LAUNCHER_ARGS["version"]:
         die("the launcher's request is not of version %s of its argument set"
             % LAUNCHER_ARGS["version"])
+    global FROM_NO_TMUX
     command = request.get("command")
     if command not in COMMANDS:
         die(LAUNCHER_ARGS["usage"])
+    FROM_NO_TMUX = command in ("close", "screen") and not tmux_owner()
     if "words" in request:
         COMMANDS[command](request["words"])
     else:
