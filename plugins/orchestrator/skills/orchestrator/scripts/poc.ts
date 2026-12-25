@@ -787,8 +787,8 @@ async function publish(args: Args, deps: Deps): Promise<void> {
     if (first.checkout !== variant.checkout) await git(deps, variant.checkout, ['fetch', '-q', first.checkout, 'HEAD'])
     const under = servedId(set.name, first.id)
     if (base === undefined) reasons.push(`${served} is built on ${under}: publish ${under} first`)
-    // The same commit is the same code: a checkout shared with A, still on what A serves, would publish A again as B.
-    else if (base === checkoutHead) reasons.push(`${served} would serve the code of ${under}: ${variant.checkout} stands on ${short(base)}, the commit ${under} serves; check out ${served}'s own commit there, then publish again`)
+    // The same commit is the same code: a checkout shared with A, still on what A serves, or one on the head of A's, would publish A again as B.
+    else if (base === checkoutHead) reasons.push(`${served} would serve the code of ${under}: ${variant.checkout} stands on ${short(base)}, the commit of ${under}; check out ${served}'s own commit there, then publish again`)
     else if (!(await contains(deps, variant.checkout, base))) reasons.push(`${under} (${short(base)}) is not an ancestor of ${served} (${short(checkoutHead)}): merge ${under} into ${served} first`)
   }
   if (reasons.length > 0) throw new Refused(reasons)
