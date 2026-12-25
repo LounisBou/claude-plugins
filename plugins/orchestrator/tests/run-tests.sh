@@ -3401,7 +3401,8 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
     "print('\u2500' * 40 + '\n\u276f\u00a0\n' + '\u2500' * 40, flush=True)" "time.sleep($AIHMARK)" > "$SWSLOW"
   printf '%s\n' '#!/usr/bin/env python3' 'import json, os, sys, time' \
     'config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")' \
-    'words = sys.argv[1:]' 'if words[:1] == ["auth"]:' '    sys.exit(1)' \
+    'words = sys.argv[1:]' 'state = os.environ.get("ORCHESTRATOR_STATE_DIR", "")' 'if words[:1] == ["auth"]:' \
+    '    open(os.path.join(state, "sw-auth.log"), "a").write("after\n" if os.path.isdir(os.path.join(state, "prompts")) else "before\n")' '    sys.exit(1)' \
     'after = lambda flag: next((b for a, b in zip(words, words[1:]) if a == flag), "")' \
     'host = os.environ.get("ORCHESTRATOR_SW_HOST")' 'if host == "leaves":' '    sys.exit("No conversation found with session ID: " + after("--resume"))' \
     'os.makedirs(os.path.join(config, "sessions"), exist_ok=True)' \
@@ -3420,7 +3421,7 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   SWCHAINS=$(sw_env "$py" -c "import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts'); import iterm_agent as m; print(m.CHAINS_DIR)")
   sw_reset() { # <the session's box> <its status>: window 0 an orchestrator, the session it launched on plan 1, and an agent of that session
     swsrv kill-server 2>/dev/null
-    rm -rf "$SWHOME/.claude/sessions" "$SWHOME/.claude-bis/sessions" "$SWCHAINS" "$SWSTATE/prompts"; mkdir -p "$SWHOME/.claude/sessions" "$SWCHAINS"
+    rm -rf "$SWHOME/.claude/sessions" "$SWHOME/.claude-bis/sessions" "$SWCHAINS" "$SWSTATE/prompts" "$SWSTATE/sw-auth.log"; mkdir -p "$SWHOME/.claude/sessions" "$SWCHAINS"
     printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"},"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$SWWORKED" > "$SWHOME/.claude.json"
     printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SWHOME/.claude-bis/.claude.json"
     swsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: x' "$py $AIHBOX"
@@ -3455,6 +3456,10 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
     "$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)|$(jq -r --arg d "$SWWORKED" '.projects[$d].hasTrustDialogAccepted' "$SWHOME/.claude-bis/.claude.json")"
   check "the chain of its launcher names its new tty, and its own chain follows it there" "$SWNEW|$SW2" \
     "$(jq -r .tty "$SWCHAINS/${SW0##*/}.jsonl")|$(jq -r .tty "$SWCHAINS/${SWNEW##*/}.jsonl" 2>/dev/null)"
+  # Its script is written just before the turn is read again: a second of `auth status` past it is a turn
+  # that starts unseen and is killed.
+  check "the account's login is asked before the session's script is written, never between the turn read again and the respawn" \
+    "before" "$(sort -u "$SWSTATE/sw-auth.log" | nl_join)"
   SWSAYS="refused: the window on .* is named 'Fable: s', which does not contain 'Fable: other'"
   check "a switch refuses a title the window does not bear" "1|1|untouched" "$(sw_refused "$AIHBOX" idle 'Fable: other' 2)"
   SWSAYS="refused: the session on .* is in a turn"
@@ -3507,6 +3512,10 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   sw_env ORCHESTRATOR_SPAWN_TIMEOUT=3 ORCHESTRATOR_HOST_ENV='["ORCHESTRATOR_SW_HOST=copy"]' bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
   check "a host back as another session at a prompt, the old one still leaving, is no switch" "1|1|alive" \
     "$SWRC|$(grep -c '^ERROR: switch: session s-sw did not come up at its prompt' "$WORK/sw.out")|$(kill -0 "$SWPID" 2>/dev/null && echo alive)"
+  sw_reset "$SWSLOW" idle; ln -s "$SWHOME/.claude/sessions" "$SWHOME/.claude-bis/sessions"
+  sw_env ORCHESTRATOR_SPAWN_TIMEOUT=3 bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "and the session back at its prompt is switched, the old host still leaving past the bound" "0|1|alive" \
+    "$SWRC|$(grep -c '^switched Fable: s to plan 2 on ' "$WORK/sw.out")|$(kill -0 "$SWPID" 2>/dev/null && echo alive)"
   rm -f "$SWHOME/.claude-bis/sessions"
   # Window 0, an orchestrator with a worker of its own: its chain follows it.
   sw_reset "$AIHBOX" idle; SWBEFORE="$(sw_of 0 window_id) $(sw_of 0 pane_id)"

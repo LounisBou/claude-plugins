@@ -313,10 +313,12 @@ def switch(launcher, args):
         ia.chain_repoint_tab(tab, tab, new)
 
     def resumed():
-        # The same session, registered by the process this pane now runs, at a prompt of its own.
+        # The same session, registered by the process this pane now runs or one below it, at a prompt
+        # of its own: the record of the old host, slow to leave, is another process's.
         with ia.on_plan(target), contextlib.suppress(Exception):
-            found = ia.session_record(sid)[0]
-            return (pane_says("display-message", "-p", "#{pane_pid}").strip() in [found, *ancestors(processes(), found)]
+            top, table = pane_says("display-message", "-p", "#{pane_pid}").strip(), processes()
+            return (any((ia.host_registry(p) or {}).get("sessionId") == sid
+                        for p in table if top in [p, *ancestors(table, p)])
                     and ia.prompt_text(lambda: term.prompt_lines(new)) is not None)
         return False
     if not (new and until(resumed, ia.SPAWN_TIMEOUT)):

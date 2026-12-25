@@ -24,6 +24,7 @@ import collections
 import contextlib
 import datetime
 import errno
+import functools
 import glob
 import io
 import json
@@ -10747,10 +10748,12 @@ def organization_of_transcript(path):
     return found
 
 
+@functools.lru_cache(maxsize=None)
 def stored_login_organization(config):
     """The organization of the login the host itself holds for configuration directory `config`
     ("" is plan 1's, the home's): `storedLoginOrganizationUuid` of its `auth status`, which reads the
-    stored credential the host checks a session against, or None when it says none."""
+    stored credential the host checks a session against, or None when it says none. Asked once a
+    command for a directory: a second or more each time."""
     env = dict(os.environ)
     if config:
         env["CLAUDE_CONFIG_DIR"] = config
