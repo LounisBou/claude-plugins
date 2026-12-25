@@ -34,7 +34,7 @@ CUT = " […] "
 FENCE = re.compile(r"```.*?```", re.S)
 COMMAND_NAME = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>")
 COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
-# The origins that are not the operator's own typing.
+# The origin of the operator's own typing.
 OPERATOR_ORIGIN = "human"
 
 

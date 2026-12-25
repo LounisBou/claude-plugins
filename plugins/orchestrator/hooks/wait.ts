@@ -353,7 +353,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         },
       })
     } catch (err) {
-      // A start never fails on the tool: the last line still declares the wait.
+      // A start never fails on the tool.
       await logLine($, 'wait', `${WAIT_TOOL} not registered: ${messageOf(err)}`)
     }
     await restoreWait($, declarations).catch((err: unknown) => logLine($, 'wait', `the wait not taken back: ${messageOf(err)}`))

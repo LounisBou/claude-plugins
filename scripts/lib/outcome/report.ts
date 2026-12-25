@@ -4,7 +4,7 @@ import { ARMS, type Arm } from './cases.ts'
 import type { ArmResult, Report } from './harness.ts'
 
 export interface Totals {
-  /** Arms that ran and were graded (any status but not-started and not-graded). */
+  /** Arms of any status but not-started and not-graded, a cancelled one among them. */
   readonly ran: number
   /** Arms that ran but were not graded. */
   readonly notGraded: number

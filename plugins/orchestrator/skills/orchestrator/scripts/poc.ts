@@ -43,7 +43,7 @@
 // - sweep: kills the processes the project's `preview.json` names (`sweep`, `pgrep -f` patterns).
 //
 // `preview.sh` is the preview plugin's (`ORCHESTRATOR_POC_PREVIEW` names another one), its project
-// configuration `<first checkout>/.claude/preview.json`. Pull requests are read through the github
+// configuration `<first checkout>/.claude/preview.json` (each variant's own checkout's for a revert and for `close`). Pull requests are read through the github
 // plugin's engine. Exit 0 done, 1 refused or failed (one `ERROR:` line per reason on stderr), 2 usage.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'

@@ -41,8 +41,6 @@ export const KEEPS_ON = 'His hold on this succession stands: you stay the orches
 // asked in the former shape, a blank before the colon, is taken written the current way.
 const SELF_ROLES: ReadonlySet<string> = new Set(['orchestrator', 'coordinator'])
 
-// The name as asked, or why it is refused: the refusal names the shape, so the
-// model's next call can be the right one.
 // The refusal a subagent's call gets: the session's name and its end are the main
 // loop's. A review subagent once renamed its own session; the env marker that keeps
 // the launcher's sessions out is the parent's, shared by every subagent it starts.
@@ -108,6 +106,8 @@ export const SKILL_KEPT = 'Not loaded: this skill is the work of a role, and thi
 /** The refusal of a role name the operator did not give. */
 export const NOT_GIVEN = 'This session keeps the name it has: it is given no role name.'
 
+// The name as asked, or why it is refused: the refusal names the shape, so the
+// model's next call can be the right one.
 export function checkName(raw: unknown): { name: string } | { refused: string } {
   const name = typeof raw === 'string' ? raw : ''
   const role = parseSessionName(name)?.role
@@ -384,8 +384,8 @@ export function register(on: On<Held>): void {
     }
     // An orchestrator the operator resumed outside its home session (its name is already Orch: …)
     // calls no rename: the end of its first turn that was not interrupted moves it, whatever the
-    // turn did. An interrupted turn moves nothing, so the next turn end tries; once tried, any
-    // answer of the launcher stands.
+    // turn did. An interrupted turn moves nothing, so the next turn end tries; once tried, the
+    // launcher's answer stands, a postponed move aside.
     // A move postponed on his prompt: tried again at each turn end until it is made or answered for good.
     else if (hold.retry !== null && hold.left === null && !ending) {
       const { name, prompt } = hold.retry
