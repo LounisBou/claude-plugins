@@ -10,7 +10,7 @@ import {
   PROVEN_FILE,
   LIST_EVERY_MS, candidatesFor, envLogins, listArgv, listedHomes, machinesText, namesMatch, probeArgv, sshAliases,
   MACHINES_FILE, VIEW_RETRY_MS, VIEW_RETRY_CAP_MS, checkArgv, launchScript, liveViews, localHomeTtys, openScript, newViewsMemory, parseMachines, planViews,
-  syncViews, openView, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
+  syncViews, openView, showView, tried, viewArgv, withMachine, viewCommand, wantedViews, type Backoff, type LiveView, type ViewsMemory,
   attachTryArgv, endsAtOnce, versionsApart, VIEW_OPENINGS, PROOF_WINDOW_MS, unproven, forProof,
   CLOSED_FILE, parseClosed, startRead, withClosed,
 } from '../remote-view.ts'
@@ -746,6 +746,42 @@ test('« open here » reopens a view he closed, and the next tick does not mark 
   expect(await openView(fx.dollar, row(), memory, { now: NOW })).toBe(`opened a view of ${SOCKET} (Orch: far) on IznoServer`)
   await syncViews(fx.dollar, [row()], memory, { now: NOW + 30000 })
   expect([opens(fx.runs).length, parseClosed(fx.files.get(CLOSED))]).toEqual([1, new Map()])
+})
+
+// The operator, 2026-12-25: a press on the Stream Deck shows a remote session, its view opened first where none is.
+test("a view shown answers its tab's terminal, opening it first only where none is live", async () => {
+  const path = `${STATE}/views/IznoServer-${SOCKET}.sh`
+  // The relay runs the ssh on a terminal of its own: the tab's is the shell's.
+  const live = fake({ live: [
+    `600 ttys050 1 /bin/sh ${path}`,
+    `601 ttys050 600 /usr/bin/python3 ${STATE}/views/relay.py ${viewArgv('izno', SOCKET).join(' ')}`,
+    `602 ttys099 601 ${viewArgv('izno', SOCKET).join(' ')}`,
+  ] })
+  expect(await showView(live.dollar, row(), { now: NOW })).toEqual({ tty: '/dev/ttys050' })
+  expect(opens(live.runs)).toEqual([])
+  const closed = fake({ opensShow: true, live: [localTab], versions: started(1000) })
+  closed.files.set(CLOSED, withClosed(undefined, `iznoserver|${SOCKET}`, '1000')!)
+  expect(await showView(closed.dollar, row(), { now: NOW })).toEqual({ tty: '/dev/ttys050' })
+  expect([opens(closed.runs).length, parseClosed(closed.files.get(CLOSED))]).toEqual([1, new Map()])
+})
+
+test("a view shown from outside a session keeps the relay's configuration the coordinator wrote", async () => {
+  const fx = fake({ opensShow: true, live: [localTab], tools: '/usr/bin/tmux\n/usr/bin/claude\n' })
+  fx.files.set('/plugins/orch-root/hooks/voice_view.py', 'new')
+  const kept = [`${STATE}/views/voice_view.py`, `${STATE}/views/voice.json`] as const
+  for (const path of kept) fx.files.set(path, 'written by the coordinator')
+  await showView(fx.dollar, row(), { now: NOW })
+  expect(kept.map(path => fx.files.get(path))).toEqual(['written by the coordinator', 'written by the coordinator'])
+  expect(fx.files.get(`${STATE}/views/IznoServer-${SOCKET}.sh`)).toContain('voice.json')
+})
+
+test('a view that cannot be shown says why', async () => {
+  const far = fake({ unreachable: new Set(['izno']) })
+  expect(await showView(far.dollar, row(), { now: NOW })).toEqual({ said: `IznoServer could not be reached for ${SOCKET} (exit 255): tried again later` })
+  const unmapped = fake({}, machines({}))
+  expect(await showView(unmapped.dollar, row(), { now: NOW })).toEqual({ said: `the machine IznoServer of Orch: far is not in ${FILE}: no view of it is opened` })
+  const blind = fake({ psFails: true })
+  expect(await showView(blind.dollar, row(), { now: NOW })).toEqual({ said: 'the process table could not be read: no view is opened' })
 })
 
 test('the closed file keeps each close with its start, and refuses what is not one', () => {

@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import '../../../core/test-tmp.ts'
+import { remoteKey } from '../../../hooks/remote-row.ts'
+import { nodeHost } from './node-host.ts'
+import { main } from './view-show.ts'
+
+const NAME = 'Orch: far'
+const SOCKET = 'orch-0a0b0c0d'
+
+// A state directory holding the remote row `over` changes, its machine mapped, and a process table that shows `table`.
+async function show(args: readonly string[], options: { over?: Record<string, unknown>; table?: string } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
+  const root = mkdtempSync(join(tmpdir(), 'view-show-'))
+  const row = {
+    name: NAME, role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null,
+    updated_at: new Date().toISOString(), machine: 'mini', repo: null, prs: [], held: null, account: null, agents: null, home: SOCKET, ...options.over,
+  }
+  mkdirSync(join(root, 'store', 'remote-rows'), { recursive: true })
+  writeFileSync(join(root, 'store', remoteKey(NAME)), JSON.stringify(row))
+  writeFileSync(join(root, 'remote-machines.json'), JSON.stringify({ version: 1, machines: { mini: 'me@mini' } }))
+  const host = nodeHost(root, { HOME: root, ORCHESTRATOR_STATE_DIR: root, ORCHESTRATOR_MODULE_DIR: root })
+  const table = (options.table ?? '').replaceAll('<root>', root)
+  const $ = {
+    ...host,
+    clock: { ...host.clock, sleep: () => Promise.resolve() },
+    process: { run: (argv: readonly string[]) => Promise.resolve(argv[0] === 'ps' && table !== '' ? { exitCode: 0, stdout: table, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'none' }) },
+  }
+  const out: string[] = []
+  const err: string[] = []
+  const code = await main($, args, line => { out.push(line) }, line => { err.push(line) })
+  rmSync(root, { recursive: true, force: true })
+  return { code, out, err }
+}
+
+describe('view-show', () => {
+  it("prints the terminal of the tab that shows the orchestrator's view", async () => {
+    assert.deepEqual(await show([NAME], { table: `600 ttys018 1 /bin/sh <root>/views/mini-${SOCKET}.sh\n` }), { code: 0, out: ['/dev/ttys018'], err: [] })
+  })
+
+  it('says why a view cannot be shown', async () => {
+    assert.deepEqual(await show([NAME]), { code: 1, out: [], err: ['view-show: the process table could not be read: no view is opened'] })
+  })
+
+  it('refuses a name no remote row carries, and an orchestrator in no home server', async () => {
+    assert.deepEqual((await show(['Orch: other'])).err, ['view-show: no remote orchestrator is named Orch: other'])
+    const homeless = await show([NAME], { over: { home: undefined } })
+    assert.deepEqual([homeless.code, homeless.err], [1, [`view-show: ${NAME} runs in no home server of mini: it has no view`]])
+  })
+
+  it('refuses any other call than one name', async () => {
+    for (const args of [[], [NAME, 'more']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote orchestrator's name>"])
+  })
+})
