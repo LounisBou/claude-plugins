@@ -48,7 +48,7 @@
 // tagged 48 h ago or more, and the build cache unused as long, are removed where docker answers. A sweep given a workspaces root of its own touches neither store unless given
 // it too (ORCHESTRATOR_HOST_TMP, ORCHESTRATOR_DOCKER). A trial sandbox, `/private/tmp/orchestrator-XXXXXX` as
 // the trial scripts make them (ORCHESTRATOR_TRIAL_TMP names another area), goes once nothing in it was written
-// for 24 h and no live process has a file open in it, its working directory included; one `lsof` serves them all.
+// for 24 h, it holds no git repository and no live process has a file open in it, its working directory included; one `lsof` serves them all.
 //
 // Worktrees (`worktrees <repository>` units, first): for each repository one to three levels under ~/dev (ORCHESTRATOR_DEV_ROOT
 // gives another; none under a root of the caller's own), each worktree git registers outside the root, wherever it stands
@@ -1367,7 +1367,7 @@ export async function list(ctx: Context, argv: readonly string[] = []): Promise<
 
 /**
  * The ledger as it stands: one line per checkout it names, `<path> | <repo> | <branch> |
- * orchestrator <name> (live|gone) | agent <name> (live|gone) | <reason>`, then each checkout under
+ * orchestrator <name> (live|gone) | worker <name> (live|gone) | <reason>`, then each checkout under
  * the root it does not name (`<path> | no line: the next sweep adopts it`).
  */
 export async function ledger(ctx: Context, argv: readonly string[] = []): Promise<void> {
@@ -1883,7 +1883,7 @@ interface Cursor {
   readonly at: string
 }
 
-/** Where an item stands in a whole round, as the lists are built: by pass, then segment by segment, a source's '.claude' first. */
+/** Where an item stands in a whole round: by pass, then segment by segment, a source's '.claude' first. */
 function rank(at: string): string {
   const [pass = ''] = at.split(' ')
   return `${PASSES.indexOf(pass)}${at.slice(pass.length).replace('/.claude/', '/\0/').replaceAll('/', '\0')}`

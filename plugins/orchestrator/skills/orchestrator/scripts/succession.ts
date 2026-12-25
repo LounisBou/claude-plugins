@@ -898,7 +898,7 @@ export function projectSheet(goals: string | undefined, installed: string): stri
   return parts.join('; ')
 }
 
-/** The project a takeover names to `workspace.sh list`: the worktree's `origin` as `owner/name`, else the record's directory. */
+/** The project of a worktree: its `origin` as `owner/name`, else the record's directory. */
 export function projectOf(worktree: string, record: string): string {
   try {
     const url = execFileSync('git', ['-C', worktree, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()

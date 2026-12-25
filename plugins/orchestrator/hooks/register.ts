@@ -43,7 +43,7 @@ import type { Host, On, OnStream } from './host.ts'
 type Mod = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'tool' | 'command' | 'prompt' | 'clock' | 'settings' | 'state'>
 
 export function register(on: On<Mod>): void {
-  // The scaffold's own passthrough, now under the every-handler law the four
+  // The scaffold's own passthrough, now under the every-handler law the
   // domains below already carry: the net names what the bare handler cannot
   // catch itself, the start is let through, and the state dir says why. A
   // background session ends here, before anything else starts (background.ts).

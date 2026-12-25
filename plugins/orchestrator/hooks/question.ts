@@ -313,7 +313,7 @@ export async function readAsked($: Host<'env' | 'fs'>): Promise<Asked[]> {
 
 /**
  * The open questions a session asked with `ask`, each rewritten under its lock by `change` (null
- * leaves it): what its session's end and its hand-over do to them. Answers the objects written.
+ * leaves it): what its hand-over and a claim of one do to them. Answers the objects written.
  */
 async function changeOpenAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, session: string, change: (entry: Asked) => Asked | null): Promise<Asked[]> {
   return changeAsked($, entry => entry.sender.session === session, change)

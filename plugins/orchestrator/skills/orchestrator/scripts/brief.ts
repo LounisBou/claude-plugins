@@ -1,7 +1,7 @@
 // brief — the briefs printed from the state, never typed.
 //
-//   brief.sh phase --record <dispatch record> --row <id> --plan <phase file> --worktree <dir> --branch <b>
-//     --orchestrator "<name [ref]>" --out <path> [--base <ref>] [--spec <path>]
+//   brief.sh phase --record <dispatch record> --row <id> --worktree <dir> --branch <b>
+//     --orchestrator "<name [ref]>" --out <path> [--plan <phase file> [--phase "<heading>"]] [--base <ref>] [--spec <path>]
 //     [--report <path>] [--scope "<text>"] [--repo <owner/name>]
 //   brief.sh audit --subject <s> --repository <dir> --briefs <dir> --words "<his words>"
 //   brief.sh rotation --record <dispatch record> --row <id> --phase-brief <path> --worktree <dir> --orchestrator "<name [ref]>"
@@ -542,7 +542,7 @@ export function git(dir: string, args: readonly string[]): string | undefined {
 }
 
 /**
- * Fills the command's template and writes it (`phase`, `audit`) or prints it (the takeovers); returns
+ * Fills the command's template and writes it (`phase`, `rotation`, `audit`) or prints it (the takeovers); returns
  * the exit status. `templates` stands in for the plugin's files in a test.
  */
 export function main(argv: readonly string[], io: Io, deps: Deps, templates: Readonly<Record<Command, string>> = TEMPLATES, handshake: string = HANDSHAKE): number {

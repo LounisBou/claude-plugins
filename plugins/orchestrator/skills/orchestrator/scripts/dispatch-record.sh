@@ -75,8 +75,7 @@
 # whole once cost a birth 25,371 characters. A row (or a goal) the operator deferred stays open and carries
 # his ruling; the summary shows it as `deferred=` with that ruling, and `declare_wait` takes the
 # deferred wait `<n> items`, n the deferred rows and goals together, once every row and goal
-# still open is one. The record is JSON lines: appendable, greppable, and read back
-# with the `jq` the rest of this plugin already needs.
+# still open is one. The record is JSON lines: appendable and greppable.
 #
 # Why it exists: the routing rule says a tier drop that costs more than one round is
 # reverted for its class. Nothing measured that, so the rule could only be applied from

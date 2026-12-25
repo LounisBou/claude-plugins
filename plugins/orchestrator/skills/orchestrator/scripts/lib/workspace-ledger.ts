@@ -122,7 +122,7 @@ export interface WorkspaceEntry {
 
 export interface ClosedEntry extends WorkspaceEntry {
   readonly closed: string
-  /** `removed`, `pushed and removed`, `discarded`. */
+  /** `removed`, `pushed and removed`, `discarded`, or `gone` (a sweep found it missing). */
   readonly end: string
   /** The command or sweep that made the deletion: `close`, `sweep`, `delete` (a line of before this field has none). */
   readonly by?: string

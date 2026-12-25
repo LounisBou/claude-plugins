@@ -42,7 +42,7 @@ export function takeDrift(): string | null {
 }
 
 export function driftAnnouncement(model: string, previous: string): string {
-  // Verbatim from hooks/context-gate.sh:94 — the host can switch the answering
+  // The host can switch the answering
   // model under a session (a refusal, an outage) and no other surface shows it.
   return `MODEL DRIFT: this session now answers as ${model}; it answered as ${previous} until now. The host switched on its own (a refusal, an outage): say it to the operator in your next message; a succession does not repair it.`
 }
@@ -212,7 +212,7 @@ async function startBrief($: Host<'fs' | 'env'>): Promise<{ path: string; bytes:
 
 // The figures of a conversation that no longer has them: memory, and the measure
 // file when they were this session's — another session's (a /clear's predecessor)
-// was removed by its own end.
+// is left.
 async function forget($: Host<'env' | 'process' | 'ui'>, sessionId: string, mine = currentIn === sessionId): Promise<void> {
   current = null
   currentIn = null

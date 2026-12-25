@@ -21,6 +21,7 @@
 #                            any session writes>, module=<the hooks module's own files, measure/ among them>
 #   coordinator.sh sleep --name "Orch: <subject>" --brief <path> --dir <path> --model <id>
 #                        --effort <level> [--session <id>] [--config <dir>] [--machine <label>] [--pr "<repository>#<n> <branch>"]... [--checkout <path>]...
+#                        [--auditor "<name> | session <id> | dir <path>"]...
 #                            records a paused orchestrator as sleeping, once its tab is closed;
 #                            --machine: one of another machine, whose brief and directory are files
 #                            there, not checked here;
@@ -108,6 +109,7 @@
 #     | checkouts <path>, ... or none | brief <path> | model <id> | effort <level>, or none for a
 #     record a pause wrote before an effort was required (its wake passes neither)
 #     [ | session <id>]: the session the close of its home session read, which the wake resumes
+#     [ | config <dir>][ | machine <label>][ | auditor <name> session <id> dir <path>]...
 # round prints, for each entry whose status is open (and with --all, then for each answered one,
 # chosen in the coordinator's pane and sent to the asking orchestrator, then for each withdrawn one),
 # a line
@@ -139,7 +141,7 @@
 # followed by « — he typed: <his words> » when the prompt's words were kept (answer.typed)
 # and any other withdrawal on « withdrawn by <who> at <UTC time>: <why> »: every reason recorded
 # is printed, so the entry is closed with it.
-# round records the ids of the open entries it printed in <state>/round-listed.json (record_listed).
+# round records the ids of the open entries it printed in <state>/round-listed.json (recordListed).
 # An entry is closed with the hooks module's `settle` tool (hooks/question.ts), which writes the
 # answer and sends a question asked with `ask` its answer in the same call; the
 # close of a closing proposal sends nothing.
@@ -187,7 +189,7 @@
 # the open pull requests (the machine's pull request file `<state>/prs.json`, which the hooks
 # module refreshes in one forge call a minute for the whole machine; a GitHub repository it holds
 # no current reading of is unread), and the
-# remote rows (`store/remote-rows`, and the old `store/remote` for a name it lacks, under the module's
+# remote rows (`store/remote-rows`, under the module's
 # directory, MODULE below: one JSON row per file,
 # written by the hooks module as it receives them from orchestrators on other machines; read
 # here, never written).
@@ -199,7 +201,7 @@
 # lock is never broken automatically.
 #
 # The sleeping orchestrators: <state>/sleeping.json, an array of {"name","brief","dir","model",
-# "effort","slept","prs","checkouts"[,"session"][,"config"]}, "config" the configuration
+# "effort","slept","prs","checkouts"[,"session"][,"config"][,"machine"][,"auditors"]}, "config" the configuration
 # directory the orchestrator ran on (absent: plan 1) that a wake and a move run it on again,
 # written in one rename under the same lock as a
 # registration — sleep, wake-done and drop each take it — and kept apart from the

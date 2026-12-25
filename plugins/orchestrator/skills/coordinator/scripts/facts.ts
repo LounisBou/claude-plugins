@@ -686,7 +686,7 @@ export function remoteLine(row: Remote): string {
   return `remote ${row.name} | on ${row.machine} | updated ${row.updatedAt} | context ${row.tokens} (${row.percent}%) | repository ${row.repo === '' ? 'none' : row.repo} | prs ${prs} | ${wait}`
 }
 
-/** Each key's values, in the order met, for the keys met more than once. */
+/** Each key's values, in the order met. */
 function groupsOf<T>(items: readonly T[], key: (item: T) => string | undefined, value: (item: T) => string): Map<string, string[]> {
   const groups = new Map<string, string[]>()
   for (const item of items) {

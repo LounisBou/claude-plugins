@@ -104,7 +104,7 @@ function subcommandAt(args: readonly string[]): number | undefined {
 }
 
 // Whether the host started this session as a background one, by the variables its daemon sets
-// on every session it starts: the kind `bg`, and its job directory. Another kind is no background
+// on every session it starts: the kind `bg`, or its job directory. With neither it is no background
 // session: a session that still has its terminal is never ended.
 export function isBackgroundSession(kind: string | undefined, jobDir: string | undefined): boolean {
   return kind?.trim() === 'bg' || Boolean(jobDir?.trim())
@@ -259,7 +259,7 @@ export function twinLine(own: Seen | null, twins: readonly Seen[]): string {
   const head = `twin: ${own === null ? 'one session id runs in several live processes' : `another live process answers as ${name === null ? 'this conversation' : `"${name}"`}`}`
   const others = twins.map(describe).join('; ')
   const rest = own === null ? [...twins] : [own, ...twins]
-  // Only an idle process beside a busy one is named stale: two idle or two busy are the operator's to tell apart.
+  // An idle process beside a busy one is named stale, and of two idle ones the one idle the longest: two busy are the operator's to tell apart.
   const idle = rest.filter(r => r.status === 'idle')
   const stale = rest.length === 2 && idle.length === 1 ? idle[0]! : rest.length === 2 && idle.length === 2 ? [...rest].sort((a, b) => a.since - b.since)[0]! : null
   const verdict = stale === null ? 'Which one to end is the operator\'s word.' : `The stale one is pid ${stale.pid}${stale === own ? ' (this session)' : ''}; ending it is the operator's word, nothing is ended automatically.`
