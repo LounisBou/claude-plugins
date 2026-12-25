@@ -29,7 +29,7 @@ import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
 import { hostTasks, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
-import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
+import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type ProcessTable, type SessionRow, type WaitRecord } from './supervision.ts'
 import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
@@ -76,8 +76,10 @@ async function chainsOf($: Reads): Promise<{ name: string; mtimeMs: number; text
 }
 
 // The store's rows of the live sessions, by session id, read here and never through readSessions: that read takes a row
-// it cannot read for an empty one, and an orchestrator left out would make its sessions look held by nobody.
-async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> {
+// it cannot read for an empty one, and an orchestrator left out would make its sessions look held by nobody. `sat` is
+// given the ttys a session is proved to sit on: a row whose pid the listing shows running. A listing that failed keeps
+// every row and proves none, and a row with no pid is kept on its age alone.
+async function liveRows($: Reads, now: number, sat?: Set<string>): Promise<[string, SessionRow][]> {
   const dir = `${await storeOf($)}/sessions`
   const rows: [string, SessionRow][] = []
   for (const entry of await entriesOf($, dir)) {
@@ -87,7 +89,16 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
   }
   const argv = livePidsArgv(rows.map(([, row]) => String(row.pid ?? '')))
   const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : null
-  return rows.filter(([, row]) => !isStale(row, now, alive))
+  const live = rows.filter(([, row]) => !isStale(row, now, alive)).map(([session, row]): [string, SessionRow] => [session, row.tty ? row : { ...row, ...ttyListed(alive, row.pid) }])
+  if (alive !== null) for (const [, row] of live) if (row.pid && row.tty) sat?.add(row.tty)
+  return live
+}
+
+// The tty of a row that holds none: its pid's on the listing. A row written when its session's walk did not finish
+// holds the pid of the host's record and no tty (supervision.ts writeOwnRow), and a row with no tty is read by nothing.
+function ttyListed(alive: ProcessTable | null, pid: SessionRow['pid']): { tty?: string } {
+  const tty = pid ? alive?.get(String(pid))?.tty : null
+  return tty && /^[\w/]+$/.test(tty) ? { tty: `/dev/${tty}` } : {}
 }
 
 // The window a session runs in, as a chain's entry names the tab it launched; null out of a home session.
@@ -151,8 +162,9 @@ export function restSince(row: Pick<SessionRow, 'busy' | 'updated_at'>, hostSinc
  * line's deadline) unless `dated` asks for it, one spawned resident, and one a succession is handing over. Throws when
  * the rows or the chains cannot be read whole.
  */
-export async function restingSessions($: Reads, now: number, idleMs: number = REST_MS, dated = false): Promise<Resting[]> {
-  const rows = await liveRows($, now)
+export async function restingSessions($: Reads, now: number, idleMs: number = REST_MS, dated = false, left?: Map<string, string>): Promise<Resting[]> {
+  const sat = new Set<string>()
+  const rows = await liveRows($, now, sat)
   const chains = await chainsOf($)
   const resident = new Set(chains.flatMap(chain => parseChain(chain.text).filter(entry => entry.resident).map(entry => entry.tty)))
   const orchestrators = new Map<string, { session: string; name: string; at: string }>()
@@ -167,22 +179,42 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
   const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
   const found: Resting[] = []
   for (const [session, row] of rows) {
-    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty) || asking.has(`sessions/${session}`)) continue
+    // Why this one is left out, for the reading that asked.
+    const out = (why: string): void => void left?.set(session, why)
+    if ((row.role !== 'worker' && row.role !== null) || !row.name || !row.tty || !row.pid || resident.has(row.tty) || asking.has(`sessions/${session}`)) {
+      out(row.role !== 'worker' && row.role !== null ? `its role is ${row.role}` : !row.name ? 'its row holds no name' : !row.tty ? 'its row holds no tty' : !row.pid ? 'its row holds no pid'
+        : resident.has(row.tty) ? 'it was spawned resident' : 'a question is open between it and the operator')
+      continue
+    }
     const launcher = launched.get(`${tabOf(row)} ${row.tty}`)
     // A session of no role that none launched is the operator's own: never read.
-    if (row.role === null && launcher === undefined) continue
+    if (row.role === null && launcher === undefined) { out('of no role, and no live session of no role launched it'); continue }
     const record = hostRecordOf(await readOr($, `${row.config || await configDir($)}/sessions/${row.pid}.json`))
-    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy') continue
+    if (!record?.sessionId || sessionKey(record.sessionId) !== `sessions/${session}` || record.since === undefined || record.status === 'busy') {
+      out(!record?.sessionId ? `no host record of pid ${row.pid} read` : sessionKey(record.sessionId) !== `sessions/${session}` ? `the host's record of pid ${row.pid} names another session`
+        : record.since === undefined ? `the host's record of pid ${row.pid} dates no state` : 'its host is in a turn')
+      continue
+    }
     const since = restSince(row, record.since)
-    if (now - since < idleMs) continue
+    if (now - since < idleMs) { out(`at rest less than ${Math.round(idleMs / 60_000)} min`); continue }
     const wait = parseWaitRecord(await readOr($, `${store}/${waitKey(session)}`))
     const waiting = wait?.waiting ?? null
-    if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') continue
-    if (waiting === 'operator' || (!dated && waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) continue
+    if (record.status !== 'idle' && waiting !== 'waiting' && waiting !== 'delivered') { out('its host is not idle, and its wait is neither a delivery nor background work'); continue }
+    if (waiting === 'operator' || (!dated && waiting !== null && (untilOf(wait?.blocks ?? '') ?? waitDeadline(wait?.blocks ?? '') ?? 0) > now)) {
+      out(waiting === 'operator' ? 'it waits on the operator' : 'its wait carries a date still to come')
+      continue
+    }
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = row.role === null ? launcher : (owner === null ? undefined : orchestrators.get(owner)) ?? launcher
-    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged.
-    if (held === undefined && chainOwnerTty(written, row.tty) !== null) continue
+    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged. A chain a
+    // session is proved to sit on is no successor's still to come: an auditor's launches write its chain, and it holds
+    // nothing. A row not proved live (the listing failed, a row with no pid) proves no session there, and it stays held.
+    const handed = held === undefined ? chainOwnerTty(written, row.tty, tty => !sat.has(tty)) : null
+    if (handed !== null) {
+      out(rows.some(([, other]) => other.tty === handed) ? `a chain just written names it, and the session on ${handed} is not proved running (the process listing failed, or its row holds no pid)`
+        : 'a chain just written names it, for a successor whose row is not written yet')
+      continue
+    }
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null
     found.push({ session, name: row.name.replace(REFERENCED, '').trim(), tty: row.tty, since, waiting, blocks: wait?.blocks ?? null, chained: chains.some(chain => parseChain(chain.text).some(entry => entry.tty === row.tty && (tabOf(row) === null || entry.tab_id === tabOf(row)))), orchestrator: held ? { session: held.session, name: held.name } : null, ...(held !== undefined && held === launcher ? { launched: true as const } : {}),
@@ -321,18 +353,20 @@ export const inFlightOf = (value: unknown): readonly string[] | null => (Array.i
 /**
  * What this session's own rest asks at `now`: `ends`, launched and at rest REST_MS with nothing of its own running (`inFlight`,
  * what its last stop listed still running) and no question between it and the operator; `busy`, in a turn, whose end
- * reads again; else `kept`, read again later. A stop that listed nothing known (null: no stop seen since the session
+ * reads again; else `kept`, read again later, with what keeps it. A stop that listed nothing known (null: no stop seen since the session
  * started, or the turn was interrupted) keeps it until the next turn's end says. A wait's date holds nothing by itself: with nothing
  * running, what it waits for is another session's to bring.
  */
-export async function ownRest($: Reads & Host<'session'>, inFlight: readonly string[] | null, now: number): Promise<{ kind: 'ends'; one: Resting } | { kind: 'busy' | 'kept' }> {
+export async function ownRest($: Reads & Host<'session'>, inFlight: readonly string[] | null, now: number): Promise<{ kind: 'ends'; one: Resting } | { kind: 'busy' } | { kind: 'kept'; why: string }> {
   const self = await $.session.id()
-  const one = (await restingSessions($, now, REST_MS, true)).find(found => found.session === self)
+  const left = new Map<string, string>()
+  const one = (await restingSessions($, now, REST_MS, true, left)).find(found => found.session === self)
   if (one === undefined) {
     const me = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(self)}`))
-    return { kind: me?.pid && await hostBusy($, me.pid) ? 'busy' : 'kept' }
+    return me?.pid && await hostBusy($, me.pid) ? { kind: 'busy' } : { kind: 'kept', why: left.get(self) ?? 'no live row of its session' }
   }
-  return inFlight === null || inFlight.length > 0 ? { kind: 'kept' } : { kind: 'ends', one }
+  if (inFlight === null) return { kind: 'kept', why: 'what its last stop left running is not known' }
+  return inFlight.length > 0 ? { kind: 'kept', why: `still running at its last stop: ${inFlight.join(', ').slice(0, 200)}` } : { kind: 'ends', one }
 }
 
 /*
@@ -377,8 +411,8 @@ export async function endOwn($: Ending, one: Resting, now: number): Promise<bool
   return true
 }
 
-/** A launched session's own reading: the one timer armed. */
-type Own = { armed: object | null }
+/** A launched session's own reading: the one timer armed, and what kept the session open that its log already says. */
+type Own = { armed: object | null; said: Set<string> }
 
 // One timer: a reading that keeps the session arms the next, a turn's end arms it anew.
 function armOwn($: Ending, own: Own): void {
@@ -390,6 +424,11 @@ function armOwn($: Ending, own: Own): void {
     try {
       const now = Date.now()
       const due = await ownRest($, inFlightOf((await $.state.get(IN_FLIGHT))?.value), now)
+      // Each reason once a rest: a session kept open with no line was understood only by reading its machine.
+      if (due.kind === 'kept' && !own.said.has(due.why)) {
+        own.said.add(due.why)
+        await logLine($, 'resting', `session ${await $.session.id()} at rest is kept open, read again every ${REST_MS / 60_000} min: ${due.why}`)
+      }
       if (due.kind === 'kept' || (due.kind === 'ends' && !await endOwn($, due.one, now))) armOwn($, own)
     } catch (err) {
       await logLine($, 'resting', `own rest not read: ${messageOf(err)}`)
@@ -403,7 +442,9 @@ async function armLaunched($: Ending, own: Own): Promise<void> {
   try {
     if (!await $.env.get('ORCHESTRATOR_SPAWNED')) return
     const role = await sessionRole($, await $.session.id())
-    if (role === null || role === 'worker') armOwn($, own)
+    if (role !== null && role !== 'worker') return
+    own.said.clear()
+    armOwn($, own)
   } catch (err) {
     await logLine($, 'resting', `own rest not armed: ${messageOf(err)}`)
   }
@@ -501,7 +542,7 @@ async function armSupervisor($: Beating, memory: Arming): Promise<void> {
 
 export function register(on: On<Beating & Host<'state'>>, now: () => number = Date.now): void {
   const memory: Arming = { armed: null }
-  const own: Own = { armed: null }
+  const own: Own = { armed: null, said: new Set() }
   // What the stop lists still running is the turn's: a turn that starts forgets the last one's.
   on('turn.start', {}, async ($, e, next) => {
     if (!e.agentId) await $.state.set(IN_FLIGHT, null)

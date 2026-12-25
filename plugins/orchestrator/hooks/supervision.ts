@@ -1410,22 +1410,46 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
 }
 
 /*
- * The name the host's record of the session carries (`<config>/sessions/<pid>.json`, found by its id), read from files
- * alone, no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not
- * written yet. Null when no record names it.
+ * What the host's records of the session carry (`<config>/sessions/<pid>.json`, found by its id), read from files alone,
+ * no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not written
+ * yet. Its name, null when no record names it, and the pids of the records that carry the id, each the name of its
+ * file: a host that was killed leaves its record behind, and a session resumed runs in another process.
  */
-export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
+export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[] }> {
   const dir = `${await configDir($)}/sessions`
+  let name: string | null = null
+  const pids: string[] = []
   for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
     if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
     const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
-    if (record?.sessionId === sessionId && record.name !== null) return record.name
+    if (record?.sessionId !== sessionId) continue
+    name ??= record.name
+    const pid = entry.name.slice(0, -'.json'.length)
+    if (/^\d+$/.test(pid)) pids.push(pid)
   }
-  return null
+  return { name, pids }
+}
+
+/*
+ * The pid of the session's host among those its records name: the one whose process the listing shows running, when it
+ * is the only one. None when the listing failed, when none runs or when two do: a row with a pid is judged by it, and
+ * a pid that is not its host's has the store's read remove the row, with the questions its session asked, at every
+ * measure. A row with no pid keeps them, and is judged by its age.
+ */
+async function soleLivePid($: Host<'env' | 'process'>, pids: readonly string[]): Promise<string | null> {
+  const argv = livePidsArgv(pids)
+  const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: await sideReadBoundMs($), cwd: CHILD_CWD }).catch(() => null)) : null
+  const live = alive === null ? [] : pids.filter(pid => runsLive(alive, pid))
+  return live.length === 1 ? live[0]! : null
+}
+
+/** The name of that record alone. */
+export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
+  return (await recordedSelf($, sessionId)).name
 }
 
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
-// role, pid and tty as they were, a row holding no name taking the host record's), its window, configuration directory, chain owner and repository,
+// role, pid and tty as they were, a row holding no name or no pid taking the host record's), its window, configuration directory, chain owner and repository,
 // and, when a reading is given, its figures. Written at each measure, and at the first turn's start
 // of a session with no row yet (turnStartRow), so a session shows in the pane from its first turn.
 // Returns the walk, which the measure reads on.
@@ -1433,11 +1457,14 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The side reads run bounded: a walk that cannot answer in time is quietly no new name — the
   // figures still land, and the next measure names the row.
   const walked = await walkWithinBound($, sessionId)
-  const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))?.name ?? null
-  const recorded = !walked.late || held !== null ? null : await recordedName($, sessionId)
+  const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
+  // The record is read for what the row lacks: with neither pid nor tty, no reading of the rests lists its session.
+  const recorded = !walked.late || (held?.name && held.pid) ? null : await recordedSelf($, sessionId)
+  const named = held?.name ? null : recorded?.name ?? null
+  const hostPid = walked.pid || held?.pid || !recorded ? null : await soleLivePid($, recorded.pids)
   const first = await writeSession($, sessionId, {
-    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : recorded !== null ? { role: roleOf(recorded), name: recorded } : {}),
-    ...(walked.pid ? { pid: walked.pid } : {}),
+    ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : named !== null ? { role: roleOf(named), name: named } : {}),
+    ...(walked.pid ? { pid: walked.pid } : hostPid !== null ? { pid: hostPid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
     tmux: await windowAddress($),
     config: await configDir($),
