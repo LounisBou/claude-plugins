@@ -7,8 +7,8 @@
 //
 // Why the commands are hooked rather than registered: the engine registers a
 // module's commands under a bare name — letters, digits, `_` and `-`, no colon
-// — and refuses a built-in's name. The bare spellings of two of these three are
-// built-ins ("/status", "/agents"), so half of what this plugin wants to serve
+// — and refuses a built-in's name. The bare spelling of one of these is a
+// built-in ("/status"), so part of what this plugin wants to serve
 // cannot be registered at all, while the markdown commands already hold the
 // invocation spellings, the typeahead rows and the descriptions the person
 // knows. A command.run hook whose matcher names a command answers for the whole
