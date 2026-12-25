@@ -20,6 +20,11 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'pr
 const KEPT = 3
 const TEXT_CAP = 300
 
+// A fenced block that closes, from its opening line (three marks or more, alone on their line or under a list mark,
+// then a word naming the language) to the line that closes it (the same mark, as many or more, alone). A fence that
+// pairs with no such line opens nothing here.
+const CLOSED_BLOCK = /^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?((`|~)\2{2,})[^`\n]*$[\s\S]*?^[ \t]*\1\2*[ \t]*$/gm
+
 // The text with what is not the session's own words dropped: fenced code, headings, table and quoted lines, and
 // anything between quotes or backticks — a question of the operator's that the session quotes back is not its own.
 function ownWords(text: string): string {
@@ -112,7 +117,9 @@ const bareIds = (text: string, open: readonly Asked[]): string => open.reduce((b
  */
 export function proseQuestions(answer: string, asked: readonly string[] = [], own: readonly string[] = [], open: readonly Asked[] = []): string[] {
   const stored = new Set(asked.flatMap(questionsOf).map(letters))
-  const paragraphs = bareIds(answer, open).split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '')
+  // A fenced block that closes is taken out before the cut, a mark left where it stood: a blank line it holds cuts no
+  // paragraph. One that does not close is left to its paragraph, which `ownWords` reads to its end.
+  const paragraphs = bareIds(answer, open).replace(CLOSED_BLOCK, '…').split(/\n[ \t]*\n/).filter(paragraph => paragraph.trim() !== '')
   const found = [...paragraphs.slice(0, -1).flatMap(questionsOf).filter(sentence => HIM.test(sentence)), ...questionsOf(paragraphs.at(-1) ?? '')]
   return [...new Set(found)]
     .filter(sentence => !stored.has(letters(sentence)) && !own.some(ask => restates(sentence, ask)) && !open.some(one => recalls(sentence, one)))
