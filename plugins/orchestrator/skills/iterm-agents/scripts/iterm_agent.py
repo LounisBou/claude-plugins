@@ -1505,11 +1505,14 @@ def api_cookie():
     status, text = osascript_run('tell %s to request cookie and key for app named %s'
                                  % (auth._applescript_target(), as_quote(str(auth.get_script_name()))))
     parts = text.split(" ") if status == "ok" else []
-    if len(parts) != 2:
+    if status == "timeout":
         raise Unreachable(
-            "iTerm2 answered a version request but not the API's cookie request within %ds "
-            "(%s): it may be waiting for a consent on its own screen, which no ssh session sees"
-            % (PROBE_TIMEOUT, text if status == "error" else status))
+            "iTerm2 answered a version request but not the API's cookie request within %ds: it "
+            "may be waiting for a consent on its own screen, which no ssh session sees"
+            % PROBE_TIMEOUT)
+    if len(parts) != 2:
+        raise Unreachable("iTerm2 answered a version request and gave no cookie for its API (%s)"
+                          % (text or "an empty answer"))
     os.environ["ITERM2_COOKIE"], os.environ["ITERM2_KEY"] = parts
 
 
@@ -3602,17 +3605,18 @@ def tmux_refusal(done):
 
 def tmux_out(args, what):
     """What tmux printed for one call, or a death that says what it refused."""
+    asked = args[2] if args[0] == "-L" else args[0]
     try:
         done = tmux_call(args)
     except TmuxError as exc:
-        die("%s: tmux %s: %s" % (what, args[0], exc))
+        die("%s: tmux %s: %s" % (what, asked, exc))
     if done.returncode < 0:
         # Killed by a signal, the client says nothing of what the server did with the call.
         die("%s: the tmux client of %s was killed by %s, so whether tmux carried it out is not "
             "known: a window it was making may exist, and list shows it"
-            % (what, args[0], signal_name(-done.returncode)))
+            % (what, asked, signal_name(-done.returncode)))
     if done.returncode != 0:
-        die("%s: tmux refused %s: %s" % (what, args[0], tmux_refusal(done)))
+        die("%s: tmux refused %s: %s" % (what, asked, tmux_refusal(done)))
     return done.stdout
 
 
@@ -5386,11 +5390,11 @@ def keep_home(tty, socket, listed):
             refuse("tmux refused to kill window 0 (%s)" % tmux_refusal(done))
         if host:
             if not end_host(host[0], host[1], ttys[0], "close"):
-                refuse("%s still runs on %s" % (host[0], ttys[0]))
+                refuse("window 0 is closed and %s still runs on %s" % (host[0], ttys[0]))
         else:
             survivor = wait_gone(ttys[0])
             if survivor is not None:
-                refuse("%s still runs on %s" % (survivor, ttys[0]))
+                refuse("window 0 is closed and %s still runs on %s" % (survivor, ttys[0]))
     trace_home(socket, "window 0 of", "close", tty)
     # The client of the tab moves to a surviving agent window and does not exit by itself: the
     # tab is closed at once, which detaches it, and the server stays with its other owner.
@@ -5823,7 +5827,8 @@ def cmd_takeover(args):
     # left idle, comes before the kill, and the line says which was seen.
     print(await_handover(args.tty))
     sys.stdout.flush()
-    _, last_look = await_leave("takeover", args.tty, watched(lambda: captured(pred.pane)),
+    _, last_look = await_leave("takeover", args.tty,
+                               watched(lambda: captured(pred.pane, what="takeover")),
                                holder, window_banner(pred.window))
     tail = conversation_of(args.tty)
     if tail:
@@ -5837,7 +5842,7 @@ def cmd_takeover(args):
     own_owner = tmux_owner()
     pred_owner = ("tmux:%s:%s" % (os.environ.get("TMUX", "").split(",")[0], pred.pane)
                   if own_owner else "")
-    await_own_box("takeover", own, lambda: captured(mine.pane))
+    await_own_box("takeover", own, lambda: captured(mine.pane, what="takeover"))
     check_hold()
     last_look()
     term.kill(pred.window, "takeover")
@@ -7524,7 +7529,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         anchor = ""
     if anchor == "self":
         if not own and not DRY_RUN:
-            die("spawn: --right-of self: cannot resolve this session's own tty")
+            die("spawn: cannot resolve this session's own tty, the anchor of the new session")
         anchor = own or "self"
         if side == "right" and own and effect == "append":
             # After the orchestrator's LAST agent, not immediately after the orchestrator:
@@ -7612,7 +7617,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             print("prompt=%s" % brief_prompt)
             print("lint=%s" % lint_verdict)
         print("self=%s" % own)
-        print("anchor=%s" % ("self" if anchor == own else anchor))
+        print("anchor=%s" % ("self" if anchor and anchor == own else anchor))
         print("side=%s" % side)
         print("trust=%s" % trust_state)
         if owner_moved:
@@ -8112,7 +8117,7 @@ def close_made(made):
     closed = (made.get("terminal") or terminal()).close_made(made)
     if made.get("home"):
         # The home server goes with its tab: every window of it, the session in window 0.
-        watched = made.get("terminal") is not NO_TAB
+        watched = made.get("terminal") is not NO_TAB or bool(made.get("tab_tty"))
         ended = kill_watched_home(made["home"]) if watched else kill_home(made["home"])
         if ended and watched:
             trace_home(made["home"], "server", "spawn-failed", made.get("tty"))
@@ -8213,7 +8218,7 @@ INPUT_POLL = 2
 # cannot be read: nothing was closed, and the same close can be run again later.
 UNSENT_EXIT = 3
 # What every such refusal says of the way out.
-UNSENT_WAY = ("Run this close again once he has sent or cleared it and the prompt can be read; "
+UNSENT_WAY = ("Run this command again once he has sent or cleared it and the prompt can be read; "
               "this refusal is the launcher's, no refusal of the host's: never ask the session "
               "to call end_session, which would destroy his text")
 UNSENT_KEPT = "the tab is kept, nothing was closed"
@@ -8482,12 +8487,12 @@ def box_as_typed(shown, bare):
     return shown
 
 
-def captured(pane, socket=""):
+def captured(pane, socket="", what="close"):
     """The capture of the tmux pane `pane`, of the home server `socket` when one is named, its
-    faint runs left out, as lines."""
+    faint runs left out, as lines; `what` names the command that reads it."""
     where = ["-L", socket] if socket else []
     return unfaint(tmux_out(where + ["capture-pane", "-p", "-e", "-t", pane],
-                            "close")).split("\n")
+                            what)).split("\n")
 
 
 def prompt_text(lines_of):
@@ -8862,7 +8867,7 @@ def notice_live():
     never refused; a tmux that does not answer ends the command."""
     global NOTICE_LIVE
     if NOTICE_LIVE is None:
-        found = re.search(r"([0-9]+)\.([0-9]+)", tmux_out(["-V"], "takeover"))
+        found = re.search(r"([0-9]+)\.([0-9]+)", tmux_out(["-V"], SUCCESSION_VERB))
         NOTICE_LIVE = bool(found) and (int(found.group(1)), int(found.group(2))) >= (3, 6)
     return NOTICE_LIVE
 
@@ -9069,7 +9074,7 @@ def clear_on_signal(signum, frame):
 
 def notice_clients():
     """The names of the home server's clients."""
-    return tmux_out(on_notice(["list-clients", "-F", "#{client_name}"]), "takeover").split()
+    return tmux_out(on_notice(["list-clients", "-F", "#{client_name}"]), SUCCESSION_VERB).split()
 
 
 def message_notice(window, clients, left):
@@ -9083,7 +9088,7 @@ def message_notice(window, clients, left):
     text = notice_text(notice_width()).replace("#", "##")
     for client in clients:
         tmux_out(on_notice(["display-message", "-c", client] + live
-                           + ["-d", str(int(left) * 1000), "-t", window, text]), "takeover")
+                           + ["-d", str(int(left) * 1000), "-t", window, text]), SUCCESSION_VERB)
 
 
 def notify_succession(window):
@@ -9207,8 +9212,9 @@ def await_succession(tty, transcript, read, notify, state, sleep=time.sleep, clo
                 print("%s: %s: three minutes from his input again" % (
                     SUCCESSION_VERB, "his answer to « succession engagée » cannot be read, its "
                     "transcript is unreadable" if answer is None and unread
+                    else "his box held text after « succession engagée »" if answer is None
                     else "he answered « succession engagée »%s" % (
-                        " with « patiente »" if answer and HOLD_WORD.match(answer) else "")),
+                        " with « patiente »" if HOLD_WORD.match(answer) else "")),
                     file=sys.stderr)
                 notice = state["notice"] = None
                 if clear is not None:

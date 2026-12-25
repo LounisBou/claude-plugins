@@ -7086,6 +7086,15 @@ try:
 except ia.Unreachable as exc:
     print('cookie' if 'cookie request' in str(exc) else str(exc), end='|')
 print(subprocess.run(['pgrep','-f','$IBIN/[o]sascript-nocookie'],capture_output=True,text=True).stdout.count('\n'))" 2>&1)"
+printf '#!/bin/bash\ns=$(cat)\ncase "$s" in *"request cookie"*) echo "the API is off" >&2; exit 1;; *) echo 3.7.0;; esac\n' > "$IBIN/osascript-refused"
+chmod +x "$IBIN/osascript-refused"
+check "a cookie request the app refuses at once is said refused, with its reason and no deadline" "1|0" \
+  "$(ITERM2_COOKIE= ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-refused" ipy "
+$IFAKE
+try:
+    ia.api_ready(); print('entered')
+except ia.Unreachable as exc:
+    print('%d|%d' % ('gave no cookie for its API (the API is off)' in str(exc), 'within' in str(exc)))" 2>&1)"
 check "the cookie asked under the launcher's deadline is handed to the library" "c00k1e k3y" \
   "$(ITERM2_COOKIE= ITERM2_KEY= ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-cookie" ipy "
 import os
@@ -7284,6 +7293,15 @@ check_status "and the rung that was struck out is refused by name" 1 \
   env ORCHESTRATOR_BACKEND=tmux "$py" -c "
 import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as ia; ia.backend_chain()"
+# A tmux call that fails is named by its subcommand, never by the option that names its server,
+# and by the command that runs: a takeover reads a pane, a close shows a notice.
+tmux_refused() { ipy "
+ia.tmux_call = lambda args: type('Done', (), {'returncode': 1, 'stdout': '', 'stderr': 'no server running'})()
+$1" 2>&1 | grep -c "$2"; }
+check "a refused call on a named server names the subcommand, under the command that asked" "1|1|1" \
+  "$(tmux_refused "ia.captured('%1', 'orch-abcdef12')" '^ERROR: close: tmux refused capture-pane: no server running$')|$(tmux_refused "ia.captured('%1', what='takeover')" 'ERROR: takeover: tmux refused capture-pane: no server running$')|$(tmux_refused "
+ia.SUCCESSION_VERB, ia.NOTICE_SERVER = 'close', 'orch-abcdef12'
+ia.notice_clients()" '^ERROR: close: tmux refused list-clients: no server running$')"
 echo "== iterm-agents: a close is proved on the process table (§46) =="
 # `close` printed « closed 1 session » on a session whose process was still running, and the
 # operator read that line as a fact. The API's acknowledgement is that the request was taken,
@@ -8656,9 +8674,9 @@ check "his box busy past the minute of a notice starts the three minutes again: 
 check "a « vas-y » later than the notice's minute is no answer to it: three minutes again" \
   "$NOANSWER|notices=[176]|busy=-" "$(STATE=notice=-70 sched_sim '-500@human@x,-5@human@vas-y')"
 NOTREAD="exit=3(its transcript cannot be read, so his last input there is not known)|notices=[]|busy=-"
-check "a notice whose answer cannot be read, its transcript unreadable, is not said answered; an answer read is" \
-  "answered=0|answered=1" \
-  "$(SAID=1 STATE=notice=-10 MISSING=1 END=100 sched_sim '' | grep -o 'answered=.*')|$(SAID=1 sched_sim '-500@human@x,20@human@patiente' | grep -o 'answered=.*')"
+check "a notice whose answer cannot be read, its transcript unreadable, is not said answered, nor one his box was busy past; an answer read is" \
+  "answered=0|answered=0|answered=1" \
+  "$(SAID=1 STATE=notice=-10 MISSING=1 END=100 sched_sim '' | grep -o 'answered=.*')|$(SAID=1 STATE=notice=-70,busy=-20 sched_sim '-500@human@x' | grep -o 'answered=.*')|$(SAID=1 sched_sim '-500@human@x,20@human@patiente' | grep -o 'answered=.*')"
 check "no transcript found, one that cannot be read, or an input of his with no time: no notice, refused, window 0 kept" \
   "exit=3(no transcript of it was found, so his last input there is not known)|notices=[]|busy=-|$NOTREAD|$NOTREAD" \
   "$(NOTR=1 sched_sim '')|$(MISSING=1 END=100 sched_sim '')|$(END=100 sched_sim '-50@nostamp@x')"
@@ -9215,7 +9233,7 @@ ia.cmd_close(ia.args_from_line('close', ['--tty', '/dev/ttys950', '--expect-titl
 ")"
 res=$(iterm_close noapi)
 check "where the app's API cannot serve, the close refuses with its reason and the way out, and no rung closes the tab" "1|exit=3|closed=" \
-  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 cannot be read (the iterm2 module is not installed for py; run /orchestrator:install), .* Run this close again once he has sent or cleared it and the prompt can be read; .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
+  "$(printf '%s\n' "$res" | grep -c '^ERROR: close: refused: the prompt on /dev/ttys906 cannot be read (the iterm2 module is not installed for py; run /orchestrator:install), .* Run this command again once he has sent or cleared it and the prompt can be read; .*: the tab is kept, nothing was closed$')|$(printf '%s\n' "$res" | grep '^exit=')|$(printf '%s\n' "$res" | grep '^closed=')"
 
 echo "== iterm-agents: closing a home tab ends its server =="
 # The operator closes the tab of an orchestrator's home session and expects the orchestrator
@@ -9737,13 +9755,18 @@ check "a server shown by no tab leaves no file: no watcher would consume it" "Fa
 ia.tmux_call = lambda args: Done(0)
 ia.close_made(dict(terminal=ia.NO_TAB, home='suite-no-tab', tty='/dev/ttys971'))
 print(__import__('os').path.exists(ia.home_end_marker('suite-no-tab')))")"
+check "the graphic tab of a server asked without one is watched: its file is left too" "True" \
+  "$(hpy "
+ia.tmux_call = lambda args: Done(0)
+ia.close_made(dict(terminal=ia.NO_TAB, home='suite-graphic', tty='/dev/ttys975', tab_tty='/dev/ttys976'))
+print(__import__('os').path.exists(ia.home_end_marker('suite-graphic')))")"
 check "a server a watcher watches is ended with its file left for it" "True" \
   "$(hpy "
 ia.tmux_call = lambda args: Done(0)
 ia.close_made(dict(terminal=Tab(), home='suite-watched', tty='/dev/ttys972'))
 print(__import__('os').path.exists(ia.home_end_marker('suite-watched')))")"
-check "a spawn refused after its tab opened writes the dated line: socket, cause spawn-failed, tty" "1|0|0" \
-  "$(grep -cE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z home: server suite-watched ended: cause=spawn-failed tty=/dev/ttys972\$" "$HSTATE_R/close.log")|$(grep -c "suite-kill-failed" "$HSTATE_R/close.log")|$(grep -c "suite-no-tab" "$HSTATE_R/close.log")"
+check "a spawn refused after its tab opened writes the dated line: socket, cause spawn-failed, tty" "1|1|0|0" \
+  "$(grep -cE "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z home: server suite-watched ended: cause=spawn-failed tty=/dev/ttys972\$" "$HSTATE_R/close.log")|$(grep -c "home: server suite-graphic ended: cause=spawn-failed tty=/dev/ttys975\$" "$HSTATE_R/close.log")|$(grep -c "suite-kill-failed" "$HSTATE_R/close.log")|$(grep -c "suite-no-tab" "$HSTATE_R/close.log")"
 # A close that cannot prove the end (a host outlives the kill, the server still answers) writes
 # a line saying so, whatever became of the file the kill left.
 UNPROVED='ia.ITERM = type("Gone", (), dict(find=lambda self, tty: None))()
@@ -12220,6 +12243,10 @@ done
 out=$(ORCHESTRATOR_DRY_RUN=1 outside_raw "$OUTORCH" --dir "$WORK" --wake --no-tab --title "Orch: woken" --model a-model --effort high --prompt p)
 check "a --wake --no-tab makes its orchestrator a home no tab shows, the app never asked" "1|1|none" \
   "$(printf '%s' "$out" | grep -c '^home_server=orch-')|$(printf '%s' "$out" | grep -c '^home_tab=none$')|$(asked)"
+check "and its dry run names no anchor, the caller's own tty unread: no tab is placed" "2" \
+  "$(env -u TMUX -u TMUX_PANE ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_TMUX="$TR/tmux" ORCHESTRATOR_STATE_DIR="$OUTSTATE" ORCHESTRATOR_PS_TABLE="$WORK/ps-outside.txt" ipy "
+ia.self_tty = lambda: None
+ia.COMMANDS['spawn'](ia.args_from_line('spawn', ['--dir', '$WORK', '--wake', '--no-tab', '--trust', '--title', 'Orch: woken', '--model', 'a-model', '--effort', 'high', '--prompt', 'p']))" 2>&1 | grep -cE '^(self|anchor)=$')"
 out=$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --no-tab --title "Orch: woken" --model a-model --effort high --prompt p 2>&1)
 check "and a shell over ssh, no session on its tty, wakes one with --no-tab and is refused without it" "1|1" \
   "$(printf '%s' "$out" | grep -c '^home_tab=none$')|$(ORCHESTRATOR_DRY_RUN=1 SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' outside_raw '/dev/ttys800 -zsh' --dir "$WORK" --wake --title "Orch: woken" --model a-model --effort high --prompt p 2>&1 | grep -c "a worker never wakes an orchestrator")"
@@ -14813,6 +14840,10 @@ agent_home; printf 'no such window\n' > "$HR/kwin-err"
 res=$(LIFE_PS="$WORK/life-ps-agent" life ok '["close","--tty","/dev/ttys970","--expect-title","Orch: w"]')
 check "a window 0 tmux refuses to kill closes the new tab and nothing else" "1|1|0|1" \
   "$(sfield "$res" exit)|$(sfield "$res" calls | tr ',' '\n' | grep -c '^close_made')|$(sfield "$res" OUT | grep -c 'closed 1 session')|$(sfield "$res" ERR | grep -c 'tmux refused to kill window 0.*the tab opened on /dev/ttys983 was closed; the server orch-abcdef12 keeps its tab /dev/ttys970 and nothing else was closed')"
+agent_home
+res=$(LIFE_PS="$WORK/life-ps-agent" life home-lingers '["close","--tty","/dev/ttys970","--expect-title","Orch: w"]')
+check "a host that outlives its window 0 is refused with the window said closed" "1|1" \
+  "$(sfield "$res" exit)|$(sfield "$res" ERR | grep -c 'close: window 0 is closed and .* still runs on /dev/ttys961; the tab opened on /dev/ttys983 was closed; the server orch-abcdef12 keeps its tab /dev/ttys970 and nothing else was closed')"
 agent_home; printf '/dev/ttys970\n/dev/ttys984\n' > "$HR/clients"; printf ' /dev/ttys970 /dev/ttys984 \n' > "$HR/owners"
 res=$(LIFE_PS="$WORK/life-ps-agent" life ok '["close","--tty","/dev/ttys970","--expect-title","Orch: w"]')
 check "a server another tab of this machine owns stays that tab's: no tab is opened, nothing is armed, window 0 is killed and the tab closed" "0|0|0|1|1|closed 1 session on /dev/ttys970|1" \
