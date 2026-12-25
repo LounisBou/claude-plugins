@@ -225,6 +225,12 @@ export function hisWordsOn(text: string | undefined, row: string): string {
   return `## His words, which outrank everything below\n\n${words}\n\n## The orchestrator's additions\n\n`
 }
 
+/** The row's definition of done as its opening wrote it: the goal it serves and what is true when it is finished. */
+export function finishOf(row: Row): string {
+  const said = (key: string): string => (typeof row[key] === 'string' ? (row[key] as string).trim() : '')
+  return `${said('goal') === '' ? '' : ` — goal: ${said('goal')}`}${said('done') === '' ? '' : ` — finished when: ${said('done')}`}`
+}
+
 function phaseValues(f: Fields, deps: Deps): Values {
   const found = openRow(f)
   if ('error' in found) return found
@@ -255,7 +261,7 @@ function phaseValues(f: Fields, deps: Deps): Values {
     TITLE: title,
     HIS_WORDS: hisWordsOn(readText(todoPath(stateRoot(deps.env), f['orchestrator'] ?? '')), f['row'] ?? ''),
     ROW_ID: f['row'] ?? '',
-    ROW: `${f['row']} ${label}${note}`,
+    ROW: `${f['row']} ${label}${note}${finishOf(row)}`,
     SPEC: spec === '' || spec === 'none' ? 'none' : `\`${spec}\`${cited.length === 0 ? '' : `, ${cited.map(where).join('; ')}`}`,
     PLAN: planned
       ? `\`${f['plan'] ?? ''}\`${section === undefined ? '' : `, ${where(section)}`} — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.`

@@ -162,7 +162,11 @@ export type Awaits = { since: string; on: string | null; until: string | null }
 // `open`: the pull requests its dispatch record's lines hold that the forge reads open, as `owner/name#n`, whoever
 // has a watch on them: the deck lists them beside the ones its own ci-watch files cover, so a successor keeps its predecessor's.
 // `findings`: the record's open findings (core's `findingRows`), for the operator to rule on in « Décisions ».
-export type UnattendedView = { at: string; line: string | null; prs: readonly Unattended[]; unread: readonly string[]; open?: readonly string[]; findings?: readonly { id: number; subject: string }[] }
+// `goals`: the build's goals as its goals.md counts them (met, all, still to reach), and its open rows that name none (`outside`).
+export type UnattendedView = {
+  at: string; line: string | null; prs: readonly Unattended[]; unread: readonly string[]; open?: readonly string[]; findings?: readonly { id: number; subject: string }[]
+  goals?: { met: number; total: number; left: number; outside: number }
+}
 
 // A row lives while its session's host process does: a session idle for hours —
 // waiting on a long agent phase, on a CI watch — is still there, and one that
@@ -448,7 +452,8 @@ export function parseSessionRow(text: string): SessionRow | null {
       && (pr['waits'] === undefined || (isRecord(pr['waits']) && ['ready', 'hold', 'record'].includes(String(pr['waits']['why'])) && (pr['waits']['on'] === undefined || isText(pr['waits']['on'])))))
     && Array.isArray(value['unread']) && value['unread'].every(isText)
     && (value['open'] === undefined || (Array.isArray(value['open']) && value['open'].every(isText)))
-    && (value['findings'] === undefined || (Array.isArray(value['findings']) && value['findings'].every(one => isRecord(one) && isFigure(one['id']) && isText(one['subject'])))))
+    && (value['findings'] === undefined || (Array.isArray(value['findings']) && value['findings'].every(one => isRecord(one) && isFigure(one['id']) && isText(one['subject']))))
+    && (value['goals'] === undefined || (isRecord(value['goals']) && ['met', 'total', 'left', 'outside'].every(key => isFigure((value['goals'] as Record<string, unknown>)[key])))))
   // A role stored under its other value reads as the role it means.
   const role = isText(read['role']) ? currentRole(read['role']) : null
   return {

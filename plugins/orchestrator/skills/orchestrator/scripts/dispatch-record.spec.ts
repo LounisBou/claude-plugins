@@ -71,6 +71,9 @@ function reviewPosted(head: string, session = 'review-session', result = 'pass')
   writeFileSync(join(at, `review.20261108T101112Z.${session}-${result}.json`), JSON.stringify({ v: 1, repo: 'o/r', pr: 1, head: full, kind: 'review', result, producer: 'orchestrator', detail: '', session, at: '2026-11-08T10:11:12Z' }))
 }
 
+/** What `open` says of a row opened with no end criterion, beside a goals.md that lists no goal. */
+const noEnd = (id: number): string => `WARNING: row ${id} names no end criterion: dispatch-record.sh finish ${rec()} ${id} --done "<what is true when it is finished>" (or open with them)\n`
+
 async function withGoals(): Promise<void> {
   mkdirSync(join(dir, 'p'), { recursive: true })
   writeFileSync(join(dir, 'p', 'goals.md'), '# Goals\n')
@@ -121,14 +124,14 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
   assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep']), /no goals\.md beside/)
   await withGoals()
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'one', '--cascade'], deps({}, { unplanned: 'G1\nG2\n' })),
-    '0|1\n|WARNING: G1 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: G2 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: goals met=0/1\n')
-  assert.equal(await cli(['open', r, '--class', 'c', '--model', 'm', '--effort', 'high', '--explore']), '0|2\n|')
+    '0|1\n|WARNING: G1 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: G2 is in no phase and not ruled out: plan it or put it to the operator\nWARNING: goals met=0/1\n' + noEnd(1))
+  assert.equal(await cli(['open', r, '--class', 'c', '--model', 'm', '--effort', 'high', '--explore']), `0|2\n|${noEnd(2)}`)
   assert.deepEqual(rows(), [
     { id: 1, opened: '2026-11-08T10:11:12Z', class: 'c', tier: 'deep', label: 'one', rounds: 0, state: 'open', verdict: '', cascade: true, phase: 'unheld', phase_since: '2026-11-08T10:11:12Z', blocked_ms: 0, unheld_ms: 0, unheld_max_ms: 0 },
     { id: 2, opened: '2026-11-08T10:11:12Z', class: 'c', tier: '', label: '', rounds: 0, state: 'open', verdict: '', cascade: false, model: 'm', effort: 'high', explore: true, cost_usd: 0, sessions: [], cost_incomplete: false, phase: 'unheld', phase_since: '2026-11-08T10:11:12Z', blocked_ms: 0, unheld_ms: 0, unheld_max_ms: 0 },
   ])
   // The corrective class's former name, given on the command line, is written as the class it stands for.
-  assert.equal(await cli(['open', r, '--class', 'n-bis', '--tier', 'light']), '0|3\n|')
+  assert.equal(await cli(['open', r, '--class', 'n-bis', '--tier', 'light']), `0|3\n|${noEnd(3)}`)
   assert.equal(rows()[2]?.['class'], 'corrective')
   writeFileSync(r, 'not json\n')
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep']), `1||ERROR: could not update ${r}\n`)
@@ -213,8 +216,8 @@ test('blocker and note: set at open or later on an open row, checked against the
   await withGoals()
   const r = rec()
   assert.match(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--blocker', 'after lunch']), /open: --blocker takes `none`, `PR <owner\/repo>#<n> merged`, `row <n> closed`, `release installed`, `until <ISO UTC time> — <reason>` or `measure <what>`, got: after lunch/)
-  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'one', '--blocker', 'PR acme/app#12 merged']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'two']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'one', '--blocker', 'PR acme/app#12 merged']), `0|1\n|${noEnd(1)}`)
+  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep', '--label', 'two']), `0|2\n|${noEnd(2)}`)
   assert.equal(rows()[0]?.['blocker'], 'PR acme/app#12 merged')
   // A row opened without one records none: it is not read as `none`.
   assert.equal(Object.hasOwn(rows()[1] ?? {}, 'blocker'), false)
@@ -242,9 +245,9 @@ test('a row with no agent takes no measure blocker and no date, whatever its cla
   for (const klass of ['defect', 'fix', 'bugfix', 'module', 'feature']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'measure p95']), refusal, klass)
   // A refused open writes no row.
   assert.equal(existsSync(r), false)
-  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
-  assert.equal(await cli(['open', r, '--class', 'fix', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'row 1 closed']), '0|3\n|')
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'measure p95']), `0|1\n|${noEnd(1)}`)
+  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'none']), `0|2\n|${noEnd(2)}`)
+  assert.equal(await cli(['open', r, '--class', 'fix', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'row 1 closed']), `0|3\n|${noEnd(3)}`)
   assert.equal(await cli(['blocker', r, '1', 'measure p99']), '0||')
   for (const id of ['2', '3']) assert.match(await cli(['blocker', r, id, 'measure p95']), refusal, id)
   assert.deepEqual(rows().map(row => row['blocker']), ['measure p99', 'none', 'row 1 closed'])
@@ -306,8 +309,8 @@ test('proof is no command of the record any more', async () => {
 test('blocker: the moment (until, an existing ISO UTC time) and the measure (free words) are accepted by open and blocker, the rest refused', async () => {
   await withGoals()
   const r = rec()
-  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--label', 'moment', '--blocker', 'until 2026-11-15T11:00:00Z — the change window']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--label', 'measure', '--blocker', 'measure dashboard p95 under 300 ms']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--label', 'moment', '--blocker', 'until 2026-11-15T11:00:00Z — the change window']), `0|1\n|${noEnd(1)}`)
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--label', 'measure', '--blocker', 'measure dashboard p95 under 300 ms']), `0|2\n|${noEnd(2)}`)
   assert.equal(rows()[0]?.['blocker'], 'until 2026-11-15T11:00:00Z')
   assert.equal(rows()[1]?.['blocker'], 'measure dashboard p95 under 300 ms')
   assert.equal(await cli(['blocker', r, '1', 'until 2026-11-15T12:30:00Z — the change window']), '0||')
@@ -327,7 +330,7 @@ test('a dated blocker with no written reason is refused, at open and at blocker;
   const refusal = /a dated blocker is written with its reason, `until <ISO UTC time> — <reason>`, got: until 2026-12-12T08:00:00Z/
   assert.match(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z']), refusal)
   assert.equal(existsSync(r), false)
-  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the release window']), '0|1\n|')
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the release window']), `0|1\n|${noEnd(1)}`)
   assert.match(await cli(['blocker', r, '1', 'until 2026-12-12T08:00:00Z']), refusal)
   assert.match(await cli(['blocker', r, '1', 'until 2026-12-12T08:00:00Z —']), refusal)
   assert.deepEqual([rows()[0]?.['blocker'], rows()[0]?.['why']], ['until 2026-12-12T08:00:00Z', 'the release window'])
@@ -362,8 +365,8 @@ test('a defect row with no agent takes no date, at open or later: the operator\'
   const refusal = /a row with no worker takes no `measure` blocker and no date, a planned reading \(class `measure`, `investigation` or `proof`\) aside.*got: until 2026-12-12T08:00:00Z/
   for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — too loaded']), refusal, klass)
   assert.equal(existsSync(r), false)
-  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the change window']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the change window']), `0|1\n|${noEnd(1)}`)
+  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep']), `0|2\n|${noEnd(2)}`)
   assert.match(await cli(['blocker', r, '2', 'until 2026-12-12T08:00:00Z — too loaded']), refusal)
   assert.equal(rows()[1]?.['blocker'], undefined)
   // His deferral gives the date; a worker on the row takes one too.
@@ -692,7 +695,7 @@ test('the owner: claimed by the first write, refused to another orchestration, g
   // A failed first write gives its claim back.
   assert.match(await cli(['open', r, '--class', 'c'], s1()), /--tier or --model is required/)
   assert.equal(existsSync(`${r}.owner`), false)
-  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep'], s1()), '0|1\n|')
+  assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep'], s1()), `0|1\n|${noEnd(1)}`)
   assert.equal(readFileSync(`${r}.owner`, 'utf8'), 'Orch: build\n')
   assert.equal(await cli(['round', r, '1'], deps({ CLAUDE_CODE_SESSION_ID: 's2' })),
     `1||ERROR: round: ${r} belongs to Orch: build, and this session is Orch: other: a record belongs to one orchestration, so open your own beside your briefs and hand Orch: build the work by message\n`)
@@ -756,7 +759,7 @@ test('a row\'s life is written to the journal: each step with its time, its reco
   await withGoals()
   const d = journaled()
   const head = 'b'.repeat(40)
-  assert.equal(await cli(['open', rec(), '--class', 'feature', '--tier', 'deep', '--label', 'A: the secret label (G1)'], d), '0|1\n|')
+  assert.equal(await cli(['open', rec(), '--class', 'feature', '--tier', 'deep', '--label', 'A: the secret label (G1)'], d), `0|1\n|${noEnd(1)}`)
   await cli(['review', rec(), '1', '--head', head], d)
   await cli(['round', rec(), '1'], d)
   await cli(['fixed', rec(), '1', '--head', 'c'.repeat(7)], d)
@@ -1176,6 +1179,37 @@ test('the light-lane trial table reads only a period inside its window, and call
   assert.doesNotMatch(inside.join('\n'), /reviewed/)
 })
 
+test('a row\'s definition of done is written at its opening: the goal it serves and what is true when it is finished', async () => {
+  mkdirSync(join(dir, 'p'), { recursive: true })
+  writeFileSync(join(dir, 'p', 'goals.md'), '# Goals\nspec: none\nrepo: .\naim: ship\n\n| id | status | goal (verbatim from the spec) | plan | evidence or ruling |\n|---|---|---|---|---|\n| G1 | open | the export works | p1 |  |\n| G2 | open | the import works | p2 |  |\n')
+  const r = rec()
+  // Given both, the row carries them and nothing is said.
+  assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'light', '--goal', 'G1', '--done', ' the export  downloads a file\nof 3 rows ']), '0|1\n|')
+  assert.deepEqual([rows()[0]?.['goal'], rows()[0]?.['done']], ['G1', 'the export downloads a file of 3 rows'])
+  // Nothing is refused without them: the row is opened, and told what it lacks.
+  assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'light']),
+    `0|2\n|WARNING: row 2 names no goal of goals.md (it counts outside the goals) and no end criterion: dispatch-record.sh finish ${r} 2 --goal <G> --done "<what is true when it is finished>" (or open with them)\n`)
+  assert.deepEqual([rows()[1]?.['goal'], rows()[1]?.['done']], [undefined, undefined])
+  assert.equal(await cli(['open', r, '--class', 'feature', '--tier', 'light', '--goal', 'G2']),
+    `0|3\n|WARNING: row 3 names no end criterion: dispatch-record.sh finish ${r} 3 --done "<what is true when it is finished>" (or open with them)\n`)
+  // A goal the file does not list is refused, and opens no row.
+  assert.match(await cli(['open', r, '--class', 'feature', '--tier', 'light', '--goal', 'G9']), /^1\|\|ERROR: open: G9 is no goal of .*goals\.md \(G1, G2\)/)
+  assert.equal(rows().length, 3)
+  // finish gives or changes them on an open row.
+  assert.match(await cli(['finish', r, '2']), /^1\|\|ERROR: finish: give --goal <G>\|none, --done/)
+  assert.match(await cli(['finish', r, '2', '--goal', 'G9']), /^1\|\|ERROR: finish: G9 is no goal of /)
+  assert.match(await cli(['finish', r, '2', '--done', '  ']), /^1\|\|ERROR: finish: --done takes what is true/)
+  assert.equal(await cli(['finish', r, '2', '--goal', 'G2', '--done', 'the import reads the file']), '0||')
+  assert.deepEqual([rows()[1]?.['goal'], rows()[1]?.['done']], ['G2', 'the import reads the file'])
+  assert.equal(await cli(['finish', r, '2', '--goal', 'none']), '0||')
+  assert.deepEqual([rows()[1]?.['goal'], rows()[1]?.['done']], [undefined, 'the import reads the file'])
+  // close says the criterion again beside the verdict; a closed row takes none.
+  assert.equal(await cli(['close', r, '2', '--verdict', 'pass']), '0|row 2 was to be finished when: the import reads the file\n|')
+  assert.match(await cli(['finish', r, '2', '--done', 'x']), /^1\|\|ERROR: finish: row 2 is not open/)
+  // A finding calls no worker: it is told that alone.
+  assert.doesNotMatch(await cli(['open', r, '--class', 'defect', '--tier', 'light']), /end criterion/)
+})
+
 test('a defect nobody saw happen is opened as a finding, which calls no worker; seen makes it a defect', async () => {
   await withGoals()
   const r = rec()
@@ -1185,7 +1219,7 @@ test('a defect nobody saw happen is opened as a finding, which calls no worker; 
   assert.equal(rows()[0]?.['class'], 'finding')
   assert.equal(rows()[0]?.['seen'], undefined)
   // Opened with what was seen, it is a defect at once.
-  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'light', '--seen', 'preprod 2026-12-25 14:02Z, the file gone']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'light', '--seen', 'preprod 2026-12-25 14:02Z, the file gone']), `0|2\n|${noEnd(2)}`)
   assert.deepEqual([rows()[1]?.['class'], rows()[1]?.['seen']], ['fix', 'preprod 2026-12-25 14:02Z, the file gone'])
   // Any other class is what it says, seen or not.
   await cli(['open', r, '--class', 'feature', '--tier', 'light'])

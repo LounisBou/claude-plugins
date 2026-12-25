@@ -701,6 +701,32 @@ export function findingRowsLine(list: readonly ReadyRow[]): string | null {
   return `Constats de lecture non lancés, à faire trancher par l'opérateur en une question : ${list.map(row => `${row.subject !== '' ? row.subject : row.keyword} (ligne ${row.id})`).join(' ; ')}`
 }
 
+/** The open rows that name no goal of their build (`goal`, a goals.md id): outside its goals. A finding is the operator's already. */
+export function outsideGoalRows(input: Pick<RowsRead, 'texts'>): ReadyRow[] {
+  return input.texts.flatMap(text => rowsIn(text)).flatMap(row => {
+    const { id, goal } = row
+    const named = typeof goal === 'string' && goal.trim() !== ''
+    return typeof id === 'number' && row['state'] === 'open' && row['class'] !== FINDING_CLASS && !named ? [namedRow({ ...row, id })] : []
+  })
+}
+
+/** A build's goals as counted: those met, all of them, and those still to reach (open or deferred). */
+export type GoalsCount = { met: number; total: number; left: number }
+
+/** How many rows a line names by their subject before it counts the rest. */
+export const OUTSIDE_NAMED_MAX = 5
+
+/**
+ * « Chantier terminé : buts <m>/<n> atteints. Lignes hors but encore ouvertes, à faire trancher par l'opérateur en une
+ * question : <subject> (ligne <id>) ; … »; null while a goal is still to reach, with no goal at all, or with no row outside them.
+ */
+export function finishedBuildLine(goals: GoalsCount | null, outside: readonly ReadyRow[]): string | null {
+  if (goals === null || goals.total === 0 || goals.left > 0 || outside.length === 0) return null
+  const named = outside.slice(0, OUTSIDE_NAMED_MAX).map(row => `${row.subject !== '' ? row.subject : row.keyword} (ligne ${row.id})`)
+  const rest = outside.length - named.length
+  return `Chantier terminé : buts ${goals.met}/${goals.total} atteints. Lignes hors but encore ouvertes, à faire trancher par l'opérateur en une question : ${named.join(' ; ')}${rest > 0 ? ` ; et ${rest} autre(s)` : ''}`
+}
+
 /** The classes of a row whose work is a defect. */
 const DEFECT_CLASSES: ReadonlySet<unknown> = new Set(['defect', 'fix', 'bugfix'])
 

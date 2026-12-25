@@ -101,8 +101,10 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
         { repo: 'acme/api', pr: 9, since: iso(50) },
         { repo: 'acme/api', pr: 12, since: iso(50), waits: { why: 'ready' } },
         { repo: 'acme/api', pr: 11, since: iso(45), waits: { why: 'record', on: 'his look at the migration' } },
-      ], findings: [{ id: 61, subject: 'a path that would lose a file' }] },
+      ], findings: [{ id: 61, subject: 'a path that would lose a file' }], goals: { met: 2, total: 3, left: 1, outside: 4 } },
     })],
+    // Its goals all reached, with rows outside them: his to rule on, and counted.
+    [`${ROOT}/store/sessions/s-done`, row('Orch: export', 'orchestrator', { unattended: { at: iso(5), line: null, unread: [], prs: [], goals: { met: 3, total: 3, left: 0, outside: 2 } } })],
     [`${ROOT}/store/waits/s-orch`, JSON.stringify({ name: 'Orch: billing', pid: null, waiting: 'operator', blocks: 'the release, on api#11', waiting_since: iso(45) })],
     [`${ROOT}/store/shown/s-orch`, JSON.stringify({ prose: [{ at: iso(12), text: 'Should the archive go first?' }] })],
     // Moved to a successor: one a record of the host takes before its first row, one nothing runs.
@@ -129,6 +131,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
     'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
     'Constats à trancher (1)', 'a path that would lose a file (ligne 61)',
+    'Chantiers (2)', 'En cours : buts 2/3 atteints · 4 ligne(s) hors but', 'Chantier terminé : buts 3/3 atteints · 2 ligne(s) hors but à trancher', 'onglet Orch: export',
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'des autres machines non montrés ici : box-2',
   ]) expect(screen).toContain(said)
   for (const said of ['Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
@@ -136,12 +139,12 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
 
   // The counts' own clock, started with the bar, reads them again with no draw.
   await dollar.ui.open({ id: PANE_ID, title: '' })
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 6 })
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 7 })
   files.delete(`${ROOT}/round/q-open.json`)
   written.delete(`${ROOT}/round/q-open.json`)
   ticks[0]!()
   for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 3; i++) await new Promise(done => setTimeout(done, 5))
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 2, [FOR_YOU_PANE]: 6 })
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 2, [FOR_YOU_PANE]: 7 })
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 
