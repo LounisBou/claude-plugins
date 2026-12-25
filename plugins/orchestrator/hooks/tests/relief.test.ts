@@ -21,16 +21,18 @@ const row = (name: string, role: string) =>
   JSON.stringify({ role, name, repo: null, context_percent: 31, context_tokens: 310000, window: 1000000, model: 'm', busy: false, updated_at: '2026-12-22T18:00:00.000Z' })
 const measured = (tokens: number) =>
   JSON.stringify({ version: 1, context_tokens: tokens, context_window: 1000000, context_percent: Math.round(tokens / 10000), model: 'm', updated_at: '2026-12-22T18:00:00.000Z' })
-const MEASURE = `${MODULE}/measure/${SESSION}.json`
 
-type Options = { tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown> }
+type Options = { tokens?: number | null; role?: string; record?: boolean; compact?: () => Promise<unknown>; data?: string }
 
 function world(options: Options = {}) {
   const files = new Map<string, string>()
-  files.set(`${MODULE}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator'))
-  if (options.tokens !== null) files.set(MEASURE, measured(options.tokens ?? 310000))
+  // The data root, when the protected root's file names another directory: the store, the measure and the registry are under it.
+  const base = options.data ?? MODULE
+  if (options.data !== undefined) files.set(`${MODULE}/data-root.json`, JSON.stringify({ version: 1, dir: options.data }))
+  files.set(`${base}/store/sessions/${SESSION}`, row(NAME, options.role ?? 'orchestrator'))
+  if (options.tokens !== null) files.set(`${base}/measure/${SESSION}.json`, measured(options.tokens ?? 310000))
   if (options.record !== false) {
-    files.set(recordsRegistryPath(MODULE, SESSION), `${RECORD}\n`)
+    files.set(recordsRegistryPath(base, SESSION), `${RECORD}\n`)
     files.set(RECORD, '')
     files.set(`${RECORD}.owner`, `${NAME}\n`)
   }
@@ -79,6 +81,12 @@ test('an orchestrator past the gate at a turn end is compacted in place then giv
   expect(w.submitted).toEqual([reliefPrompt('/plugins/orch', [RECORD])])
   expect(w.submitted[0]).toContain(`/plugins/orch/skills/orchestrator/scripts/succession.sh state ${RECORD}`)
   expect(w.logs.some(line => line.includes('compacted in place and given its state'))).toBe(true)
+})
+
+test('the records are read under the data root, where the scripts write their registry', async () => {
+  const w = world({ data: '/data/orch' })
+  await ended(w.dollar)
+  expect(w.submitted).toEqual([reliefPrompt('/plugins/orch', [RECORD])])
 })
 
 test('under the gate or not measured since a compaction, in a subagent, on an interrupted turn or for another role, nothing is compacted', async () => {

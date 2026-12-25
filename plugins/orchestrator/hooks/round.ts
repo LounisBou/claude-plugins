@@ -65,13 +65,14 @@ export { plainText, textSpans, type TextSpan } from './asked-key.ts'
 
 // The references to a pull request a text names, `<repository>#<number>`, one each wherever they
 // stand: glued to another by a slash, a comma or nothing, each is its own. `at` is where it
-// starts in the text. A sign `.` or `-` stuck before the repository's name is no part of it. An
+// starts in the text. A sign `.` or `-` stuck before a repository's bare name is no part of it. An
 // owner written before the name, `other/infra#5`, is kept as `owner`.
 export type PrReference = { at: number; text: string; repo: string; number: number; owner?: string }
 export function prReferences(text: string): PrReference[] {
   return [...text.matchAll(/(?:([A-Za-z0-9_.-]+)\/)?([A-Za-z0-9_.-]+)#(\d+)/g)].flatMap(found => {
     const owner = found[1]?.replace(/^[.-]+/, '')
-    const repo = (found[2] ?? '').replace(/^[.-]+/, '')
+    // After an owner the slash starts the name, its own leading sign included (`LounisBou/.github`).
+    const repo = owner ? found[2] ?? '' : (found[2] ?? '').replace(/^[.-]+/, '')
     if (repo === '') return []
     const start = (found.index ?? 0) + found[0].length - `${repo}#${found[3]}`.length - (owner ? owner.length + 1 : 0)
     return [{ at: start, text: text.slice(start, (found.index ?? 0) + found[0].length), repo, number: Number(found[3]), ...(owner ? { owner } : {}) }]

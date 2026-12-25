@@ -305,8 +305,8 @@ export function main(argv: readonly string[], deps: Deps): number {
 
   // The tier map and the server catalogue are the operator's: created empty, never overwritten.
   const created = (what: string, path: string, content: string): void => {
-    if (dry) say(`[dry-run] ${what} created: ${path}`)
-    else if (isFile(path)) say(`${what} already present: ${path}`)
+    if (isFile(path)) say(`${what} already present: ${path}`)
+    else if (dry) say(`[dry-run] ${what} created: ${path}`)
     else {
       writeFileSync(path, content)
       say(`${what} created: ${path}`)

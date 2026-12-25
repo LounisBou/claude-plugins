@@ -284,8 +284,8 @@ def detail_of(words, code, seconds, count, timeout):
 def pull_of(owner, name, number):
     try:
         pull = http.rest("GET", "/repos/%s/%s/pulls/%s" % (owner, name, number))
-    except errors.GhError as exc:
-        raise Failure("cannot read %s/%s#%s: %s" % (owner, name, number, exc.message))
+    except (errors.GhError, OSError) as exc:
+        raise Failure("cannot read %s/%s#%s: %s" % (owner, name, number, exc.message if isinstance(exc, errors.GhError) else exc))
     if not isinstance(pull, dict) or not _SHA.match(str((pull.get("head") or {}).get("sha") or "").lower()):
         raise Failure("%s/%s#%s has no head to read" % (owner, name, number))
     return pull

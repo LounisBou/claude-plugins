@@ -17,7 +17,7 @@ from . import attribution, bodies, cache, errors, fmt, forge, http, meta, relate
 
 def _current_branch():
     return subprocess.run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False
+        ["git", "branch", "--show-current"], capture_output=True, text=True, check=False
     ).stdout.strip()
 
 
@@ -38,7 +38,7 @@ def pr_get(args):
         return [pull]
     branch = args.branch or _current_branch()
     if not branch:
-        raise errors.UsageError("cannot determine the branch; pass --branch")
+        raise errors.UsageError("no branch here (detached HEAD, or no git checkout): name the pull request by its number, or pass --branch")
     return http.rest(
         "GET", "/repos/%s/%s/pulls?head=%s:%s" % (owner, name, owner, quote(branch, safe=""))
     )
@@ -896,7 +896,7 @@ def pr_create(args):
         "body": bodies.read(args.body_file) if args.body_file else "",
     }
     if not payload["head"]:
-        raise errors.UsageError("cannot determine the head branch; pass --head")
+        raise errors.UsageError("no branch here (detached HEAD, or no git checkout): pass --head")
     writing.check(owner, payload["title"], payload["body"] if args.body_file else None)
     if args.draft:
         payload["draft"] = True

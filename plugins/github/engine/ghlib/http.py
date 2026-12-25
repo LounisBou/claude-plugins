@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from http.client import HTTPException
 from zoneinfo import ZoneInfo
 
 from . import cache, errors
@@ -160,13 +161,16 @@ def _send(method, url, body, headers):
         except ValueError:
             parsed = {"message": raw[:200]}
         return exc.code, parsed, exc.headers
-    except (socket.timeout, urllib.error.URLError) as exc:
+    except (OSError, HTTPException) as exc:
         reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-        if not isinstance(reason, socket.timeout):
+        if isinstance(reason, socket.timeout):
+            raise errors.ApiError(
+                "GitHub gave no answer within %d s: the request may still have been applied" % timeout
+            )
+        if isinstance(exc, urllib.error.URLError):
             raise
-        raise errors.ApiError(
-            "GitHub gave no answer within %d s: the request may still have been applied" % timeout
-        )
+        # A connection cut while the answer is read is not wrapped by urllib: it leaves as the same error a refused one is.
+        raise urllib.error.URLError(exc)
 
 
 def _rate_limited(status, data):

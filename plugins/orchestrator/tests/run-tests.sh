@@ -1194,7 +1194,9 @@ bash "$REC" close "$R" "$e1" --verdict approved >/dev/null
 check "no escape, no line" "0" "$(bash "$REC" summary "$R" | grep -c '^escapes=behaviour-phase')"
 bash "$REC" escaped "$R" "$e1" >/dev/null
 check "an escape is recorded on the row" "true" "$(jq -r --argjson i "$e1" 'select(.id==$i)|.escaped' "$R")"
-check "the escape is counted" "1" "$(bash "$REC" summary "$R" | grep -c '^escapes=behaviour-phase at standard: 1 of 1')"
+eN=$(bash "$REC" summary "$R" | sed -n 's/^class=behaviour-phase tier=standard dispatches=\([0-9]*\) .*/\1/p')
+check "the escape is counted against the rows of its class, the dispatches of the line above" "1" \
+  "$(bash "$REC" summary "$R" | grep -c "^escapes=behaviour-phase at standard: 1 of ${eN:-none} rows had a defect found later")"
 check "one escape arms the second reader" "1" "$(bash "$REC" summary "$R" | grep -c 'signal=double-read behaviour-phase at standard')"
 check_status "an escape on an unknown row is an error" 1 bash "$REC" escaped "$R" 99
 
@@ -7206,6 +7208,34 @@ check "a close refused by its title signals nothing" "1|0|alive" \
 # what names the process, and a pid now started at another time is another process.
 check "a pid now held by a process started at another time is not signalled" "True|alive" \
   "$(ORCHESTRATOR_STATE_DIR="$ESTATE" ORCHESTRATOR_CLOSE_TIMEOUT=1 ipy "print(ia.end_host('$sg', 'Thu Jan  1 00:00:00 1970', '/dev/ttys963', 'close'))" 2>&1)|$(alive "$sg")"
+check "a table unreadable once SIGTERM is sent says SIGKILL was not sent, never that nothing was signalled" \
+    "False|and its entry in the process table could not be read, so SIGKILL was not sent after SIGTERM|['SIGTERM']" \
+  "$(ORCHESTRATOR_STATE_DIR="$ESTATE" ipy "
+sent = []
+states = iter(['live', ia.UNREADABLE])
+ia.wait_process_gone = lambda pid, start, grace: False
+ia.process_gone = lambda pid, start: False
+ia.process_state = lambda pid: next(states)
+ia.os.kill = lambda pid, sig: sent.append(sig.name)
+print('%s|%s|%s' % (ia.end_host('4242', 'x', '/dev/ttys963', 'close'), ia.end_failure('4242', '/dev/ttys963'), sent))" 2>/dev/null)"
+check "a rotation whose old host has no session in the host's registry says so, and accuses no variable" \
+  "the host's registry names no session for the host on /dev/ttys963" \
+  "$(ipy "
+ia.rotated_session = lambda tty: ''
+try:
+    ia.rotated_pair('/dev/ttys963')
+except ia.PairUnreadable as exc:
+    print(exc)" 2>&1)"
+check "restart --check on a run left unfinished says it would finish it, and does nothing" \
+  "restart: would finish the run /runs/x, left at the step close" \
+  "$(ipy "
+import argparse, iterm_restart as r
+ia.self_tty = lambda: '/dev/ttys963'
+ia.registered_coord_on = lambda tty: True
+r.last_run = lambda: ('/runs/x', {'step': 'close'})
+r.under_way = lambda state: False
+r.unfinished = lambda state: True
+r.main(ia, argparse.Namespace(from_fleet=False, on=None, run=None, check=True))" 2>&1)"
 check "the identity read before a close is the pid and the start time of the table" "$sg|yes" \
   "$(printf '/dev/ttys963 %s /opt/x/a-host\n' "$sg" > "$WORK/ps-end.txt"; ORCHESTRATOR_PS_TABLE="$WORK/ps-end.txt" CLAUDE_CONFIG_DIR="$WORK/end-cfg" ipy "
 pid, start = ia.host_identity('/dev/ttys963')
@@ -8352,7 +8382,8 @@ for call in range(int(os.environ.get('CALLS', '1'))):
 print('%s|notices=%s|busy=%s' % ('/'.join(outs), shown, int(state.get('busy', 0) - t0) if 'busy' in state else '-')
       + ('|reshown=%d first=%s last=%s' % (len(reshown), reshown[0] if reshown else '-', reshown[-1] if reshown else '-') if refresh else '')
       + ('|lefts=%s' % ','.join(r.split(':')[1] for r in reshown) if os.environ.get('REFRESH_ALL') else '')
-      + ('|cleared=%s' % cleared if clear else ''))"; }
+      + ('|cleared=%s' % cleared if clear else '')
+      + ('|answered=%d' % err.getvalue().count('he answered') if os.environ.get('SAID') else ''))"; }
 NOANSWER="takeover: no answer 60s after « succession engagée »"
 check "his prompt 30 s old: no notice for three minutes from it, then « succession engagée », then silence a minute later lets it go" \
   "$NOANSWER|notices=[150]|busy=-" "$(sched_sim '-30@human@une question')"
@@ -8397,6 +8428,9 @@ check "his box busy past the minute of a notice starts the three minutes again: 
 check "a « vas-y » later than the notice's minute is no answer to it: three minutes again" \
   "$NOANSWER|notices=[176]|busy=-" "$(STATE=notice=-70 sched_sim '-500@human@x,-5@human@vas-y')"
 NOTREAD="exit=3(its transcript cannot be read, so his last input there is not known)|notices=[]|busy=-"
+check "a notice whose answer cannot be read, its transcript unreadable, is not said answered; an answer read is" \
+  "answered=0|answered=1" \
+  "$(SAID=1 STATE=notice=-10 MISSING=1 END=100 sched_sim '' | grep -o 'answered=.*')|$(SAID=1 sched_sim '-500@human@x,20@human@patiente' | grep -o 'answered=.*')"
 check "no transcript found, one that cannot be read, or an input of his with no time: no notice, refused, window 0 kept" \
   "exit=3(no transcript of it was found, so his last input there is not known)|notices=[]|busy=-|$NOTREAD|$NOTREAD" \
   "$(NOTR=1 sched_sim '')|$(MISSING=1 END=100 sched_sim '')|$(END=100 sched_sim '-50@nostamp@x')"
@@ -8409,7 +8443,7 @@ check "the deadline never cuts a notice's minute: a notice is shown only when it
   "$NOANSWER|notices=[2]|busy=-|exit=3(his last input is 2s old, under 180s)|notices=[]|busy=-|exit=3(his last input is 0s old, under 180s)|notices=[2]|busy=-" \
   "$(END=70 sched_sim '-500@human@x')|$(END=50 sched_sim '0@human@x')|$(END=70 sched_sim '-500@human@x,20@human@patiente')"
 check "the deadline is the takeover's own, less the wait on his box" \
-  "exit=3(his last input is 502s old, under 180s)|notices=[]|busy=-|$NOANSWER|notices=[2]|busy=-" \
+  "exit=3(his last input is 502s old, and the 60s his answer to « succession engagée » may take no longer fit)|notices=[]|busy=-|$NOANSWER|notices=[2]|busy=-" \
   "$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-495 sched_sim '-500@human@x')|$(ORCHESTRATOR_INPUT_WAIT=45 LAUNCHED=-400 sched_sim '-500@human@x')"
 check "shipped: three minutes, a minute, a takeover's deadline of 570 s; a notice whole on 80 columns, with both words and what silence does" \
   "180 60 570|1|1" \

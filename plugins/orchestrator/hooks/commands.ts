@@ -346,6 +346,7 @@ export function sleepingText(records: SleepingRecord[] | null, path: string): st
 async function readSleeping($: Held): Promise<string> {
   const path = `${await stateDir($)}/sleeping.json`
   const exists = await withDeadline(() => Promise.resolve($.fs.exists(path)).catch(() => false), await readBoundMs($))
+  if (isDegradedPass(exists)) throw new Error(`the sleeping record ${path} did not answer in time`)
   if (exists !== true) return sleepingText([], path)
   const read = await withDeadline(() => $.fs.read(path), await readBoundMs($))
   if (isDegradedPass(read)) throw new Error(`the sleeping record ${path} did not answer in time`)
