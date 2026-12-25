@@ -180,14 +180,18 @@ def written(sid):
     return sum(map(os.path.getsize, ia.glob.glob(os.path.join(ia.PROJECTS_DIR, "*", "%s.jsonl" % sid))))
 
 
-def resume_of(pid, config, record, prompt):
+def resume_of(pid, config, record, prompt, tty=""):
     """The line that starts the session again with `prompt`, on its own process's plan and
-    plugin variables."""
+    plugin variables, under remote control when it is due (the session on `tty` had it, or its
+    role or its launch gives it)."""
     words, environment = ia.host_argv(pid), ia.host_environment(pid)
     sid, cwd = record.get("sessionId") or "", record.get("cwd") or ""
     if not words or environment is None or not sid or not os.path.isdir(cwd):
         raise ValueError("its launch, environment, session id or directory cannot be read")
-    resume = ia.resume_words(words[1:], sid, record.get("name") or sid, prompt)
+    name = record.get("name") or sid
+    resume = ia.resume_words(words[1:], sid, name, prompt)
+    if ia.remote_control_due(name, record.get("bridgeSessionId"), tty):
+        resume = ia.with_remote_control(resume, name)
     with contextlib.suppress(ia.PairUnreadable):
         resume = ia.with_pair(resume, *ia.caller_pair(sid))
     kept = [e for e in environment if e.startswith("ORCHESTRATOR_") and e.split("=")[0] not in ia.HOME_ENV_DROPPED]
@@ -255,6 +259,12 @@ def switch(launcher, args):
     pid, target = host[0], ia.config_of_plan(plan)
     if ia.same_plan(config, target):
         ia.die("switch: refused: the session on %s already runs on plan %s" % (tty, plan))
+    # Two folders signed in to one account are one account: the session would start again on the
+    # quota it runs on, its whole context written again for nothing.
+    running, aimed = ia.account_of_config(ia.config_of_plan(ia.plan_of_config(config) or plan)), ia.account_of_config(target)
+    if running and aimed and running[0] == aimed[0]:
+        ia.die("switch: refused: the session on %s already runs on the account the folder of plan %s is signed in to"
+               % (tty, plan))
     if pid in ancestors(processes(), str(os.getpid())):
         ia.die("switch: refused: %s is this session's own window" % tty)
     words = ia.host_argv(pid) or []
@@ -269,7 +279,7 @@ def switch(launcher, args):
         cwd = worked_in(ia.transcript_of_session(sid, any_plan=True)) if sid else ""
         trusted = ia.directory_is_trusted(cwd) is True
         try:
-            line = resume_of(pid, target, dict(record, cwd=cwd), "")
+            line = resume_of(pid, target, dict(record, cwd=cwd), "", tty)
         except ValueError as exc:
             ia.die("switch: the session on %s: %s" % (tty, exc))
     at_rest()
@@ -353,7 +363,7 @@ def read_sessions(table, servers, report, refused):
                 session["resume"] = resume_of(pid, config, record,
                                               "iTerm2 was restarted and your process ended with "
                                               "it: this is your conversation resumed. Read %s, "
-                                              "then go on." % report)
+                                              "then go on." % report, tty)
             except ValueError as exc:
                 # A home session is never started again by a restart: its line is only printed.
                 if not session["socket"] or not session["start"] or config is None:

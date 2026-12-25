@@ -3527,6 +3527,29 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   check "window 0 is switched in its place, its remote control kept, and the chain of its workers follows it" \
     "0|$SWBEFORE|.claude-bis|s-sw|Orch: x|1|$SW1" \
     "$SWRC|$(sw_of 0 window_id) $(sw_of 0 pane_id)|$(jq -r '[.config, .sessionId, .name] | join("|")' "$SWHOME"/.claude-bis/sessions/*.json)|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--remote-control Orch: x')|$(jq -r .tty "$SWCHAINS/${SWNEW##*/}.jsonl" 2>/dev/null)"
+  # Remote control at a switch: kept by the session that had it, given to one no other launched, left off for an agent.
+  sw_reset "$AIHBOX" idle
+  printf '{"pid":%s,"sessionId":"s-sw","name":"Fable: s","cwd":"%s","status":"idle","bridgeSessionId":"b-1"}\n' "$SWPID" "$WORK/sw-launch" > "$SWHOME/.claude/sessions/$SWPID.json"
+  sw_env ORCHESTRATOR_HOST_ARGV='["/opt/x/claude","--permission-mode","auto","--settings","{\"disableAgentView\":true,\"remoteControlAtStartup\":false}","--name","Fable: s"]' \
+    bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a session under remote control keeps it at a switch: the flag under its name, the setting that turned it off gone, its other settings kept" \
+    '0|1|0|1' "$SWRC|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--name Fable: s --remote-control Fable: s$')|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c remoteControlAtStartup)|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--settings {"disableAgentView":true}')"
+  # A primary session of no role is window 0 of its own home server; the one it launched, a window past it, is secondary.
+  sw_reset "$AIHBOX" idle; swsrv rename-window -t home:0 'Fable: p'; rm -f "$SWHOME/.claude/sessions/$SWPID.json"
+  printf '{"pid":%s,"sessionId":"s-sw","name":"Fable: p","cwd":"%s","status":"idle"}\n' "$SW0PID" "$WORK/sw-launch" > "$SWHOME/.claude/sessions/$SW0PID.json"
+  sw_env bash "$AGENT" switch --tty "$SW0" --expect-title 'Fable: p' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a primary session of no role, window 0 of its home server, comes up under remote control at a switch" \
+    '0|1' "$SWRC|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--name Fable: p --remote-control Fable: p$')"
+  sw_reset "$AIHBOX" idle; rm -f "$SWCHAINS/${SW0##*/}.jsonl"
+  sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a secondary one, a window past window 0, is switched without remote control, whatever the chains say" \
+    '0|0' "$SWRC|$(jq -r .words "$SWHOME"/.claude-bis/sessions/*.json | grep -c -- '--remote-control')"
+  # Two folders signed in to one account: the switch would change nothing but the folder.
+  sw_reset "$AIHBOX" idle; SWBEFORE=$(sw_panes)
+  printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"}}' > "$SWHOME/.claude-bis/.claude.json"
+  sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a switch to a folder signed in to the account the session runs on is refused, the session and its owner left as they were" "1|1|untouched|acc-one" \
+    "$SWRC|$(grep -c "^ERROR: switch: refused: the session on $SW1 already runs on the account the folder of plan 2 is signed in to" "$WORK/sw.out")|$([ "$SWBEFORE" = "$(sw_panes)" ] && echo untouched)|$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)"
   # From plan 2 to plan 1, on a server whose own environment names plan 2, which a respawn hands the pane.
   sw_reset "$AIHBOX" idle; swsrv set-environment -g CLAUDE_CONFIG_DIR "$SWHOME/.claude-bis"; mkdir -p "$SWHOME/.claude-bis/sessions"; mv "$SWHOME/.claude/sessions/$SWPID.json" "$SWHOME/.claude-bis/sessions/"
   printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"},"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$SWWORKED" > "$SWHOME/.claude-bis/.claude.json"
@@ -13530,7 +13553,7 @@ out=$(homecmd env ORCHESTRATOR_DRY_RUN=1 bash "$AGENT" home --session "$HSID" --
 check "the dry run names the server after the session, its conf, and window 0 after the orchestrator" \
   "orch-abcdef12|skills/iterm-agents/tmux/home.conf|Orch: conv|right of /dev/ttys900" \
   "$(sfield "$out" home_server)|$(sfield "$out" home_conf)|$(sfield "$out" home_window0)|$(sfield "$out" home_tab)"
-HOSTLINE="/opt/x/host --model t-model --effort xhigh --permission-mode auto --settings '{\"k\":1}' --strict-mcp-config --mcp-config /m/a.json --resume $HSID 'Go on' --name 'Orch: conv'"
+HOSTLINE="/opt/x/host --model t-model --effort xhigh --permission-mode auto --settings '{\"k\":1}' --strict-mcp-config --mcp-config /m/a.json --resume $HSID 'Go on' --name 'Orch: conv' --remote-control 'Orch: conv'"
 BYHAND=$("$py" -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "cd $WORK && $HOSTLINE")
 check "window 0 waits for the old process, runs the resume on the session's current model and effort, read on its transcript, and the launch's mode, settings and servers under its name, releases the old tab through a watcher once the resumed host is proved, and names the failure of a resume that fails" \
   "cd $WORK && i=0 && while kill -0 $$ 2>/dev/null; do if [ \$i -ge 600 ]; then echo 'the session did not end in its old place: it goes on there'; $ROOT/skills/iterm-agents/scripts/iterm-agent.sh home-release --abandon orch-abcdef12 >> $WORK/homestate/home-release.log 2>&1 || echo 'the home server could not be closed: close this tab by hand'; sleep 10; exit 1; fi; sleep 0.2; i=\$((i+1)); done; pane=\$(tty); $ROOT/skills/iterm-agents/scripts/iterm-agent.sh home-release --tty /dev/ttys900 --session-id '<old-tab-session-id>' --pane-tty \"\$pane\" --resumed $HSID >> $WORK/homestate/home-release.log 2>&1 & watcher=\$!; $HOSTLINE; rc=\$?; [ \$rc -eq 0 ] && exit 0; kill \$watcher 2>/dev/null; printf 'the resume of session %s failed (exit %s); resume it by hand: %s\\n' $HSID \"\$rc\" $BYHAND; exec \"\${SHELL:-/bin/sh}\" -l" \

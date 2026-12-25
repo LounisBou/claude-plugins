@@ -4304,6 +4304,43 @@ def with_pair(words, model, effort):
     return ["--model", model, "--effort", effort] + kept
 
 
+def remote_control_due(name, had, tty):
+    """Whether a session started again comes up under remote control: one that had it (`had`, the
+    `bridgeSessionId` of the host's record), a coordinator, an orchestrator, an auditor, and a
+    primary session of no role. A session of no role is secondary, an agent of the session that
+    launched it, where it was launched: a window past window 0 of a home server, or a window of
+    an agents' server. One whose tty is not known is taken for an agent."""
+    role = title_role(name or "")
+    if had or role in (ORCH, COORD, AUDIT):
+        return True
+    return not (role or not tty or home_window_home(tty)[0] or agents_home_of(tty))
+
+
+def with_remote_control(words, name):
+    """`words` with `--remote-control`, last under `name` when they carry none, and with no
+    `remoteControlAtStartup` in a `--settings` they carry inline: the host takes the flag or the
+    setting, never both."""
+    kept, i, flagged = [], 0, False
+    while i < len(words):
+        option, eq, value = words[i].partition("=")
+        flagged = flagged or option == "--remote-control"
+        if option == "--settings" and not eq and i + 1 < len(words):
+            value, i = words[i + 1], i + 1
+        if option == "--settings":
+            try:
+                settings = json.loads(value)
+            except ValueError:
+                settings = None
+            if isinstance(settings, dict) and "remoteControlAtStartup" in settings:
+                del settings["remoteControlAtStartup"]
+                value = json.dumps(settings, separators=(",", ":"))
+            kept += ["--settings", value]
+        else:
+            kept.append(words[i])
+        i += 1
+    return kept if flagged else kept + ["--remote-control", name]
+
+
 def host_argv(pid):
     """The words the process `pid` was started with, its program first, read from the kernel
     (`ps` joins them with spaces, and a value holding one could not be told from two), or
@@ -5918,7 +5955,8 @@ def cmd_home(args):
     except PairUnreadable as exc:
         print("stay: the session's model and effort cannot be read (%s)" % exc)
         return
-    resume = with_pair(resume, model, effort)
+    # Only a coordinator, an orchestrator or an auditor moves: each is under remote control.
+    resume = with_remote_control(with_pair(resume, model, effort), args.name)
     cwd = record.get("cwd") or ""
     if not os.path.isdir(cwd):
         die("home: the session's directory '%s' is not there; the session stays where it is"
