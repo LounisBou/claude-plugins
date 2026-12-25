@@ -3325,6 +3325,8 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
   check "it reads the prompt in that window: text he typed and has not sent keeps it open, his text said" \
     "3|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
     "$AIHRC|$(grep -c 'His text: «keep this»' "$WORK/aih-shell.out")|$(aih_bar)"
+  check "and a screen from that shell shows what the window shows" "1" \
+    "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 bash "$AGENT" screen --tty "$AIHT" --lines 5 2>/dev/null | grep -c 'keep this$')"
   # The host leaves the process table as its window dies.
   ( while aihsrv list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHW"; do sleep 0.1; done
     grep -v "^$AIHW " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &
@@ -3333,23 +3335,50 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
   check "an empty prompt closes it: that window alone, and its entry leaves the chain that named it" \
     "0|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: typed|0" \
     "$AIHRC|$(grep -cx "closed 1 session on $AIHW" "$WORK/aih-shell.out")|$(aih_bar)|$(grep -c "$AIHWID" "$AIHCHAINS/${AIH0##*/}.jsonl" 2>/dev/null)"
-  # The same reading serves a move and a rotation of such a window from that shell, and neither is
-  # left half done: the move is made whole in that server, as from inside; the rotation, whose
-  # replacement is a tab the app cannot make there, dies before anything is closed. Window 0 is no
-  # such window: its close is its home's, as before, refused here with the server kept.
+  # Nothing more is opened. From that shell a move and a rotation of such a window stay the app's,
+  # as before, and window 0's close its home's. A caller in another tmux server (another project's
+  # orchestrator, a session of an agents' server) closes, moves and rotates no window of this home.
+  # Seen 2026-12-25, on the first reading of this change: a rotation run from window 0 of another
+  # home made its replacement in the caller's server and closed the worker in its own.
   aih_reset
   AIHA=$(pane_of 1 pane_tty); AIHB=$(pane_of 2 pane_tty)
   printf '%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' "$AIHA" "$AIHB" >> "$WORK/ps-aih.txt"
-  aih_out() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_BACKEND=applescript bash "$AGENT" "$@" > "$WORK/aih-shell.out" 2>&1; }
-  aih_out move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
-  check "a move from that shell puts a home server's window before another, whole, as from inside" \
-    "0|1|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -cx "moved $AIHB to position 1" "$WORK/aih-shell.out")|$(aih_bar)"
-  aih_out rotate --dir "$WORK" --old-tty "$AIHA" --expect-title 'Agent: one' --title 'Work: one' --prompt p --trust --model haiku --effort low; AIHRC=$?
-  check "a rotation from that shell, whose replacement the app cannot make, dies with the old window untouched" \
-    "1|0|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -c '^closed ' "$WORK/aih-shell.out")|$(aih_bar)"
-  aih_out close --tty "$AIH0" --expect-title 'Orch: x'; AIHRC=$?
+  aihother() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "orch-aio$$" "$@"; }
+  aihother -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: y' "$py $AIHBOX"
+  AIHO=$(aihother display-message -p -t home:0 '#{pane_tty}')
+  printf '%s /opt/x/claude --name Orch: y\n' "$AIHO" >> "$WORK/ps-aih.txt"
+  aih_bars() { printf '%s|%s' "$(aih_bar)" "$(aihother list-windows -t home -F '#{window_name}' | nl_join)"; }
+  aih_out() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_BACKEND=applescript "$@" > "$WORK/aih-shell.out" 2>&1; }
+  aih_from() { aih_out ORCHESTRATOR_SELF_TTY="$AIHO" TMUX="$AIHDIR/tmux-$(id -u)/orch-aio$$,1,0" TMUX_PANE=%0 "$@"; }
+  # A rotation of 'Agent: one' whose replacement would start: its host is a sleep the spawn takes
+  # for running, and the app answers that it shows no session on a window's tty.
+  AIHROTATE="
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+m.session_title = lambda tty, what: None
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+m.await_host = lambda *a, **k: None
+m.verify_mode = lambda *a, **k: 'mode: stubbed'
+m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title', 'Agent: one', '--dir', '$WORK', '--title', 'Work: one', '--prompt', 'p', '--trust', '--model', 'haiku', '--effort', 'low']))"
+  aih_out bash "$AGENT" move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
+  check "a move from that shell stays the app's, which answers nothing there: no window of the home is moved" \
+    "1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(aih_bars)"
+  aih_out "$py" -c "$AIHROTATE"; AIHRC=$?
+  check "a rotation from that shell dies before any launch, on a session the app does not show" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_out bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x'; AIHRC=$?
   check "window 0 is not closed as a window from that shell: its close is its home's, refused here, the server kept" \
-    "1|1|Orch: x⏎Agent: two⏎Agent: one" "$AIHRC|$(grep -c 'the server was NOT ended' "$WORK/aih-shell.out")|$(aih_bar)"
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c 'the server was NOT ended' "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_from bash "$AGENT" close --tty "$AIHA" --expect-title 'Agent: one'; AIHRC=$?
+  check "a caller in another tmux server closes no agent's window of this home: its prompt is not read there" \
+    "3|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "the prompt on $AIHA cannot be read" "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_from bash "$AGENT" move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
+  check "it moves none" "1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(aih_bars)"
+  aih_from "$py" -c "$AIHROTATE"; AIHRC=$?
+  check "and it rotates none: no replacement is made in its own server, and the old window is kept" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
+  aihother kill-server 2>/dev/null
   # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
   # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
   aih_reset
