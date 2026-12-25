@@ -4751,10 +4751,10 @@ export function refreshUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   return usageRead
 }
 
-// One read: the session's row says whether the deck lists it (its role); its transcript is
+// One read: the session's row says whether its usage is read (its role, USAGE_ROLES); its transcript is
 // found once, and a miss is looked for again at most once per TRANSCRIPT_RETRY_MS, so a read
-// in between never lists the projects directory. False when the session's row names no role
-// the deck lists; else true, its usage published (publishUsage).
+// in between never lists the projects directory. False when the session has no row or a role
+// whose usage is not read; else true, its usage published (publishUsage).
 async function readOwnUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, clock: () => number): Promise<boolean> {
   const id = String(await $.session.id())
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(id)}`).catch(() => '')))
