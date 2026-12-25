@@ -1240,6 +1240,158 @@ test('a review session no live session holds ends itself on its own reading, wit
   expect(logs.at(-1)).toContain('Review: pti-default-alert-policie on /dev/ttys006 (session s-done) ends itself after 10 min at rest, no live session holds it')
 })
 
+/*
+ * Seen 2026-12-24 on IznoServer: « Work: source refused 2 » and « Work: off service state 2 », launched by « Audit:
+ * TorrentMate », ended themselves after 50 and 20 min with nothing of their own running. An auditor holds nothing, so
+ * nobody held them, and each launch of the auditor wrote its chain anew less than five minutes before one of their
+ * readings: seven readings out of seven. A chain just written holds a session for a successor that has no row yet, and
+ * the auditor's row is there. Mutation: `tty => !sat.has(tty)` removed from restingSessions: the first is kept.
+ */
+test('a session launched by an auditor ends itself at its ten minutes though the auditor\'s chain was just written, one handed to a successor with no row yet is still kept', async () => {
+  const made = world()
+  const row = `${DATA}/store/sessions/s-other`
+  made.files.set(row, JSON.stringify({ ...JSON.parse(made.files.get(row)!) as object, role: 'auditor', name: 'Audit: payments' }))
+  made.written.set(`${DATA}/chains/ttys003.jsonl`, NOW)
+  const { dollar, commands, logs } = resting(made, 's-theirs', '504', 'Work: theirs')
+  const due = await ownRest(dollar, [], NOW)
+  expect(due.kind).toBe('ends')
+  if (due.kind !== 'ends') return
+  await endOwn(dollar, due.one, NOW)
+  expect(commands).toEqual(['exit'])
+  expect(logs.at(-1)).toContain('Work: theirs on /dev/ttys004 (session s-theirs) ends itself after 10 min at rest, no live session holds it')
+  // The succession: the chain that names it moved under a tty no row sits on yet.
+  const handed = resting(world(), 's-mine', '502', 'Work: mine')
+  handed.written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+  handed.files.set(`${DATA}/chains/ttys050.jsonl`, handed.files.get(`${DATA}/chains/ttys001.jsonl`)!)
+  handed.files.delete(`${DATA}/chains/ttys001.jsonl`)
+  expect((await ownRest(handed.dollar, [], NOW)).kind).toBe('kept')
+  expect((await ownRest(handed.dollar, [], NOW + HANDED_MS)).kind).toBe('ends')
+})
+
+/*
+ * The review of that change, 2026-12-25: « a session sits on the tty » was read from the rows kept, and a listing that
+ * failed keeps every row with a pid, the dead ones too, while a row with no pid is kept an hour on its age alone. A dead
+ * row left on the tty the successor was just given let the guard go, towards the close. Mutation: `alive !== null` or
+ * `row.pid &&` removed from liveRows: the session ends itself, or is closed.
+ */
+test('a session whose chain was just handed over is held though a row not proved live is left on the successor\'s tty', async () => {
+  // The succession under way, and a row left on the tty its chain moved under.
+  const handedWith = (left: object, since: number = NOW - REST_MS) => {
+    const made = resting(world(), 's-mine', '502', 'Work: mine', since)
+    made.written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+    made.files.set(`${DATA}/chains/ttys050.jsonl`, made.files.get(`${DATA}/chains/ttys001.jsonl`)!)
+    made.files.delete(`${DATA}/chains/ttys001.jsonl`)
+    made.files.set(`${DATA}/store/sessions/s-gone`, JSON.stringify({ role: 'worker', name: 'Work: gone', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), tty: '/dev/ttys050', ...left }))
+    return made
+  }
+  // The listing that fails: every row is kept, none is proved.
+  const unlisted = (made: ReturnType<typeof world>) => {
+    const run = made.dollar.process.run
+    made.dollar.process.run = async (argv: readonly string[], opts?: never) => (argv[0] === 'ps' && argv[1] === '-A' ? { exitCode: 1, stdout: '', stderr: 'denied' } : run(argv, opts))
+    return made
+  }
+  // A dead row with its pid, the listing failed; a row with no pid, written less than an hour ago. The log says which.
+  const unproved = { kind: 'kept', why: 'a chain just written names it, and the session on /dev/ttys050 is not proved running (the process listing failed, or its row holds no pid)' }
+  expect(await ownRest(unlisted(handedWith({ pid: '999' })).dollar, [], NOW)).toEqual(unproved)
+  expect(await ownRest(handedWith({}).dollar, [], NOW)).toEqual(unproved)
+  // The reading of a supervising session, past the close bound, the listing failed.
+  const net = unlisted(handedWith({ pid: '999' }, NOW - CLOSE_MS))
+  net.dollar.session.id = async () => 's-me'
+  await restingTick(net.dollar, NOW)
+  expect(net.closed()).not.toContain('/dev/ttys002')
+  // A session proved there, whatever its role, is no successor still to come: nobody holds the worker.
+  const sat = handedWith({ pid: '999', role: 'auditor', name: 'Audit: billing' })
+  const run = sat.dollar.process.run
+  sat.dollar.process.run = async (argv: readonly string[], opts?: never) => {
+    const out = await run(argv, opts)
+    return argv[0] === 'ps' && argv[1] === '-A' ? { ...out, stdout: `${String(out.stdout)}\n999 S+ ttys050` } : out
+  }
+  expect((await ownRest(sat.dollar, [], NOW)).kind).toBe('ends')
+})
+
+/*
+ * The same rests, read: a row written when its session's walk did not finish holds the pid of the host's record and no
+ * tty, and the process listing the reading has just made names the tty of that pid. Mutation: `ttyListed` taken out of
+ * liveRows: the session is not listed, ends nothing and is closed by nobody.
+ */
+test('a session whose row holds its pid and no tty is read on the tty the process listing names: it ends itself, and the one that holds it closes it past the bound', async () => {
+  const untied = (made: ReturnType<typeof world>) => {
+    const row = `${DATA}/store/sessions/s-mine`
+    const { tty: _tty, ...rest } = JSON.parse(made.files.get(row)!) as { tty: string }
+    made.files.set(row, JSON.stringify(rest))
+    return made
+  }
+  const { dollar, commands, logs } = untied(resting(world(), 's-mine', '502', 'Work: mine'))
+  const due = await ownRest(dollar, [], NOW)
+  expect(due.kind).toBe('ends')
+  if (due.kind !== 'ends') return
+  await endOwn(dollar, due.one, NOW)
+  expect(commands).toEqual(['exit'])
+  expect(logs.at(-1)).toContain('Work: mine on /dev/ttys002 (session s-mine) ends itself after 10 min at rest, said to Orch: billing')
+  // Its orchestrator's own reading, past the close bound.
+  const held = untied(resting(world(), 's-mine', '502', 'Work: mine', NOW - CLOSE_MS))
+  held.dollar.session.id = async () => 's-me'
+  await restingTick(held.dollar, NOW)
+  expect(held.closed()).toContain('/dev/ttys002')
+  // A pid the listing gives no terminal is on none: nothing is read of it.
+  const off = untied(resting(world(), 's-mine', '502', 'Work: mine'))
+  const run = off.dollar.process.run
+  off.dollar.process.run = async (argv: readonly string[], opts?: never) => {
+    const out = await run(argv, opts)
+    return argv[0] === 'ps' && argv[1] === '-A' ? { ...out, stdout: String(out.stdout).replace('502 S+ ttys002', '502 S ??') } : out
+  }
+  expect((await ownRest(off.dollar, [], NOW)).kind).toBe('kept')
+})
+
+/*
+ * Seen 2026-12-24 and 25 on three machines: sessions kept open past their ten minutes, 20 min to 22 h, and the log held
+ * no line of any; which line of the reading had kept each took five read-only scripts and two rounds on each machine.
+ * Mutation: the `logLine` of armOwn's kept reading removed: the log says nothing.
+ */
+test('a session its own reading keeps open says why in the log, once a reason', async () => {
+  const { dollar, files, commands, logs } = resting(world(), 's-mine', '502', 'Work: mine')
+  const timers = timersOf(dollar)
+  const hooks = capture<World>(registerResting)
+  const kept = () => logs.filter(line => line.includes('at rest is kept open'))
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [{ command: 'gh pr checks 7 --watch', status: 'running' }], session_crons: [] }, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await timers.at(-1)!()
+  expect(kept()).toHaveLength(1)
+  expect(kept()[0]).toContain('session s-mine at rest is kept open, read again every 10 min: still running at its last stop: gh pr checks 7 --watch')
+  // The same reason at the next reading is not said again.
+  await timers.at(-1)!()
+  expect(kept()).toHaveLength(1)
+  // Another reason is: its command ended, and a question it asked the operator is open.
+  const asked = { v: 2, id: 'Q1', sender: { session: 's-mine', name: 'Work: mine', role: 'none', machine: 'mac' }, subject: 's', context: 'c', ask: 'which one?', choices: [], recommended: null, why: null, blocks: 'the merge', at: '2026-12-02T10:40:00.000Z', answer: null, seq: 1 }
+  files.set(`${DATA}/round/q1.json`, JSON.stringify({ ...asked, status: 'open' }))
+  await dollar.state.set({ plugin: 'orchestrator', key: 'restInFlight' }, [])
+  await timers.at(-1)!()
+  expect(kept()).toHaveLength(2)
+  expect(kept()[1]).toContain('session s-mine at rest is kept open, read again every 10 min: a question is open between it and the operator')
+  files.set(`${DATA}/round/q1.json`, JSON.stringify({ ...asked, status: 'answered', answer: { text: 'A', at: '2026-12-02T10:45:00.000Z' } }))
+  await timers.at(-1)!()
+  expect([commands, kept().length]).toEqual([['exit'], 2])
+  // A turn's end starts another rest: a reason said in the one before is said in this one.
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [{ command: 'gh pr checks 7 --watch', status: 'running' }], session_crons: [] }, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await timers.at(-1)!()
+  expect(kept()).toHaveLength(3)
+  expect(kept()[2]).toContain('session s-mine at rest is kept open, read again every 10 min: still running at its last stop: gh pr checks 7 --watch')
+  // What the reading says of the rests seen: a stop not known, a row no walk gave a pid or a tty, a chain handed over.
+  expect(await ownRest(resting(world(), 's-mine', '502', 'Work: mine').dollar, null, NOW)).toEqual({ kind: 'kept', why: 'what its last stop left running is not known' })
+  const bare = resting(world(), 's-mine', '502', 'Work: mine')
+  const { pid: _pid, tty: _tty, ...rest } = JSON.parse(bare.files.get(`${DATA}/store/sessions/s-mine`)!) as { pid: string; tty: string }
+  bare.files.set(`${DATA}/store/sessions/s-mine`, JSON.stringify(rest))
+  expect(await ownRest(bare.dollar, [], NOW)).toEqual({ kind: 'kept', why: 'its row holds no tty' })
+  const handed = resting(world(), 's-mine', '502', 'Work: mine')
+  handed.written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+  handed.files.set(`${DATA}/chains/ttys050.jsonl`, handed.files.get(`${DATA}/chains/ttys001.jsonl`)!)
+  handed.files.delete(`${DATA}/chains/ttys001.jsonl`)
+  expect(await ownRest(handed.dollar, [], NOW)).toEqual({ kind: 'kept', why: 'a chain just written names it, for a successor whose row is not written yet' })
+  handed.files.delete(`${DATA}/store/sessions/s-mine`)
+  expect(await ownRest(handed.dollar, [], NOW)).toEqual({ kind: 'kept', why: 'no live row of its session' })
+})
+
 test('what keeps a launched session open: a turn, a rest short of the bound, the operator\'s answer, a resident\'s place, a role that waits', async () => {
   const kind = async (id: string, pid: string, name: string, change: (made: ReturnType<typeof world>) => void = () => undefined, inFlight: readonly string[] | null = []) => {
     const made = world()

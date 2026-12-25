@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { lint } from './brief-lint.ts'
 import { rowOfBrief } from './succession.ts'
-import { citedSections, hisWordsOn, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import { citedSections, git, hisWordsOn, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
 import type { Sent } from './lib/operator-words.ts'
 
 let dir = ''
@@ -620,4 +621,15 @@ test('phase: a report derived from --out that already exists is refused, naming 
   assert.equal(w.err.join(''), `brief: phase: ${taken} already exists, and the worker would overwrite it: pass --report <a new path>\n`)
   assert.equal(readFileSync(taken, 'utf8'), 'report of an older round')
   assert.equal(w.phase('--report', join(w.briefs, 'report-routes-2.md')), 0)
+})
+
+test('git keeps the status column of the first line of a status', () => {
+  const run = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { stdio: 'ignore' })
+  run('init', '-q')
+  writeFileSync(join(dir, 'a.txt'), 'one\n')
+  run('add', 'a.txt')
+  run('commit', '-q', '-m', 'one')
+  // Changed and not staged: the first column is a space.
+  writeFileSync(join(dir, 'a.txt'), 'two\n')
+  assert.equal(git(dir, ['status', '--porcelain']), ' M a.txt')
 })

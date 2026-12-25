@@ -32,6 +32,8 @@ function world(answer: () => unknown, gate: () => unknown = () => ({ result: JSO
   const reads: unknown[] = []
   const prompts: string[] = []
   let now = ASKED_AT + 60_000
+  // What the host answers a submitted line: nothing when it took it.
+  let taken: () => unknown = () => undefined
   const $ = hostOf({
     plugin: { root: ROOT },
     env: { get: async (name: string) => (name === 'ORCHESTRATOR_STATE_DIR' ? STATE : name === 'HOME' ? '/home' : undefined) },
@@ -45,9 +47,9 @@ function world(answer: () => unknown, gate: () => unknown = () => ({ result: JSO
       calls.push(input)
       return answer()
     } },
-    prompt: { submit: async (input: { text: string }) => { prompts.push(input.text); return undefined } },
+    prompt: { submit: async (input: { text: string }) => { prompts.push(input.text); return taken() } },
   })
-  return { $, files, calls, reads, prompts, at: (ms: number) => { now = ms } }
+  return { $, files, calls, reads, prompts, at: (ms: number) => { now = ms }, takes: (answers: () => unknown) => { taken = answers } }
 }
 
 test('the pull requests a question names in its text, once each', () => {
@@ -100,6 +102,22 @@ test('the gate is run on the session\'s own open question after an hour and unde
   w.files.delete(`${STATE}/round/q1.json`)
   await recheck(w.$, 's-orch', checked)
   expect(checked.size).toBe(0)
+})
+
+test('a Ready line the host dropped is not counted told: it is said again at the next check due', async () => {
+  const w = world(() => ({ result: 'ready' }))
+  const checked = new Map<string, Checked>()
+  await recheck(w.$, 's-orch', checked)
+  const line = readyText({ id: 'q1', subject: 'gate of acme/infra#219' }, { repo: 'acme/infra', pr: 219 })
+  // The host's own answer for a line it did not run, as its log of 2026-12-22 holds it.
+  w.takes(() => ({ drop: 'the session was stopped and nobody has sent input since' }))
+  w.at(ASKED_AT + RECHECK_EVERY_MS)
+  await expect(recheck(w.$, 's-orch', checked)).rejects.toThrow('the host dropped the Ready line: the session was stopped and nobody has sent input since')
+  expect(checked.get('q1|acme/infra#219')?.told).toBe(false)
+  w.takes(() => undefined)
+  w.at(ASKED_AT + 2 * RECHECK_EVERY_MS)
+  expect(await recheck(w.$, 's-orch', checked)).toEqual([line])
+  expect(w.prompts).toEqual([line, line])
 })
 
 test('Ready is asked only where pr-gate says the pull request is the account\'s own; a failed read is no check, tried again at the next beat', async () => {
