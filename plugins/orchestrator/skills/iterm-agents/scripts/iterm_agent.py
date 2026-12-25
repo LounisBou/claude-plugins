@@ -3161,10 +3161,11 @@ def open_audit_window(socket, after, title, cwd, command, made):
 #
 # Everything the launcher asks of the terminal goes through ONE object: find a session by its
 # tty, make one, list them, read a screen, close one, put one elsewhere, and say who owns a
-# chain. The subcommands below call `terminal()`, `terminal_for()` for a tty they are given, and
-# the iTerm object itself for the tab of a home session; a second terminal can stand beside the
-# iTerm one by implementing the same methods. The choice is made in `terminal()` and
-# `terminal_for()`.
+# chain. The subcommands below call `terminal()` for the caller's and `terminal_for()` for a tty
+# they are given; where the target is known beforehand they take the object itself: the iTerm one
+# for the tab of a home session, a server's windows for a server they found themselves (a home
+# server, or `AgentsHome` for the agents of a session in no home). A second terminal can stand
+# beside the iTerm one by implementing the same methods.
 #
 # A chain entry's `tab_id` is whatever the terminal hands back for the session it made. The
 # launcher stores it, compares it and writes it as an opaque string; only the terminal that
