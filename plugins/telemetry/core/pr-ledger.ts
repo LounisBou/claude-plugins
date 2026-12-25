@@ -532,6 +532,8 @@ export function readyRows(input: RowsRead): ReadyRow[] {
   const now = input.now ?? Date.now()
   return unheldRows(input).flatMap(row => {
     const { blocker } = row
+    // A finding is the operator's to rule on: it is ready for no worker.
+    if (row['class'] === FINDING_CLASS) return []
     // A date still to come holds the row, but a defect nobody launched (`heldByDate`).
     if (!blockerFallen(blocker, now) && (typeof blocker !== 'string' || untilOf(blocker) === undefined || heldByDate(row, now))) return []
     // A deferred row comes back on its date, an `until`: any other blocker is no date.
@@ -677,6 +679,26 @@ function namedRow(row: OpenRow): ReadyRow {
   const words = typeof row['label'] === 'string' ? row['label'].trim() : ''
   const keyword = /^[^\s:]+/u.exec(words)?.[0] ?? ''
   return { id: row.id, keyword: keyword === '' ? 'no keyword' : keyword, subject: subjectOf(words), ...(isPutOff(row) ? { deferred: true as const } : {}) }
+}
+
+/**
+ * The class of a row that is a reading's finding: a defect read in code, in an audit or a review, that nobody saw
+ * happen. It calls no worker and holds no wait: the operator rules on it (his word, 2026-12-25).
+ */
+export const FINDING_CLASS = 'finding'
+
+/** The open findings of the records, each by its subject. */
+export function findingRows(input: Pick<RowsRead, 'texts'>): ReadyRow[] {
+  return input.texts.flatMap(text => rowsIn(text)).flatMap(row => {
+    const { id } = row
+    return typeof id === 'number' && row['state'] === 'open' && row['class'] === FINDING_CLASS ? [namedRow({ ...row, id })] : []
+  })
+}
+
+/** « Constats de lecture non lancés, à faire trancher par l'opérateur en une question : <subject> (ligne <id>) ; … »; null when none. */
+export function findingRowsLine(list: readonly ReadyRow[]): string | null {
+  if (list.length === 0) return null
+  return `Constats de lecture non lancés, à faire trancher par l'opérateur en une question : ${list.map(row => `${row.subject !== '' ? row.subject : row.keyword} (ligne ${row.id})`).join(' ; ')}`
 }
 
 /** The classes of a row whose work is a defect. */

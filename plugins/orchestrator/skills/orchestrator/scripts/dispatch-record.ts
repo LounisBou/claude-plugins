@@ -21,15 +21,15 @@ import { openWait, settleWait } from './lib/row-wait.ts'
 import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, trialLines, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
 import { AUDIT_CONTRACT, prRefsOf, type Edge, type Facts, type Step } from '../../../core/learning.ts'
-import { archiveOf, everyAgentOf, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
+import { archiveOf, everyAgentOf, FINDING_CLASS, heldByDate, isDefectClass, isLedgerMarked, isReadingClass, ledgerLineOf, ledgerLines, parsePrRef, prKey, statusText, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerSet } from '../../../core/pr-ledger.ts'
 import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|seen|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'seen', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -698,8 +698,11 @@ async function facts(ctx: Context, id: string, args: readonly string[]): Promise
 }
 
 async function open(ctx: Context, args: readonly string[]): Promise<void> {
-  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker', '--from'], ['--cascade', '--explore'])
-  const klass = currentClass(last(found, '--class'))
+  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker', '--from', '--seen'], ['--cascade', '--explore'])
+  const asked = currentClass(last(found, '--class'))
+  // A defect nobody saw happen is a reading's finding: it calls no worker, the operator rules on it.
+  const seen = last(found, '--seen').trim()
+  const klass = isDefectClass(asked) && seen === '' ? FINDING_CLASS : asked
   const tier = last(found, '--tier')
   const model = last(found, '--model')
   const effort = last(found, '--effort')
@@ -737,6 +740,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       if (blocker !== undefined) row['blocker'] = blocker
       if (why !== '') row['why'] = why
       if (from !== undefined) row['from'] = from
+      if (seen !== '') row['seen'] = seen
       if (spend !== undefined) row['spend'] = spend
       Object.assign(row, openWait(row, ctx.deps.now().getTime()))
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
@@ -746,6 +750,10 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   }
   ctx.row = String(id)
   say(ctx, String(id))
+  if (klass !== asked) {
+    warn(ctx, `row ${id} is a finding, not a ${asked}: nothing says it was seen to happen, so it calls no worker and the operator rules on it. Seen in service, at a trial or by a red test, or ordered by him: dispatch-record.sh seen ${ctx.record} ${id} "<what was seen, where, when, or his dated words>" (or open with --seen)`)
+    return
+  }
   noteStep(ctx, 'open', String(id), 'implement', 'start')
 }
 
@@ -1286,7 +1294,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'summary') return summary(ctx, rest)
   if (cmd === 'yield') return yieldReport(ctx, rest)
   if (cmd === 'goals') return goals(ctx, rest)
-  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
+  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, seen, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
   const id = argv[2] ?? ''
   if (id === '') die(ctx, `${cmd}: a row id is required`)
   requireRow(ctx, cmd, id)
@@ -1310,6 +1318,17 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'facts') return facts(ctx, id, args)
   if (cmd === 'close') return close(ctx, id, args)
   // blocker and note change an open row: what it waits on, and the judgment a successor needs on it.
+  if (cmd === 'seen') {
+    // What was seen, where and when, or the operator's dated words: a finding becomes a defect, which is fixed.
+    const said = (args[0] ?? '').trim()
+    if (args.length !== 1 || said === '') die(ctx, "seen: give what was seen, where and when, or the operator's dated words, one argument")
+    if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `seen: row ${id} is not open`)
+    rewrite(ctx, id, row => {
+      row['seen'] = said
+      if (row['class'] === FINDING_CLASS) row['class'] = 'defect'
+    })
+    return
+  }
   if (cmd === 'blocker' || cmd === 'note') {
     if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `${cmd}: row ${id} is not open`)
     if (args.length !== 1) die(ctx, cmd === 'blocker' ? `blocker: give the row's blocker, one of ${BLOCKER_FORMS}` : 'note: give the note, one argument ("" removes it)')

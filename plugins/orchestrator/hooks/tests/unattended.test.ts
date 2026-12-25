@@ -384,6 +384,15 @@ test('the reading names the open defect rows with no live agent and no date, wha
   expect((await readUnattended(unread.dollar, 's-orch', NOW))?.defectLine).toBe(null)
 })
 
+test('the reading names the open findings for the operator: none is ready, none is a defect to staff', async () => {
+  const { dollar, files } = world({ launcher: '' })
+  files.set(RECORD, readyRecord([ROW(61, 'READ: a path that would lose a file', { class: 'finding', blocker: 'none' }), ROW(62, 'CLOSED: ruled out', { class: 'finding', state: 'closed' })]))
+  const reading = await readUnattended(dollar, 's-orch', NOW)
+  expect(reading?.ready).toEqual([])
+  expect(reading?.defectLine).toBe(null)
+  expect(reading?.findingLine).toBe("Constats de lecture non lancés, à faire trancher par l'opérateur en une question : a path that would lose a file (ligne 61)")
+})
+
 test('the defect line leaves out the rows whose blocker is still to come, a release read on the continuous deploy\'s last install', async () => {
   const rows = [
     ROW(50, 'the row waited on', { class: 'feature', blocker: 'measure the load' }),

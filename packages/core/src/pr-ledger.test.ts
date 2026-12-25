@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   agentsOf, archiveOf, carriesReady, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
-  blockerFallen, defectRowsLine, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
+  blockerFallen, defectRowsLine, findingRows, findingRowsLine, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
 const AT = '2026-11-14T10:00:00Z'
@@ -204,6 +204,17 @@ describe('an unattended pull request', () => {
     }
     const ready = (text: string, over: { lines?: LedgerLine[]; live?: string[] } = {}) =>
       readyRows({ texts: [text], lines: over.lines ?? [], live: new Set(over.live ?? []) })
+
+    it('is no finding: a finding calls no worker, is listed for the operator, and its line names each by its subject', () => {
+      const text = rowText({ class: 'finding', label: 'READ: a path that would lose a file' }) + rowText({ id: 13, class: 'finding', label: 'READ: an error swallowed', state: 'closed' })
+        + rowText({ id: 14 })
+      assert.deepEqual(ready(text).map(r => r.id), [14])
+      assert.deepEqual(unstaffedDefects({ texts: [text], lines: [], live: new Set() }), [])
+      assert.deepEqual(findingRows({ texts: [text] }), [{ id: 12, keyword: 'READ', subject: 'a path that would lose a file' }])
+      assert.equal(findingRowsLine(findingRows({ texts: [text] })),
+        "Constats de lecture non lancés, à faire trancher par l'opérateur en une question : a path that would lose a file (ligne 12)")
+      assert.equal(findingRowsLine([]), null)
+    })
 
     it('is named with its id, keyword and subject when its blocker is none and no agent, no pull request holds it', () => {
       assert.deepEqual(ready(rowText()), [{ id: 12, keyword: 'TOKENDRIFT', subject: 'the context fills' }])

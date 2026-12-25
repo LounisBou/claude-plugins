@@ -6,7 +6,7 @@
 // the orchestrator on a pull request merged, closed or entering the anomaly. Every read is bounded;
 // one that fails is said, never a refusal.
 import {
-  archiveOf, defectRowsLine, everyAgentOf, isLedgerMarked, ledgerLines, prKey, prStatesOf, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
+  archiveOf, defectRowsLine, everyAgentOf, findingRows, findingRowsLine, isLedgerMarked, ledgerLines, prKey, prStatesOf, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
   withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
 import { isTemporary, updateOver } from '../core/store-io.ts'
@@ -35,6 +35,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `autoMerge`: github's auto-merge list as read for this reading (empty when no pull request carries Ready, or when it could not be read).
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
 // `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`).
+// `findingLine`: the open findings, which call no worker: the operator rules on them.
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
 // `live`: the names the launcher lists running (every one a line names when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
@@ -45,7 +46,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `atReady`: the lines still open whose pull request carries Ready and whose agent, put on it last or before, the launcher lists running: the module closes that agent once it is done (close-agent.ts). `readyHeads`: the head each open pull request carries Ready at.
 // `forge`: the file's current reading of each of the session's lines still open, by `owner/name#n`: its head, its base and its `mergeable`.
 export type Reading = {
-  list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null; defectLine: string | null
+  list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null; defectLine: string | null; findingLine: string | null
   ended: Ended[]; kept: LedgerLine[]; atReady: LedgerLine[]; readyHeads: ReadonlyMap<string, string>; records: RecordText[]; live: ReadonlySet<string>; tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>; listed?: boolean; wanted: boolean
   openKeys: string[]; forge: ReadonlyMap<string, FilePr>; orchestration: string | null
 }
@@ -317,7 +318,7 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const keptKeys = new Set(kept.map(line => prKey(line.repo, line.pr)))
   const forge = new Map(repos.filter(repo => !unread.includes(repo)).flatMap(repo => prsOfRepo(file, repo, now) ?? [])
     .filter(pr => pr.state === 'OPEN' && keptKeys.has(prKey(pr.repo, pr.pr))).map(pr => [prKey(pr.repo, pr.pr), pr] as const))
-  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge, orchestration: orchestrationOf(row.name) }
+  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, findingLine: findingRowsLine(findingRows({ texts })), ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge, orchestration: orchestrationOf(row.name) }
 }
 
 // Whether a record's text holds a closed row whose `agent` field names an agent.
@@ -409,7 +410,7 @@ export function register(on: On<Held>): void {
       const reading = await boundedReading($, sessionId)
       if (reading !== null) {
         // Each line is told apart: a change of one never says the others again.
-        const read = [reading.line, reading.readyLine, reading.defectLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
+        const read = [reading.line, reading.readyLine, reading.defectLine, reading.findingLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
         const before = lastRead.get(sessionId) ?? []
         lastRead.set(sessionId, read)
         // A change leaves the new lines only, beside the lines an earlier turn end left that no prompt has said yet and that still hold.
