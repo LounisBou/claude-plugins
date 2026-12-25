@@ -3602,6 +3602,8 @@ test('two replicas and a question asked here, due together, are one wake that na
   for (const name of ['Orch: a', 'Orch: b', 'Orch: c']) expect(wake).toContain(name)
 })
 
+// The operator's ruling, 2026-12-25: « Seulement panneau fermé : une question d'une autre machine, urgente ou non,
+// ne le réveille que si le panneau n'est pas ouvert. »
 test('a replica wakes the coordinator with the pane closed only, urgent or not: open, the pane shows it', async () => {
   const urgent = farReplica('s-urgent', 'Orch: far', minutesAgo(2), { urgent: true })
   const shown = await wakingCoordinator([entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })])
