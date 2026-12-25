@@ -214,6 +214,120 @@ def resume_line(launcher, pid):
             ia.die("resume-line: pid %s: %s" % (pid, exc))
 
 
+def worked_in(path):
+    """The directory a session works in: the last `cwd` its transcript carries. Its process and the
+    host's record of it keep the directory of its launch."""
+    last = ""
+    with contextlib.suppress(OSError), open(path or "", errors="replace") as fh:
+        for line in fh:
+            if '"cwd"' in line:
+                with contextlib.suppress(ValueError, AttributeError):
+                    last = json.loads(line).get("cwd") or last
+    return last
+
+
+def switch(launcher, args):
+    """`switch --tty <tty> --expect-title <name> --plan <1|2> [--trust]`: the session at rest in the tmux pane on
+    `tty` started again in that pane on the account of the plan named: the same conversation under its
+    id and its name, in its window, in the directory it works in, the chains naming its new tty. No key
+    is sent to the host: the trust of its directory and its owner are written ahead, as `spawn --resume`
+    writes them, so it asks nothing. The first hand-made switch (2026-12-25) answered the host's dialogs
+    by keys and came back as a copy: another id, the first prompt for a name, the launch's directory,
+    and a session its launcher no longer knew for its own."""
+    global ia
+    ia = launcher
+    tty, plan = args.tty, args.plan
+    if not tty or not args.expect.strip() or plan not in ("1", "2"):
+        ia.die("switch: --tty, --expect-title and --plan 1 or 2 are required")
+    server = ia.home_window_home(tty)[0] or ia.home_of_window0(tty)[0] or ia.agents_home_of(tty)
+    if not server:
+        ia.die("switch: no window of this home session runs on %s" % tty)
+    term = (ia.AgentsHome if server.startswith(ia.AGENTS_SOCKET_PREFIX) else ia.TmuxTerminal)(server)
+    pane = term.window_of(tty, "switch")
+    wanted = ia.stable_title(args.expect)
+    if wanted not in ia.stable_title(pane.name) and wanted not in ia.live_name_on(tty):
+        ia.die("switch: refused: the window on %s is named '%s', which does not contain '%s'"
+               % (tty, pane.name, args.expect))
+    host = ia.host_identity(tty)
+    config = ia.process_config(host[0]) if host else None
+    if config is None:
+        ia.die("switch: the host on %s, or the plan it runs on, cannot be read" % tty)
+    pid, target = host[0], ia.config_of_plan(plan)
+    if ia.same_plan(config, target):
+        ia.die("switch: refused: the session on %s already runs on plan %s" % (tty, plan))
+    if pid in ancestors(processes(), str(os.getpid())):
+        ia.die("switch: refused: %s is this session's own window" % tty)
+    words = ia.host_argv(pid) or []
+
+    def at_rest():
+        with ia.on_plan(config):
+            if (ia.host_registry(pid) or {}).get("status") == "busy":
+                ia.die("switch: refused: the session on %s is in a turn" % tty)
+    with ia.on_plan(config):
+        record = ia.host_registry(pid) or {}
+        sid = record.get("sessionId") or ""
+        cwd = worked_in(ia.transcript_of_session(sid, any_plan=True)) if sid else ""
+        trusted = ia.directory_is_trusted(cwd) is True
+        try:
+            line = resume_of(pid, target, dict(record, cwd=cwd), "")
+        except ValueError as exc:
+            ia.die("switch: the session on %s: %s" % (tty, exc))
+    at_rest()
+    ia.await_unsent("switch", tty, ia.watched(lambda: term.prompt_lines(tty)))
+    with ia.on_plan(target):
+        ia.refuse_unpassed_account(target, next((b for a, b in zip(words, words[1:]) if a == "--permission-mode"), ""))
+        account = ia.account_of_config(target)
+        # Under the target's own folder: a transcript its host does not find is no resume.
+        owner = ia.owner_of_transcript(ia.transcript_of_session(sid) or "")
+        if not account or not owner or (owner.get("accountUuid") != account[0]
+                           and ia.move_session_owner(sid, target, write=False) is None):
+            ia.die("switch: refused: session %s cannot be handed to the account of plan %s, whose record or "
+                   "the session's owner cannot be read: the host would stop on its question" % (sid, plan))
+        ia.settle_trust(cwd, trusted or args.trust, "switch")
+    for child, (parent, _, command) in sorted(processes().items()):
+        if parent == pid:
+            print("switch: ends with the session: pid %s %s" % (child, command[:160]), file=sys.stderr)
+    print("switch: the cache is per account: the whole context of session %s is written again" % sid,
+          file=sys.stderr)
+    name = record.get("name") or pane.name
+    program = "%s -l %s" % (ia.LOGIN_SHELL, ia.write_launch_script(line, name, "switch"))
+    # Read again, then written last, every refusal passed: the session that stays keeps its owner.
+    at_rest()
+    with ia.on_plan(target):
+        ia.move_session_owner(sid, target)
+    ia.tmux_out(term.on(["respawn-pane", "-k", "-t", pane.pane, program]), "switch")
+
+    def pane_says(call, *words):
+        # What tmux prints for the pane, "" once it is gone: nothing dies past the respawn but below.
+        with contextlib.suppress(ia.TmuxError):
+            done = ia.tmux_call(term.on([call, "-t", pane.pane, *words]))
+            return done.stdout if done.returncode == 0 else ""
+        return ""
+    new = pane_says("display-message", "-p", "#{pane_tty}").strip()
+    inside = ia.socket_inside(server)
+    tab, own = "tmux:%s:%s" % (inside, pane.window), "tmux:%s:%s" % (inside, pane.pane)
+    # Its own chain first: the write of the other prunes the chain of a tty no host runs on.
+    if new and new != tty and ia.chain_owned(ia.chain_read(tty), own):
+        ia.chain_transfer(tty, own, new, own)
+    if new:
+        ia.chain_repoint_tab(tab, tab, new)
+
+    def resumed():
+        # The same session, registered by the process this pane now runs or one below it, at a prompt
+        # of its own: the record of the old host, slow to leave, is another process's.
+        with ia.on_plan(target), contextlib.suppress(Exception):
+            top, table = pane_says("display-message", "-p", "#{pane_pid}").strip(), processes()
+            return (any((ia.host_registry(p) or {}).get("sessionId") == sid
+                        for p in table if top in [p, *ancestors(table, p)])
+                    and ia.prompt_text(lambda: term.prompt_lines(new)) is not None)
+        return False
+    if not (new and until(resumed, ia.SPAWN_TIMEOUT)):
+        ia.die("switch: session %s did not come up at its prompt in its pane within %ds. Read that pane before "
+               "starting it again, a host may still be coming up there; it shows:\n%s\nit is started by: %s"
+               % (sid, ia.SPAWN_TIMEOUT, pane_says("capture-pane", "-p").rstrip() or "(the pane is gone)", program))
+    print("switched %s to plan %s on %s" % (name, plan, new))
+
+
 def read_sessions(table, servers, report, refused):
     """Every session of a home server or of iTerm2's tabs, a host another one started on its tty apart."""
     panes = {tty: socket for socket, server in servers.items() for tty in server["panes"]}
