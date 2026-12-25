@@ -2946,8 +2946,8 @@ def home_of_window0(tty):
 
 
 _home_windows = {}
-# Whether this run is a close or a screen by a caller in no tmux (over ssh, a cron): the one
-# caller outside a home server that an agent's window of it is found for.
+# Whether this run is a close or a screen by a caller in no tmux (over ssh, a cron), the one
+# caller outside a home server that an agent's window of it is found for: set once, by `main`.
 FROM_NO_TMUX = False
 
 
@@ -8014,10 +8014,8 @@ def cmd_screen(args):
     means reading what it is stopped on. The typed-command era read this through a
     scripting bridge; dropping that bridge dropped the reading with it, and the round that
     followed spent its sessions parked on a question nobody could see."""
-    global FROM_NO_TMUX
     if not args.tty:
         die("screen: --tty is required")
-    FROM_NO_TMUX = not tmux_owner()
 
     term, tty = terminal_for(args.tty), args.tty
     if term is ITERM:
@@ -9508,13 +9506,12 @@ def close_watch(host_tty, expect):
 
 
 def cmd_close(args):
-    global CLOSE_PROVED, FROM_NO_TMUX
+    global CLOSE_PROVED
     if args.bench or args.socket:
         close_bench(args)
         return
     if not args.tty:
         die("close: --tty is required")
-    FROM_NO_TMUX = not tmux_owner()
     # A title given empty, an unset variable's, would match every tab and close whatever
     # holds the tty now.
     if args.expect is not None and not args.expect.strip():
@@ -11097,9 +11094,11 @@ def main():
     if not isinstance(request, dict) or request.get("version") != LAUNCHER_ARGS["version"]:
         die("the launcher's request is not of version %s of its argument set"
             % LAUNCHER_ARGS["version"])
+    global FROM_NO_TMUX
     command = request.get("command")
     if command not in COMMANDS:
         die(LAUNCHER_ARGS["usage"])
+    FROM_NO_TMUX = command in ("close", "screen") and not tmux_owner()
     if "words" in request:
         COMMANDS[command](request["words"])
     else:
