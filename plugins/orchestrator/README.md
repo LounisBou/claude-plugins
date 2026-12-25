@@ -196,6 +196,9 @@ supervision elsewhere. Its shape is `hooks/deck.ts`'s `Deck`, and
 }
 ```
 
+`unattached_agents` holds the workers no live orchestrator's chain names, and every session of no
+role, or auditor, in a named tab of this machine.
+
 A remote orchestrator has `machine` set and `tty` null: there is no tab to focus on this
 machine. `tmux` names a session's window in a home session (`<session>:@N.%N`), null elsewhere. `waiting.kind` is `operator` or `done`; `urgent` is true when the sender marked its
 open question so. Orchestrators come sorted by name.
