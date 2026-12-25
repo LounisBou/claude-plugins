@@ -2406,9 +2406,10 @@ let inFlightAtStop: readonly string[] | null = null
 // The rest are turns counted: `asked` when a word of its orchestrator, or any prompt but a peer's, last came, `told` when
 // another agent's did, `toolAt` when a tool last ran, `saidAt` the last turn whose end was sent. A word or a work that
 // `saidAt` does not cover is still owed, however many turns ended unsent since. A reload owes: `asked` is not before it.
+// `endedAt` is the instant the last turn end was seen, none since a reload.
 let relayMemory = freshRelayMemory()
 function freshRelayMemory() {
-  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false, asked: 0, told: -1, toolAt: 0, saidAt: 0 }
+  return { turns: 0, seq: 0, sent: new Map<string, number>(), sending: new Set<string>(), markedAt: 0, answered: false, worked: false, asked: 0, told: -1, toolAt: 0, saidAt: 0, endedAt: null as number | null }
 }
 
 // The coordinator's round reading, module memory that register and registerWake share: a reload
@@ -2762,6 +2763,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     // session nor done by it since its last end sent: whatever the turn says was said. A word come during that end's turn was not in it.
     const restates = relayMemory.told >= relayMemory.turns - 1 && relayMemory.asked < relayMemory.saidAt && relayMemory.toolAt <= relayMemory.saidAt
     if (!e.agentId) relayMemory.answered = relayMemory.worked = false
+    const since = relayMemory.endedAt
+    if (!e.agentId) relayMemory.endedAt = await clockNow($)
     try {
       // A turn the person interrupted is his; any other end is read, a stop the host wrote included.
       if (!e.agentId && e.reason !== 'aborted' && e.isAborted !== true) {
@@ -2771,7 +2774,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         const back = await withDeadline(takeBack($, sessionId, declarations).catch(err => logLine($, 'supervision', `succession held: ${messageOf(err)}`)), RELAY_BOUND_MS)
         if (isDegradedPass(back)) await logLine($, 'supervision', `succession held: not taken back within ${RELAY_BOUND_MS} ms`)
         const declared = { wait: declarations.current(), handedOver: declarations.handedOver(sessionId) }
-        const held = { turn: relayMemory.turns, acknowledges, restates }
+        const held = { turn: relayMemory.turns, acknowledges, restates, since }
         const done = await withDeadline(relayTurnEndTried($, { answer: declarations.reportedWith(String(e.answer ?? '')), turnId: e.turnId, inFlight, reason: e.reason ?? 'answer', declared, held }), RELAY_BOUND_MS)
         if (isDegradedPass(done)) await logLine($, 'supervision', `relay: session ${sessionId}'s try 1 ${UNFINISHED}`)
         // The wait just written is what the pane shows: the row left for the pull follows it.
@@ -3574,8 +3577,9 @@ const RELAY_RETRY_MS = [15000, 30000, 60000, 120000]
 const UNFINISHED = `did not finish within ${RELAY_BOUND_MS} ms: it goes on, and a failure is said when it answers`
 
 // The turn end a relay holds: the turn it ended (relayMemory.turns then) and the host's stop its
-// first read found, kept so a later try never reads a transcript a newer turn has moved on.
-type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean; restates?: boolean }
+// first read found, kept so a later try never reads a transcript a newer turn has moved on; `since`,
+// the instant the turn before it was seen to end, which bounds that read (relay.ts stopInTail).
+type HeldTurnEnd = { turn: number; stop?: HostStop | null; deliveredAt?: string; acknowledges?: boolean; restates?: boolean; since?: number | null }
 
 /*
  * No orchestrator to send a turn end to: the reason, which is tried again (a successor's row may not be written yet).
@@ -3725,7 +3729,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const worded = hostStopOf(answer)
   const tailed = reason !== 'answer' || answer.trim() === '' || worded !== null
   if (tailed && held.stop === undefined && !movedOn(held)) {
-    const read = await stopAtTail($, sessionId)
+    const read = await stopAtTail($, sessionId, held.since ?? null)
     if (read !== undefined) held.stop = read
   }
   const { row, name, pid, tty, late } = await selfOf($, sessionId)
@@ -3879,11 +3883,11 @@ const STOP_TAIL_BYTES = 65536
 
 // The stop the session's transcript ends on (relay.ts stopInTail), null when it ends on none.
 // Undefined when the transcript could not be read.
-async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
+async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string, since: number | null): Promise<HostStop | null | undefined> {
   const path = await transcriptPathOf($, sessionId)
   if (path === '') return undefined
   const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)
-  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? '')) : undefined
+  return tail && tail.exitCode === 0 ? stopInTail(String(tail.stdout ?? ''), since) : undefined
 }
 
 // An agent stopped by the host, told to its orchestrator in one line, once per stop (relay.ts

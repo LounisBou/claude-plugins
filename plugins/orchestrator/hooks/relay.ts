@@ -458,8 +458,12 @@ export function hostStopOf(text: string): HostStop | null {
 // host's system lines skipped) when the host wrote it (`isApiErrorMessage`, which each of its limit
 // and error lines carries and no line of the model does), read by its text, an unknown error text
 // said as an API error. Null when the turn ended on the model's own words, or a prompt came after.
-export function stopInTail(tail: string): HostStop | null {
+// `since`, the instant the turn before was seen to end: a prompt written after the host's line and
+// before this turn's end (a message of another session, one queued) is passed over, the line dated
+// after that instant being this turn's. Without it the last line alone is read.
+export function stopInTail(tail: string, since: number | null = null): HostStop | null {
   const lines = tail.split('\n')
+  let prompted = false
   for (let i = lines.length - 1; i >= 0; i--) {
     let line: unknown
     try {
@@ -467,10 +471,15 @@ export function stopInTail(tail: string): HostStop | null {
     } catch {
       continue
     }
-    const fields = typeof line === 'object' && line !== null ? line as { type?: unknown; isApiErrorMessage?: unknown; message?: { content?: unknown } } : {}
-    if (fields.type === 'user') return null
+    const fields = typeof line === 'object' && line !== null ? line as { type?: unknown; isApiErrorMessage?: unknown; timestamp?: unknown; message?: { content?: unknown } } : {}
+    if (fields.type === 'user') {
+      if (since === null) return null
+      prompted = true
+      continue
+    }
     if (fields.type !== 'assistant') continue
     if (fields.isApiErrorMessage !== true) return null
+    if (prompted && (since === null || !(Date.parse(String(fields.timestamp)) > since))) return null
     const content = fields.message?.content
     const text = typeof content === 'string' ? content
       : Array.isArray(content) ? content.map(part => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('') : ''

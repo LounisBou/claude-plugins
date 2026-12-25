@@ -1015,8 +1015,8 @@ test('an agent the host halted at its weekly limit is told to its orchestrator o
   expect(fx.sent.length).toBe(1)
 })
 
-// The fake host whose transcript ends on `lines`, as `tail` reads it.
-function tailed(fx: ReturnType<typeof fake>, lines: readonly string[]) {
+// The fake host whose transcript ends on `lines`, as `tail` reads it, its clock at `now` when one is given.
+function tailed(fx: ReturnType<typeof fake>, lines: readonly string[], now?: () => number) {
   const transcript = `${HOME}/.claude/projects/-w/s-one.jsonl`
   const { list } = fx.dollar.fs
   const { run } = fx.dollar.process
@@ -1024,6 +1024,7 @@ function tailed(fx: ReturnType<typeof fake>, lines: readonly string[]) {
     ...fx.dollar,
     fs: { ...fx.dollar.fs, list: async (dir: string) => (dir === `${HOME}/.claude/projects` ? [{ name: '-w', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] : list(dir)), exists: async (p: string) => p === transcript || fx.files.has(p) },
     process: { run: async (argv: readonly string[]) => (argv[0] === 'tail' && argv[3] === transcript ? { exitCode: 0, stdout: `${lines.join('\n')}\n`, stderr: '' } : run(argv)) },
+    ...(now ? { clock: { now: async () => now() } } : {}),
   }
 }
 
@@ -1050,6 +1051,47 @@ test('the limit line the host wrote in the transcript is still told to the orche
   await drive(chains, 'turn.complete', tailed(fx, [LIMIT_OF_THE_NIGHT]), turnEnd(said, 'turn-1'))
   expect(fx.sent).toEqual([{ to: ORCH, text: `[module] ${AGENT} stopped: `
     + `usage limit (resets 8pm (Europe/Paris)) — « ${said} »` }])
+})
+
+// The two lines a transcript of 2026-12-17 ends on: the host's stop at 01:51:17.046 UTC, then a message of another
+// session 0.41 s after, before the turn end was handled; less what names their sessions, and the message's words.
+const SLEPT = '{"isSidechain":false,"type":"assistant","timestamp":"2026-12-17T01:51:17.046Z","message":{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","stop_sequence":"","type":"message","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"API Error: Your computer went to sleep mid-response. The response above may be incomplete."}]},"apiError":"computer_slept","error":"server_error","truncatedAfterOutput":true,"isApiErrorMessage":true,"streamCutCause":"stream_suspended","failedResponseHadNoToolCall":true,"madeBy":"model","userType":"external"}'
+const PEER_AFTER = '{"isSidechain":false,"type":"user","message":{"role":"user","content":"(the words of another session)"},"isMeta":true,"timestamp":"2026-12-17T01:51:17.458Z","permissionMode":"auto","origin":{"kind":"peer"},"promptSource":"system","queueSkipSlashCommands":true,"turnOrigin":"peer","userType":"external"}'
+const SLEPT_LINE = `[module] ${AGENT} stopped: API error — Your computer went to sleep mid-response. The response above may be incomplete.`
+
+test('a stop of the host a prompt was written after, before the turn end, is still told', async () => {
+  const before = Date.parse('2026-12-17T01:19:12Z')
+  expect(stopInTail(`${SLEPT}\n${PEER_AFTER}\n`, before)?.kind).toBe('error')
+  // The instant of the turn end before is not known (a first turn, a module loaded again): the last line alone is read.
+  expect(stopInTail(`${SLEPT}\n${PEER_AFTER}\n`)).toBeNull()
+  const chains = mounted()
+  const fx = fake()
+  const clock = { now: before }
+  const parts = tailed(fx, [SLEPT, PEER_AFTER], () => clock.now)
+  // The turn before, his to interrupt, ended 32 minutes earlier.
+  await drive(chains, 'turn.complete', parts, { reason: 'aborted', isAborted: true, turnId: 'turn-1' })
+  await drive(chains, 'turn.start', parts, {})
+  clock.now = Date.parse('2026-12-17T01:51:19.170Z')
+  await drive(chains, 'turn.complete', parts, { reason: 'error', isAborted: false, turnId: 'turn-2' })
+  expect(fx.sent).toEqual([{ to: ORCH, text: SLEPT_LINE }])
+})
+
+test('a turn that wrote no line of its own does not bring back the stop of the turn before', async () => {
+  // The stop is dated before the end of the turn it ended: it is not the next turn's.
+  expect(stopInTail(`${SLEPT}\n${PEER_AFTER}\n`, Date.parse('2026-12-17T01:51:19.170Z'))).toBeNull()
+  const chains = mounted()
+  const fx = fake()
+  const clock = { now: Date.parse('2026-12-17T01:51:19.170Z') }
+  const lines = [SLEPT]
+  const parts = tailed(fx, lines, () => clock.now)
+  await drive(chains, 'turn.complete', parts, { reason: 'error', isAborted: false, turnId: 'turn-1' })
+  expect(fx.sent).toEqual([{ to: ORCH, text: SLEPT_LINE }])
+  // The message of another session opens a turn that ends on an error whose line the host has not written yet.
+  await drive(chains, 'turn.start', parts, {})
+  lines.push(PEER_AFTER)
+  clock.now += 6000
+  await drive(chains, 'turn.complete', parts, { reason: 'error', isAborted: false, turnId: 'turn-2' })
+  expect(fx.sent.length).toBe(1)
 })
 
 test('a turn the host ended on an error, its text only in the transcript, is told as an API error', async () => {
