@@ -1268,6 +1268,40 @@ test('a session launched by an auditor ends itself at its ten minutes though the
   expect((await ownRest(handed.dollar, [], NOW + HANDED_MS)).kind).toBe('ends')
 })
 
+/*
+ * The same rests, read: a row written when its session's walk did not finish holds the pid of the host's record and no
+ * tty, and the process listing the reading has just made names the tty of that pid. Mutation: `ttyListed` taken out of
+ * liveRows: the session is not listed, ends nothing and is closed by nobody.
+ */
+test('a session whose row holds its pid and no tty is read on the tty the process listing names: it ends itself, and the one that holds it closes it past the bound', async () => {
+  const untied = (made: ReturnType<typeof world>) => {
+    const row = `${DATA}/store/sessions/s-mine`
+    const { tty: _tty, ...rest } = JSON.parse(made.files.get(row)!) as { tty: string }
+    made.files.set(row, JSON.stringify(rest))
+    return made
+  }
+  const { dollar, commands, logs } = untied(resting(world(), 's-mine', '502', 'Work: mine'))
+  const due = await ownRest(dollar, [], NOW)
+  expect(due.kind).toBe('ends')
+  if (due.kind !== 'ends') return
+  await endOwn(dollar, due.one, NOW)
+  expect(commands).toEqual(['exit'])
+  expect(logs.at(-1)).toContain('Work: mine on /dev/ttys002 (session s-mine) ends itself after 10 min at rest, said to Orch: billing')
+  // Its orchestrator's own reading, past the close bound.
+  const held = untied(resting(world(), 's-mine', '502', 'Work: mine', NOW - CLOSE_MS))
+  held.dollar.session.id = async () => 's-me'
+  await restingTick(held.dollar, NOW)
+  expect(held.closed()).toContain('/dev/ttys002')
+  // A pid the listing gives no terminal is on none: nothing is read of it.
+  const off = untied(resting(world(), 's-mine', '502', 'Work: mine'))
+  const run = off.dollar.process.run
+  off.dollar.process.run = async (argv: readonly string[], opts?: never) => {
+    const out = await run(argv, opts)
+    return argv[0] === 'ps' && argv[1] === '-A' ? { ...out, stdout: String(out.stdout).replace('502 S+ ttys002', '502 S ??') } : out
+  }
+  expect((await ownRest(off.dollar, [], NOW)).kind).toBe('kept')
+})
+
 test('what keeps a launched session open: a turn, a rest short of the bound, the operator\'s answer, a resident\'s place, a role that waits', async () => {
   const kind = async (id: string, pid: string, name: string, change: (made: ReturnType<typeof world>) => void = () => undefined, inFlight: readonly string[] | null = []) => {
     const made = world()

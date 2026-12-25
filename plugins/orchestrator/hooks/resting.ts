@@ -29,7 +29,7 @@ import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
 import { hostTasks, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
-import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type SessionRow, type WaitRecord } from './supervision.ts'
+import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type ProcessTable, type SessionRow, type WaitRecord } from './supervision.ts'
 import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'prompt' | 'tool'>
@@ -87,7 +87,14 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
   }
   const argv = livePidsArgv(rows.map(([, row]) => String(row.pid ?? '')))
   const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : null
-  return rows.filter(([, row]) => !isStale(row, now, alive))
+  return rows.filter(([, row]) => !isStale(row, now, alive)).map(([session, row]) => [session, row.tty ? row : { ...row, ...ttyListed(alive, row.pid) }])
+}
+
+// The tty of a row that holds none: its pid's on the listing. A row written when its session's walk did not finish
+// holds the pid of the host's record and no tty (supervision.ts writeOwnRow), and a row with no tty is read by nothing.
+function ttyListed(alive: ProcessTable | null, pid: SessionRow['pid']): { tty?: string } {
+  const tty = pid ? alive?.get(String(pid))?.tty : null
+  return tty && /^[\w/]+$/.test(tty) ? { tty: `/dev/${tty}` } : {}
 }
 
 // The window a session runs in, as a chain's entry names the tab it launched; null out of a home session.

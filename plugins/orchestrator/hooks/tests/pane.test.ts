@@ -1120,6 +1120,34 @@ test("a row holding no name takes the host record's when its walk did not finish
   expect(kept?.name).toBe('Orch: alpha')
 })
 
+/*
+ * Seen 2026-12-24 on mini-tech2, a loaded machine (185 side reads past their bound that day): « Review: gnss-engine »
+ * recorded its verdict and rested 67 min, « Review: ci-parallel » 22 h; the walk of each ran out at its turn's start and
+ * at its end, its row held neither pid nor tty, and no reading of the rests lists such a row. The host's record of the
+ * session is a file named by its pid. Mutation: `recorded?.pid` taken out of writeOwnRow: the row holds no pid.
+ */
+test("a row written when its walk did not finish takes the pid of the host's record of its session, the last started when two name it", async () => {
+  const run = async (row: string | null, killed: object = { startedAt: 1000 }) => {
+    const fx = fakeDollar({ hangWalk: true })
+    fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '50'
+    // A host killed leaves its record: the session resumed runs in another process, started later.
+    fx.files.set(`${HOME}/.claude/sessions/555.json`, JSON.stringify({ sessionId: 's-one', name: 'Review: gnss-engine', ...killed }))
+    fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-one', name: 'Review: gnss-engine', startedAt: 2000 }))
+    fx.files.set(`${HOME}/.claude/sessions/888.json`, JSON.stringify({ sessionId: 's-two', name: 'Review: other', startedAt: 3000 }))
+    if (row !== null) fx.files.set(`${SESSIONS}/s-one`, row)
+    await drive(composedChains(), 'session.measure', fx.dollar, {})
+    return parseSessionRow(String(fx.files.get(`${SESSIONS}/s-one`)))
+  }
+  const fresh = await run(null)
+  expect([fresh?.name, fresh?.pid, fresh?.tty]).toEqual(['Review: gnss-engine', '777', undefined])
+  // A row that names its session, written with no pid by a walk that ran out before: the pid alone is added.
+  expect((await run(JSON.stringify({ ...orch('Orch: alpha'), updated_at: '2026-11-30T10:00:00.000Z' }) + '\n'))?.pid).toBe('777')
+  // Two records that no start orders: neither is taken for the session's process.
+  expect((await run(null, {}))?.pid).toBeUndefined()
+  // A pid the row holds is its walk's, and stays.
+  expect((await run(JSON.stringify({ ...orch('Orch: alpha'), pid: '501', updated_at: '2026-11-30T10:00:00.000Z' }) + '\n'))?.pid).toBe('501')
+})
+
 test('with the module directory overridden, the measure and the pane use it, and nothing lands in the config dir', async () => {
   // A harness driving a host on the machine's own config dir sets ORCHESTRATOR_MODULE_DIR: its
   // rows and measures stay in its sandbox, and the operator's store never sees them.
