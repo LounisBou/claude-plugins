@@ -98,6 +98,7 @@ export const LAUNCHER_COMMANDS = {
   'restart': { options: [flag('--check', 'check'), value('--on', 'on'), flag('--from-fleet', 'from_fleet'), value('--run', 'run')], unknown: 'refuse' },
   'resume-line': { options: [{ flag: '--pid', dest: 'pid', kind: 'int', default: null }], unknown: 'refuse' },
   'takeover': { options: [value('--tty', 'tty'), value('--expect-title', 'expect')], unknown: 'refuse' },
+  'switch': { options: [value('--tty', 'tty'), value('--expect-title', 'expect'), value('--plan', 'plan'), flag('--trust', 'trust')], unknown: 'refuse' },
   'words': { options: [value('--tty', 'tty')], unknown: 'refuse' },
   'bench-open': {
     options: [value('--bench', 'bench'), value('--dir', 'dir'), value('--title', 'title'), list('--plugin-dir', 'plugin_dir'),
