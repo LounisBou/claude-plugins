@@ -3160,9 +3160,10 @@ def open_audit_window(socket, after, title, cwd, command, made):
 #
 # Everything the launcher asks of the terminal goes through ONE object: find a session by its
 # tty, make one, list them, read a screen, close one, put one elsewhere, and say who owns a
-# chain. The subcommands below call `terminal()` and never the app, so a second terminal can
-# stand beside the iTerm one by implementing the same methods; the choice is made in
-# `terminal()` and nowhere else.
+# chain. The subcommands below call `terminal()`, `terminal_for()` for a tty they are given, and
+# the iTerm object itself for the tab of a home session; a second terminal can stand beside the
+# iTerm one by implementing the same methods. The choice is made in `terminal()` and
+# `terminal_for()`.
 #
 # A chain entry's `tab_id` is whatever the terminal hands back for the session it made. The
 # launcher stores it, compares it and writes it as an opaque string; only the terminal that
@@ -4020,7 +4021,7 @@ _chosen = {}
 
 
 def terminal(agent=True):
-    """The terminal this launcher drives: the one place that chooses.
+    """The terminal this launcher drives, chosen by the caller; `terminal_for` chooses by a tty.
 
     A caller in a home session gets its windows; any other gets iTerm2. Only an agent's
     spawn and a successor are windows (`agent` True): the successor takes the predecessor's
