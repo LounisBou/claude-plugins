@@ -3800,8 +3800,10 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   const successor = role === 'orchestrator' && declared.handedOver ? await readSuccessor($, sessionId) : null
   if (successor) await handOver($, sessionId, successor)
   if (!wait && orchestrating) {
+    // A try made after a turn started changes nothing: the wait and the proposal are that turn's.
+    if (movedOn(held)) return null
     if (before?.waiting) await writeWait($, sessionId, { ...clearedWait(before), relayed, relayed_id: relayedId, name, pid })
-    if (!movedOn(held)) await leaveProposal($, sessionId, null)
+    await leaveProposal($, sessionId, null)
     return null
   }
   // An agent's delivery is stamped at its turn's end, once for every try; any other end carries what was there, an
@@ -3841,7 +3843,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   }
   // A coordinator on this machine reads its round: the wait is entered there, and its model
   // is not woken for it. The fingerprint is kept once the entry is in place, as a delivery's.
-  if (coordinator?.local && wait && patch) {
+  if (coordinator?.local && wait && patch && !movedOn(held)) {
     const entry = roundEntry(sessionId, name, wait, patch.waiting_since!, new Date().toISOString())
     // A closing proposal entered again after its withdrawal reuses its id: the coordinator was not shown this one.
     await forgetShown($, entry.id)
