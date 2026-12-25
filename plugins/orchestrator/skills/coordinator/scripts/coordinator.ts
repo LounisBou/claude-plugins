@@ -5,7 +5,6 @@ import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Refusal, type Context, type RunOptions, type RunResult } from './context.ts'
-import { releaseHeld } from './lock.ts'
 import { clear, lookup, register } from './record.ts'
 import { checkCommand, factsCommand, ownersCommand, rootsCommand } from './facts.ts'
 import { round, roundArchive } from './round.ts'
@@ -58,6 +57,11 @@ function isRunning(pid: number): boolean {
   }
 }
 
+// The signals that would end the process end it no more: the command returns, its lock released, and exits with its own status.
+function holdSignals(): void {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => undefined)
+}
+
 export function processContext(): Context {
   return {
     env: process.env,
@@ -69,6 +73,7 @@ export function processContext(): Context {
     run,
     sleep: ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
     isRunning,
+    holdSignals,
   }
 }
 
@@ -78,12 +83,6 @@ function isEntry(): boolean {
 }
 
 if (isEntry()) {
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => {
-      releaseHeld()
-      process.exit(1)
-    })
-  }
   process.exitCode = main(processContext(), process.argv.slice(2))
 }
 /* node:coverage enable */

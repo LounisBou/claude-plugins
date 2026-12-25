@@ -31,6 +31,8 @@ export interface Context {
   readonly sleep: (ms: number) => void
   /** Whether a process of that id exists. */
   readonly isRunning: (pid: number) => boolean
+  /** Holds the signals that would end the process, for the rest of the command: the lock it takes is released by it. */
+  readonly holdSignals: () => void
 }
 
 /** A refusal or a failure: the entry point prints `coordinator: <message>` and exits 1. */

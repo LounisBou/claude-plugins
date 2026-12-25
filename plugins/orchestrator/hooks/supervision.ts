@@ -3715,8 +3715,8 @@ export async function atRestPastCache($: Host<'env' | 'fs' | 'process'>, session
 // its wait is written, so its row shows it waiting, and no entry is entered or sent.
 // An agent's turn without a status line that ended with work still in flight (`inFlight`, what the
 // host listed at the stop) is no idle agent: nothing is sent; its next turn's end reports.
-// An agent's turn the host ended in its own words (its limit or spend text, an API error: relay.ts hostStopOf,
-// read on the answer, else on the transcript's tail) is sent as one stop line (relayStop), work in
+// An agent's turn the host ended in its own words (its limit or spend text, an API error: relay.ts stopInTail,
+// read on the transcript's tail, else, the transcript unread, on the answer's wording) is sent as one stop line (relayStop), work in
 // flight or not: nothing resumes it. Any other end that is no answer is read for that alone.
 // Returns why this try sent nothing when a later one may (its own name not read in time, no
 // orchestrator found, the send refused), for relayTurnEndTried; null when nothing is left to send.
@@ -3729,7 +3729,8 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
   // The transcript's stop read at the first try that can, before the name, which a later try after
   // a new turn could no longer find there; a read that failed is read again while no new turn
   // started: after one, the tail is that turn's, whose own end sends its stop.
-  const tailed = reason !== 'answer' || answer.trim() === ''
+  const worded = hostStopOf(answer)
+  const tailed = reason !== 'answer' || answer.trim() === '' || worded !== null
   if (tailed && held.stop === undefined && !movedOn(held)) {
     const read = await stopAtTail($, sessionId)
     if (read !== undefined) held.stop = read
@@ -3747,7 +3748,7 @@ export async function relayTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     return null
   }
   if (role === 'worker') {
-    const stop = hostStopOf(answer) ?? (tailed ? held.stop ?? null : null)
+    const stop = tailed ? (held.stop === undefined ? worded : held.stop) : null
     if (stop) return relayStop($, sessionId, name, pid, tty, stop, turnId, held)
   }
   if (reason !== 'answer') return nothing(`its turn ended on ${reason}, and no stop was read`)
