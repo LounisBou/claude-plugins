@@ -73,8 +73,7 @@ On this machine, open it yourself, right of your tab:
 ${CLAUDE_PLUGIN_ROOT}/skills/iterm-agents/scripts/iterm-agent.sh spawn --open --title "Orch: <subject>" --dir <its directory> --permission-mode auto --prompt "Read and execute <brief path>"
 ```
 
-Run it alone, by the installed path. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them
-(a model alone is refused), else the host's default, and `--trust` for a checkout prepared for it. On the spawn's success line, announce yourself to it.
+Run it alone, by the installed path. A session of no role he orders for new work, tied to no session there, opens the same way: `--title-free --title "<name>"`. `--plan 1|2|auto` routes it (`auto`: more room by the `quota` lines of `facts`, else yours); its workers follow its plan. Add `--model <id> --effort <level>` when he named them, else the host's default, and `--trust` for a checkout prepared for it. On the spawn's success line, announce yourself to it.
 
 **Remote views are the module's**: `hooks-module.log` (`views |`) says why one is shut; `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/view-reopen.sh` reopens one he closed, never by hand.
 

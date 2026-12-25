@@ -4701,7 +4701,14 @@ check "a launch that stays on its caller's plan reads no account record" "1|0" \
   "$(HOME="$ACHOME" OPST="$ACST" opn 'Coord: ops' --open --title 'Orch: routed' | grep -c '^launch=')|$(HOME="$ACHOME" OPST="$ACST" opn 'Coord: ops' --open --title 'Orch: routed' | grep -c 'first.start')"
 check "an opening needs an orchestrator's title, with no reference" "1|1" \
   "$(opn 'Coord: ops' --open --title 'Agent: x' | grep -c -- "--open needs the new orchestrator's name")|$(opn 'Coord: ops' --open --title 'Orch: x [abc123]' >/dev/null 2>&1; echo $?)"
-for OPFLAG in --successor --auditor --wake '--right-of self' '--left-of /dev/ttys555' --title-free --resident --no-remote-control; do
+# The operator's word of 2026-12-25: a session of no role started on his order, tied to no session already there, is a primary.
+OPFREE=$(opn 'Coord: ops' --open --title-free --title 'Fable: x')
+check "an opening with --title-free opens a primary session of no role: a home server of its own, no chain, remote control" \
+  "none|yes|Fable: x|Fable: x|1" \
+  "$(printf '%s\n' "$OPFREE" | sed -n 's/^chain=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^remote_control=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^home_window0=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^name=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Fable: x'")"
+check "and refuses a role's name there: an orchestrator's, a worker's" "1|1|0" \
+  "$(opn 'Coord: ops' --open --title-free --title 'Orch: x' | grep -c 'the name of a session of no role')|$(opn 'Coord: ops' --open --title-free --title 'Work: x' | grep -c 'the name of a session of no role')|$(opn 'Coord: ops' --open --title-free --title 'Work: x' | grep -c '^launch=')"
+for OPFLAG in --successor --auditor --wake '--right-of self' '--left-of /dev/ttys555' --resident --no-remote-control; do
   # shellcheck disable=SC2086 # the flag and its value are two words on purpose
   check "an opening refuses $OPFLAG" "1|0" "$(opn 'Coord: ops' --open --title 'Orch: x' $OPFLAG >/dev/null 2>&1; echo $?)|$(opn 'Coord: ops' --open --title 'Orch: x' $OPFLAG | grep -c '^launch=')"
 done

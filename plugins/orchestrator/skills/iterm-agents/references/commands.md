@@ -167,14 +167,12 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   room left on its plan: a fresh worker from `brief.sh rotation` does the work.
     # --open: a new orchestrator opened on the operator's order, by the session that carries
     #   it out, never by a worker. `--open` comes right after `spawn`. Needs
-    #   --title "Orch: <subject>" without a reference and a prompt (--prompt or --prompt-file).
+    #   --title "Orch: <subject>" without a reference (or, with --title-free, the name of a
+    #   primary session of no role) and a prompt (--prompt or --prompt-file).
     #   Its pair is the one the order names, --model <id> --effort <level>, or neither: the
-    #   host's default for the session applies. A model alone and an effort alone are refused,
-    #   and so are --tier and --inherit-model: a tier or the caller's own live pair would be a
-    #   pair nobody ordered. Lands, joins no chain and comes up under remote control as --wake
-    #   does. Refuses every succession flag,
-    #   --wake, an anchor (--right-of, --left-of), --title-free, --resident, --brief,
-    #   --orchestrator and --no-remote-control.
+    #   host's default applies. Lands, joins no chain and comes up under remote control as
+    #   --wake does. Refuses half a pair, --tier, --inherit-model, every succession flag,
+    #   --wake, an anchor, --resident, --brief, --orchestrator and --no-remote-control.
 
 $SCRIPT verify --tty /dev/ttysNNN [--pid <pid>]
     # prints the pid when the host CLI runs on that tty. Exit 1 and silent: none runs there;

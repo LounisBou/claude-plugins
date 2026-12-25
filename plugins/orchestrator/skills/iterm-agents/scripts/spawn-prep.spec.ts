@@ -104,6 +104,10 @@ describe('a spawn prepared from its line', () => {
       [['--open', '--brief', 'b'], /--brief is not an opening's/],
       [['--open', '--model', 'm'], /an opening types the model/],
       [['--open', '--title', 'x'], /--open needs the new orchestrator's name/],
+      [['--open', '--title-free', '--title', 'Work: x'], /with --title-free the name of a session of no role, got 'Work: x'/],
+      [['--open', '--title-free', '--title', 'Orch: x'], /with --title-free the name of a session of no role/],
+      [['--open', '--title-free', '--title', 'Audit neutre : x'], /with --title-free the name of a session of no role/],
+      [['--open', '--title-free'], /with --title-free the name of a session of no role, got ''/],
       [['--auditor', '--tier', 'deep'], /--tier is not an auditor's/],
       [['--auditor', '--of', 'x'], /--of names the audited orchestrator's tty/],
       [['--auditor', '--model', 'm'], /an auditor takes --model and --effort together/],
@@ -152,6 +156,11 @@ describe('a spawn prepared from its line', () => {
     assert.deepEqual((await prepareSpawn(spawnOf('--prompt', 'p', '--tier', 'light'), d))['tier_bound'], ['m-1-2', 'low'])
     assert.match(d.warned[0] ?? '', /tier light is bound to the versioned identifier m-1-2, .* alias m instead/)
     assert.equal((await prepareSpawn(spawnOf('--prompt', 'p'), d))['tier_bound'], null)
+  })
+
+  it('opens a primary session of no role with --open --title-free, under the name the line gives', async () => {
+    const o = await prepareSpawn(spawnOf('--open', '--title-free', '--title', 'Fable: migration', '--prompt', 'p'), deps())
+    assert.deepEqual([o['open_'], o['title_free'], o['title']], [true, true, 'Fable: migration'])
   })
 
   it('takes back a session ended at rest with the command its line gave, whatever its name: one of no role, a reviewer, a worker', async () => {
