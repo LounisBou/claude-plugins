@@ -138,6 +138,8 @@ export function gitBench(source: string, suiteMs: number, host: string): Bench {
           const { stdout, stderr } = await run(file, args, { cwd: dir, env, signal, timeout: suiteMs, maxBuffer: MAX_BUFFER, encoding: 'utf8' })
           printedLines.push(stdout, stderr)
         } catch (error: unknown) {
+          // A suite its signal stopped did not fail: the rejection goes up.
+          if (signal.aborted) throw error
           printedLines.push(printed(error))
           return { passed: false, tail: tail(printedLines.join('\n')) }
         }

@@ -315,6 +315,40 @@ describe('outcome evals: the caps', () => {
     assert.equal(orchestration?.status, 'not-started')
     assert.equal(report.stopped, 'the run was cancelled')
   })
+
+  /** The real bench, the run cancelled as its suite starts for the `nth` time. */
+  function cancelledAtSuite(fix: Fixture, controller: AbortController, nth: number): Ports['bench'] {
+    const real = gitBench(fix.root, 60_000, HOST)
+    let calls = 0
+    return {
+      ...real,
+      suite: (dir, plugin, signal) => {
+        if (++calls === nth) controller.abort(new Error('cancelled'))
+        return real.suite(dir, plugin, signal)
+      },
+    }
+  }
+
+  it('says no failing suite of a case whose calibration the cancellation stopped', async () => {
+    const fix = fixture()
+    const controller = new AbortController()
+    const report = await evaluate(fix, { bench: cancelledAtSuite(fix, controller, 1) }, CAPS, controller.signal)
+    assert.equal(report.stopped, 'the run was cancelled')
+    assert.deepEqual(report.cases, [])
+  })
+
+  it('leaves an arm cancelled, with no grade and no judgment charged, when the cancellation stops its suite', async () => {
+    const fix = fixture()
+    const controller = new AbortController()
+    // The calibration runs the suite twice: the third run is the first arm's.
+    const report = await evaluate(fix, { bench: cancelledAtSuite(fix, controller, 3) }, CAPS, controller.signal)
+    const [single, orchestration] = report.cases[0]?.arms ?? []
+    assert.deepEqual([single?.status, single?.reason, single?.grades], ['cancelled', 'the run was cancelled', null])
+    assert.equal(orchestration?.status, 'not-started')
+    assert.equal(report.stopped, 'the run was cancelled')
+    assert.equal(report.spentUsd, 0)
+    assert.equal(report.cases[0]?.calibration.referenceSuite, true)
+  })
 })
 
 describe('outcome evals: inputs', () => {
@@ -421,6 +455,11 @@ describe('outcome evals: pieces', () => {
     const bench = gitBench(fix.root, 60_000, HOST)
     assert.equal((await bench.suite(fix.root, 'nothing', new AbortController().signal)).passed, false)
     await assert.rejects(bench.suite(fix.root, '../x', new AbortController().signal), /not a plugin name/)
+  })
+
+  it('rejects for a suite its signal stopped, which did not fail', async () => {
+    const fix = fixture()
+    await assert.rejects(gitBench(fix.root, 60_000, HOST).suite(fix.root, 'demo', AbortSignal.abort(new Error('cancelled'))))
   })
 
   it("runs the host's test kit when the plugin holds TypeScript tests", async () => {

@@ -360,6 +360,14 @@ async function grade(task: Case, dir: string, calibration: Calibration, account:
   }
 }
 
+/** Null for a rejection that comes once the run is cancelled (a suite its signal stopped, bench.ts); any other goes up. */
+function unlessCancelled(signal: AbortSignal): (error: unknown) => null {
+  return error => {
+    if (!signal.aborted) throw error
+    return null
+  }
+}
+
 function notStarted(arm: Arm, reason: string): ArmResult {
   return { arm, status: 'not-started', reason, costUsd: 0, durationSeconds: 0, agentsOpened: null, decisions: [], grades: null }
 }
@@ -374,7 +382,12 @@ export async function runEvals(input: RunInput): Promise<Report> {
   for (const task of input.cases) {
     if (stopped !== null) break
     ports.log(`${task.id}: calibrating on the merged result and the base`)
-    const calibration = await calibrate(task, input)
+    const calibration = await calibrate(task, input).catch(unlessCancelled(input.signal))
+    // Cancelled while it was calibrated: nothing is said of the case.
+    if (calibration === null) {
+      stopped = 'the run was cancelled'
+      break
+    }
     const arms: ArmResult[] = []
     for (const arm of ARMS) {
       if (stopped !== null || input.signal.aborted) {
@@ -394,11 +407,21 @@ export async function runEvals(input: RunInput): Promise<Report> {
       const started = ports.now()
       const worked = await work(task, arm, dir, account, input)
       const durationSeconds = Math.round((ports.now() - started) / 1000)
-      if (worked.status === 'cancelled') stopped = 'the run was cancelled'
-      const grades = stopped === null && worked.status !== 'not-graded' ? await grade(task, dir, calibration, account, input, worked.orchestration) : null
-      ports.log(`${task.id}: ${arm} ${worked.status}, ${account.spent.toFixed(2)} USD`)
+      let { status, reason } = worked
+      if (status === 'cancelled') stopped = 'the run was cancelled'
+      let grades: Grades | null = null
+      if (stopped === null && status !== 'not-graded') {
+        grades = await grade(task, dir, calibration, account, input, worked.orchestration).catch(unlessCancelled(input.signal))
+        // Cancelled while it was graded: the arm is cancelled, and no grade is said of it.
+        if (grades === null) {
+          stopped = 'the run was cancelled'
+          status = 'cancelled'
+          reason = stopped
+        }
+      }
+      ports.log(`${task.id}: ${arm} ${status}, ${account.spent.toFixed(2)} USD`)
       const { orchestration } = worked
-      arms.push({ arm, status: worked.status, reason: worked.reason, costUsd: account.spent, durationSeconds, agentsOpened: orchestration?.agentsOpened ?? null, decisions: orchestration?.decisions ?? [], grades })
+      arms.push({ arm, status, reason, costUsd: account.spent, durationSeconds, agentsOpened: orchestration?.agentsOpened ?? null, decisions: orchestration?.decisions ?? [], grades })
     }
     cases.push({ id: task.id, pr: task.pr, plugin: task.plugin, calibration, arms })
   }
