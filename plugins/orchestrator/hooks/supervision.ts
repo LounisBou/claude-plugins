@@ -10,10 +10,11 @@
 // else opens it, on a start, a turn or a wake. In a coordinator session it lists the orchestrators,
 // auditors and coordinators, and its « Questions » tab shows the first question of its round
 // (round.ts); in an orchestrator session, it lists that orchestrator's own agents, read from the
-// launcher's chain and the host's session records; in any other role it opens nothing of its own.
+// launcher's chain and the host's session records; in any other role its command opens the questions alone.
 // The commands hold no $ of
-// the writing side and read the same files through their own $.fs calls plus
-// the pure row parser and the urgency sort below.
+// the writing side and read the same files through their own $, with what commands.ts imports
+// from here: the row parser, the liveness rule, the urgency sort, and the readers of a session's
+// own name and agents (selfOf, recordedName, chainAgents).
 //
 // The config dir, the state root, the log line, the store's I/O and the gate's
 // thresholds are module-io.ts's; this file spells its own origin read and its
@@ -125,8 +126,8 @@ export type SessionRow = {
   // An orchestrator's last turn ended on its machine line (relay.ts): waiting on the
   // operator, with what it blocks, or done — an agent's, on its status line; since when;
   // and the fingerprint of the last one reported up, so none is reported twice. Never
-  // in the row's own file: they live in the session's wait file (WaitRecord), which the
-  // relay alone writes, and a read merges them in (withWait).
+  // in the row's own file: they live in the session's wait file (WaitRecord), written
+  // apart (writeWait), and a read merges them in (withWait).
   waiting?: WaitKind | null
   blocks?: string | null
   waiting_since?: string | null
@@ -473,14 +474,12 @@ export function parseSessionRow(text: string): SessionRow | null {
   }
 }
 
-// The session's wait, in its own file beside its row (`waits/<id>`): the relay is its
-// one writer, so the measure's read-merge-write of the row can never put an older wait
+// The session's wait, in its own file beside its row (`waits/<id>`): no write of the row
+// touches it, so the measure's read-merge-write of the row can never put an older wait
 // back over a newer one — a lost wait was the very defect the relay ends. The name and
 // the pid ride along for the coordinator's facts, which read this file alone.
-// `pending` is the id of the entry sent to a coordinator on another machine and not acknowledged
-// yet, with the fingerprint its acknowledgment keeps (`pending_key`): an outbox, never drawn or
-// answered from here (remote-round.ts). `relayed_id` is the id of the entry that acknowledgment
-// kept, so the answer to it forgets `relayed` as forgetRelayed does on the coordinator's machine.
+// `pending`, `pending_key` and `relayed_id` are the outbox of an entry sent to a coordinator on another
+// machine: no code writes them, and relay.ts reads `pending_key` as a fingerprint already reported.
 // `unanswered` is the instant of an agent's delivery its orchestrator has not answered, null once it has:
 // no later turn takes it away (succession-quiet.ts reads it).
 // `overdue_sent` holds the words of the wait whose passed deadline was sent to the orchestrator (wait-deadline.ts).
@@ -917,8 +916,8 @@ export type PaneRow = {
   unattended: UnattendedPaneLine[] | null
 }
 
-// A row's unattended pull requests as the pane says them, in local time: the head « Attend ton geste » on
-// its own line, then one pull request to a line, « En anomalie » and its own after; only the anomaly alarms.
+// A row's unattended pull requests as the pane says them, in local time, each group under its label: « Ready »,
+// « En pause » and « Attend », then those that alarm, « En conflit », « Sans worker » and « Inconnues ».
 export function unattendedOfRow(row: SessionRow): UnattendedPaneLine[] | null {
   const lines = row.unattended ? unattendedPaneLines(row.unattended.prs, row.unattended.unread, localMinute) : []
   return lines.length === 0 ? null : lines
@@ -1165,7 +1164,7 @@ async function chainOwnersOf($: Host<'env' | 'fs'>, tty: string): Promise<Set<st
   return new Set(chainEntries(chain).map(entry => entry.owner))
 }
 
-// The figures a fleet reads, `plan 2 · 3 agents`: each one read, joined; none when neither is.
+// The figures a fleet reads, `plan 2 · 3 workers`: each one read, joined; none when neither is.
 function fleetText(fleet: Fleet): string {
   const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} worker${fleet.agents === 1 ? '' : 's'}`
   return [fleet.account, count].filter((part): part is string => part !== null).join(' · ')
@@ -1754,7 +1753,8 @@ async function keepPaneState($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   }
 }
 
-// The pane put as its role left it, at the first turn start of a session whose role has one: when
+// The pane put as its role left it, once, at the start of a session whose role has one, else at its
+// first turn start that reads its name: when
 // the state says open, opened where the host shows no pane, taken as the module's own where it
 // shows one (a module started over). A session that is neither coordinator nor orchestrator, and
 // a role whose pane he closed, are left as they are.
@@ -1846,7 +1846,7 @@ async function paneRecordState($: Host<'env' | 'fs' | 'process'>): Promise<'live
   return runsLive(alive, pid, tty) ? 'live' : 'dead'
 }
 
-// The coordinator's pane as `coordinator.sh round` judges it (its pane_open): a live record alone.
+// The coordinator's pane as `coordinator.sh round` judges it (its paneOpen): a live record alone.
 // A listing that failed is no pane, as the script's own ps failing is.
 async function paneIsOpen($: Host<'env' | 'fs' | 'process'>): Promise<boolean> {
   return (await paneRecordState($)) === 'live'
@@ -2313,7 +2313,8 @@ async function shownAsked($: Host<'env' | 'fs'>, withdrawn: readonly Asked[], wh
 
 // The questions just due, read in the coordinator's own session: one wake submitted to it for
 // those it was not woken for yet, the pane open as the script reads it. A question whose sender
-// has ended has no one left to answer, as in the pane. The ids woken for are read again just
+// has ended has no one left to answer; a replica of one asked on another machine, which the pane
+// draws, is not woken for. The ids woken for are read again just
 // before the submit, another session may have woken for some meanwhile, and recorded only once
 // the host took it: a submit that fails or is dropped is tried again at the next reading. The
 // ids kept are those the round still holds, so the list never outgrows it.
@@ -2352,7 +2353,7 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
 }
 
 // The pane is never opened here: it opens on his word (the command, the tool) or as its role left
-// it (restorePane, at a turn's start). What the end of a turn does for a coordinator is check the pane's record against the host (reconcilePaneRecord)
+// it (restorePane, at a session's or a turn's start). What the end of a turn does for a coordinator is check the pane's record against the host (reconcilePaneRecord)
 // and say what the session is to its round's wake (recordedCoordinator), which arms it.
 async function atTurnEnd($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui'>): Promise<CoordinatorSelf> {
   const self = await recordedCoordinator($)
@@ -2428,8 +2429,8 @@ export function forgetViews(): void {
 // afresh by register like the wake's.
 let shownPane: PaneMemory = freshPane()
 
-// The temporary files a writer killed between its write and its rename left (writeAtomic): every
-// directory the module writes in is listed at a session's start, which spawns nothing, and those
+// The temporary files a writer killed between its write and its rename left (writeAtomic): the
+// directories below, not every one the module writes in, are listed at a session's start, which spawns nothing, and those
 // older than core's STALE_MS are removed in one process, none when there are none. The readers of
 // the store and of the round sweep their own directory at each read the same way.
 export const WRITTEN_DIRS = ['sessions', 'waits', 'gates', 'successors', 'woken', 'shown', REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, REMOTE_SHOWN_DIR]
@@ -2448,8 +2449,8 @@ export async function sweepTemporaries($: Host<'env' | 'fs' | 'process'>): Promi
 
 // The round's reading armed when the module loads — the host's session.start fires at a reload
 // too — so a reload with no turn after it still wakes the coordinator. Mounted beside the
-// supervision rather than in it, whose register holds no start handler: nothing is opened at a
-// start. Bounded, as the first start is awaited.
+// supervision rather than in it, whose register holds no start handler. Bounded, as the first
+// start is awaited.
 export function registerWake(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     try {
@@ -4712,7 +4713,8 @@ export function refreshUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
 
 // One read: the session's row says whether the deck lists it (its role); its transcript is
 // found once, and a miss is looked for again at most once per TRANSCRIPT_RETRY_MS, so a read
-// in between never lists the projects directory. True when the row was written.
+// in between never lists the projects directory. False when the session's row names no role
+// the deck lists; else true, its usage published (publishUsage).
 async function readOwnUsage($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, clock: () => number): Promise<boolean> {
   const id = String(await $.session.id())
   const row = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(id)}`).catch(() => '')))
