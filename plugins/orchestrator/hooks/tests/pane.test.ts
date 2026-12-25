@@ -3547,8 +3547,8 @@ test('a question asked with ask wakes the coordinator once when urgent, and not 
 const farReplica = (session: string, name: string, at: string, over: Record<string, unknown> = {}) =>
   askedObject(session, name, at, { sender: { session, name, role: 'orchestrator', machine: 'far' }, origin: { machine: 'far', address: 'ssh:far' }, ...over })
 
-test('an urgent replica of a question asked on another machine wakes the coordinator once, a module loaded again over the same state saying nothing more', async () => {
-  const { fx, tick } = await wakingCoordinator([])
+test('an urgent replica of a question asked on another machine wakes the coordinator once with the pane closed, a module loaded again over the same state saying nothing more', async () => {
+  const { fx, tick } = await wakingCoordinator([], { paneClosed: true })
   const replica = farReplica('s-far', 'Orch: belt', minutesAgo(1), { urgent: true })
   fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
   await tick()
@@ -3577,7 +3577,7 @@ test('a replica answered, one withdrawn, and one whose asker has a live row meas
 })
 
 test('a replica whose asker the rows of the other machines could not be read for is woken for, as the pane draws it then', async () => {
-  const { fx, tick } = await wakingCoordinator([])
+  const { fx, tick } = await wakingCoordinator([], { paneClosed: true })
   const replica = farReplica('s-c', 'Orch: belt', minutesAgo(1), { urgent: true })
   fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
   // A live row of its asker measured elsewhere would hide it: the read of those rows fails, so nothing hides it.
@@ -3590,7 +3590,7 @@ test('a replica whose asker the rows of the other machines could not be read for
 })
 
 test('two replicas and a question asked here, due together, are one wake that names the three', async () => {
-  const { fx, tick } = await wakingCoordinator([entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })])
+  const { fx, tick } = await wakingCoordinator([entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })], { paneClosed: true })
   for (const replica of [farReplica('s-b', 'Orch: b', minutesAgo(2), { urgent: true }), farReplica('s-c', 'Orch: c', minutesAgo(3), { urgent: true })]) {
     fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
   }
@@ -3602,7 +3602,14 @@ test('two replicas and a question asked here, due together, are one wake that na
   for (const name of ['Orch: a', 'Orch: b', 'Orch: c']) expect(wake).toContain(name)
 })
 
-test('a replica that is not urgent wakes the coordinator with the pane closed only, as a question asked here', async () => {
+test('a replica wakes the coordinator with the pane closed only, urgent or not: open, the pane shows it', async () => {
+  const urgent = farReplica('s-urgent', 'Orch: far', minutesAgo(2), { urgent: true })
+  const shown = await wakingCoordinator([entry('Orch: a', minutesAgo(1), { session: 'sa', urgent: true })])
+  shown.fx.files.set(`${ROUND}/${urgent.id}.json`, JSON.stringify(urgent) + '\n')
+  await shown.tick()
+  // The urgent question asked here wakes it; the urgent replica, drawn in the open pane, does not.
+  expect(shown.fx.submitted.length).toBe(1)
+  expect(String(shown.fx.submitted[0])).not.toContain('Orch: far')
   const replica = farReplica('s-far', 'Orch: belt', minutesAgo(1))
   const open = await wakingCoordinator([])
   open.fx.files.set(`${ROUND}/${replica.id}.json`, JSON.stringify(replica) + '\n')
