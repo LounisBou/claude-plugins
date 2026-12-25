@@ -2997,6 +2997,14 @@ test('the tool\'s open on a pane kept undrawn opens it again and says what the h
   expect(await handlers['tool.call'](fx.dollar, toolCall('open'))).toEqual({ result: 'The supervision pane is already open.' })
 })
 
+test('the command says a pane the host did not draw is not drawn, with the host\'s reason', async () => {
+  const { handlers } = mounted(registerSupervision)
+  const fx = coordinatorSession()
+  const host = titledHost(fx)
+  host.narrow = true
+  expect(await handlers['command.run'](fx.dollar, supervisionRun)).toEqual({ text: 'Supervision pane opened, not drawn yet: unasked below 144 columns.' })
+})
+
 test('a start makes one pane of the tabs a release before left, on the one he was reading, with none opened, his question\'s picker and record held', async () => {
   for (const [launchName, before, read, kept, title] of [
     ['Coord: main', ['supervision', 'questions', 'op-questions', 'for-you', 'requests'], 'questions', 'supervision', 'Questions'],

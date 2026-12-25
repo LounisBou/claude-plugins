@@ -2889,7 +2889,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       await closeShown($, pane, name)
       if (there.isPlaced !== false) return { text: 'Supervision pane closed.' }
     }
-    await openPane($, pane, role, tty, pid, name)
+    const placed = await openPane($, pane, role, tty, pid, name)
+    if (placed && placed.isPlaced === false) return { text: `Supervision pane opened, not drawn yet: ${placed.reason}.` }
     return { text: `Supervision pane opened; tabs: ${PANE_TITLES[role]}, Questions, Réponses, Décisions, Demandes; type /${SUPERVISION_COMMAND} again to close it.` }
   }).catch(async ($, _e, next) => {
     await logLine($, 'supervision', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
