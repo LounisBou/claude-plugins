@@ -3299,6 +3299,38 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
   check "and a session outside the home closes the auditor's window, the orchestrator and its agents kept" \
     "1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$AIH1" --expect-title 'Audit: tm' 2>/dev/null | grep -cx "closed 1 session on $AIH1")|$(aih_bar)"
+  # Seen 2026-12-24 on IznoServer: a close run over ssh, in no tmux and no tab of the app, of a
+  # worker's window of its orchestrator's home server was refused, « the prompt on /dev/ttys020
+  # cannot be read (no tab or pane was found on that tty) »: the window was looked for among the
+  # app's tabs. It is read where it is, and closed with the refusals a close from inside has.
+  aih_reset
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Work: w' "$py $AIHBOX"
+  AIHTYPED="$WORK/aih-typed.py"
+  printf '%s\n' "import time" "print('─' * 40 + '\n❯ keep this\n' + '─' * 40, flush=True)" "time.sleep($AIHMARK)" > "$AIHTYPED"
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Work: typed' "$py $AIHTYPED"
+  AIHW=$(pane_of 3 pane_tty); AIHT=$(pane_of 4 pane_tty); AIHWID=$(pane_of 3 window_id)
+  printf '%s /opt/x/claude --name Work: w\n%s /opt/x/claude --name Work: typed\n' "$AIHW" "$AIHT" >> "$WORK/ps-aih.txt"
+  AIHCHAINS=$(aih_env "$py" -c "import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts'); import iterm_agent as m; print(m.CHAINS_DIR)")
+  AIHSOCK="$("$py" -c "import os, sys; print(os.path.realpath(sys.argv[1]))" "$AIHDIR/tmux-$(id -u)")/$AIHSRV"
+  mkdir -p "$AIHCHAINS"
+  printf '{"tab_id": "tmux:%s:%s", "tty": "%s", "owner": "tmux:%s:%%0"}\n' "$AIHSOCK" "$AIHWID" "$AIHW" "$AIHSOCK" > "$AIHCHAINS/${AIH0##*/}.jsonl"
+  aih_shell() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 bash "$AGENT" close "$@"; }
+  aih_shell --tty "$AIHW" --expect-title 'Work: other' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  check "a close from a shell in no tmux and no tab finds a worker's window of a home server, and refuses a title it does not bear" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
+    "$AIHRC|$(grep -c "is named 'Work: w', which does not contain 'Work: other'" "$WORK/aih-shell.out")|$(aih_bar)"
+  aih_shell --tty "$AIHT" --expect-title 'Work: typed' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  check "it reads the prompt in that window: text he typed and has not sent keeps it open, his text said" \
+    "3|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
+    "$AIHRC|$(grep -c 'His text: «keep this»' "$WORK/aih-shell.out")|$(aih_bar)"
+  # The host leaves the process table as its window dies.
+  ( while aihsrv list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHW"; do sleep 0.1; done
+    grep -v "^$AIHW " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &
+  aih_shell --tty "$AIHW" --expect-title 'Work: w' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  wait
+  check "an empty prompt closes it: that window alone, and its entry leaves the chain that named it" \
+    "0|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: typed|0" \
+    "$AIHRC|$(grep -cx "closed 1 session on $AIHW" "$WORK/aih-shell.out")|$(aih_bar)|$(grep -c "$AIHWID" "$AIHCHAINS/${AIH0##*/}.jsonl" 2>/dev/null)"
   # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
   # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
   aih_reset

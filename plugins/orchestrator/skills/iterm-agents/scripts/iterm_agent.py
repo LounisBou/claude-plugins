@@ -2936,17 +2936,20 @@ def home_of_window0(tty):
     return "", ("the windows of %s cannot be listed" % ", ".join(unread)) if unread else ""
 
 
-_audit_windows = {}
+_home_windows = {}
 
 
-def audit_window_home(tty):
-    """The home server in which `tty` is an auditor's window (past window 0, its name an
-    auditor's), or "": what lets a session outside that server close it. A dry run asks no
-    server."""
+def home_window_home(tty):
+    """`(home server, whether its name is an auditor's)` for a `tty` that is a window past
+    window 0 of a home server, or `("", False)`: what lets a caller outside that server read
+    or close it by its tty, a session of another home or of none, and a shell that is in no
+    tmux and no tab of the app (over ssh, a cron). Seen 2026-12-24: a close run over ssh took
+    a worker's window for a tab the app did not show, and refused on a prompt it could not
+    read. A dry run asks no server."""
     if DRY_RUN or not tty:
-        return ""
-    if tty not in _audit_windows:
-        _audit_windows[tty] = ""
+        return "", False
+    if tty not in _home_windows:
+        _home_windows[tty] = ("", False)
         for socket in home_sockets():
             try:
                 done = tmux_call(["-L", socket, "list-panes", "-a", "-F",
@@ -2956,9 +2959,15 @@ def audit_window_home(tty):
             for line in done.stdout.splitlines() if done.returncode == 0 else []:
                 index, _, rest = line.partition("\t")
                 pane, _, name = rest.partition("\t")
-                if pane == tty and index != "0" and title_role(name) == AUDIT:
-                    _audit_windows[tty] = socket
-    return _audit_windows[tty]
+                if pane == tty and index != "0":
+                    _home_windows[tty] = (socket, title_role(name) == AUDIT)
+    return _home_windows[tty]
+
+
+def socket_inside(server):
+    """The socket of `server` as tmux resolves it, which a session inside reads in TMUX: a
+    window has one id from inside and from outside, the one its chain entry holds."""
+    return os.path.join(os.path.realpath(os.path.dirname(home_socket_path(server))), server)
 
 
 def home_sockets(prefix=None):
@@ -3905,10 +3914,8 @@ class AgentsHome(TmuxTerminal):
     def __init__(self, server):
         super().__init__(server)
         self._owners = {}
-        # The socket as tmux resolves it, which a session inside reads in TMUX: a window has one
-        # id from inside and from outside, the one the module looks a launched session up by.
-        self.socket = os.path.join(os.path.realpath(os.path.dirname(home_socket_path(server))),
-                                   server)
+        # One id from inside and from outside: the one the module looks a launched session up by.
+        self.socket = socket_inside(server)
 
     def survives(self, stable_id):
         # The close of the last window ends the server: nothing answers, and nothing survives.
@@ -4021,16 +4028,21 @@ def terminal_for(tty):
     caller. A home caller still has iTerm2 tabs it did not make as windows — the
     coordinator's, an auditor's, a woken orchestrator's — and a close, a read or a move of
     one goes to the app, as before. A tty that is a pane of the caller's own server is a
-    window, and so is an auditor's window of any home server; any other tty is a tab."""
+    window, and so is a window past window 0 of any home server; any other tty is a tab."""
     chosen = terminal()
     if isinstance(chosen, TmuxTerminal):
         if any(p.tty == tty for p in chosen.panes(every=True)):
             return chosen
         chosen = ITERM
-    # An auditor's window in another home server than the caller's: that server's windows.
-    server = audit_window_home(tty)
+    # A window in another home server than the caller's, or in any for a caller in none: that
+    # server's windows.
+    server, audit = home_window_home(tty)
     if server:
-        return TmuxTerminal(server)
+        home = TmuxTerminal(server)
+        if not audit:
+            # An agent's window is in a chain, under the id a session inside its server gave it.
+            home.socket = socket_inside(server)
+        return home
     # An agent of a session in no home: a window of that session's agents' server.
     server = agents_home_of(tty)
     return AgentsHome(server) if server else chosen
