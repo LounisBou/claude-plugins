@@ -20,6 +20,8 @@ function run(argv: readonly string[], init: ProcessRunInit = {}): Promise<Proces
       else if (typeof error.code === 'number') resolve({ exitCode: error.code, stdout, stderr })
       else reject(error)
     })
+    // A command may end before it reads its input: the broken pipe is no failure, its exit tells how it went.
+    child.stdin?.on('error', () => undefined)
     child.stdin?.end(init.stdin ?? '')
   })
 }

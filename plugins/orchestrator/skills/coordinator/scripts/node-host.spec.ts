@@ -45,4 +45,9 @@ describe('nodeHost', () => {
     await assert.rejects($.process.run(['/no/such/command']), /ENOENT/)
     await assert.rejects($.process.run(['sleep', '5'], { timeoutMs: 20 }))
   })
+
+  it('answers the exit code of a command that ends without reading its input', async () => {
+    const ran = await $.process.run(['/bin/sh', '-c', 'exit 4'], { stdin: 'x'.repeat(4 * 1024 * 1024) })
+    assert.equal(ran.exitCode, 4)
+  })
 })
