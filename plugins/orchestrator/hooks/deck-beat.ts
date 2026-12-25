@@ -25,23 +25,27 @@ export async function beatDeck($: Held): Promise<boolean> {
   return true
 }
 
-export function register(on: On<Held>): void {
-  let timer: Timer | null = null
-  let running = false
-  const beat = async ($: Held): Promise<void> => {
-    if (running) return
-    running = true
-    try {
-      await beatDeck($)
-    } catch (err) {
-      await logLine($, 'deck-beat', messageOf(err))
-    } finally {
-      running = false
-    }
+/** What one session keeps: its timer, and whether a look is under way. */
+type Memory = { timer: Timer | null; running: boolean }
+
+/** One look at a time: a slow one is not joined by the next. */
+async function beat($: Held, memory: Memory): Promise<void> {
+  if (memory.running) return
+  memory.running = true
+  try {
+    await beatDeck($)
+  } catch (err) {
+    await logLine($, 'deck-beat', messageOf(err))
+  } finally {
+    memory.running = false
   }
+}
+
+export function register(on: On<Held>): void {
+  const memory: Memory = { timer: null, running: false }
   on('session.start', {}, async ($, e, next) => {
-    timer?.cancel()
-    timer = $.clock.every(DECK_BEAT_MS, () => void beat($))
+    memory.timer?.cancel()
+    memory.timer = $.clock.every(DECK_BEAT_MS, () => void beat($, memory))
     return next(e)
   }).catch(async ($, e, next) => {
     await logLine($, 'deck-beat', `unhandled (${next.error?.kind ?? 'failure'}): ${next.error?.message ?? 'the hook did not finish'}`)
