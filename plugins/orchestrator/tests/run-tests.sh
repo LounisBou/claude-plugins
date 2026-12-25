@@ -3327,6 +3327,10 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
     "$AIHRC|$(grep -c 'His text: «keep this»' "$WORK/aih-shell.out")|$(aih_bar)"
   check "and a screen from that shell shows what the window shows" "1" \
     "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 bash "$AGENT" screen --tty "$AIHT" --lines 5 2>/dev/null | grep -c 'keep this$')"
+  aih_shell --tty "$AIHW" > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  check "it closes that window by its name: with no title given it is refused, the window kept" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
+    "$AIHRC|$(grep -c "close: refused: --expect-title is required for a window of a home session: give the name .list. printed for $AIHW (the window is named 'Work: w'); nothing was closed" "$WORK/aih-shell.out")|$(aih_bar)"
   # The host leaves the process table as its window dies.
   ( while aihsrv list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHW"; do sleep 0.1; done
     grep -v "^$AIHW " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &

@@ -9585,6 +9585,12 @@ def cmd_close(args):
         guarded = bool(host_clis_on(host_tty, strict=True))
     except Exception:
         guarded = True
+    # An agent's window found from no tmux is closed by its name, as a rotation closes a window.
+    if FROM_NO_TMUX and not args.expect and home_window_home(args.tty)[0] \
+            and not home_window_home(args.tty)[1]:
+        name = terminal_for(args.tty).window_of(args.tty, "close").name
+        if stable_title(name):
+            die(title_required("close", args.tty, name, "closed"))
     # A window's own refusals (window 0, its name, another session's window) come before the
     # wait: a close they refuse waits for nothing, and reads no stranger's prompt.
     if guarded and not socket and isinstance(terminal_for(host_tty), TmuxTerminal):
@@ -9817,6 +9823,13 @@ def write_cost(spent):
               % (spent[1], spent[0], exc), file=sys.stderr)
 
 
+def title_required(what, tty, name, left):
+    """The refusal of a window of a home session named by its tty alone, which another agent may
+    hold by the time the command runs: its name, fixed at its making, tells it from a stranger."""
+    return ("%s: refused: --expect-title is required for a window of a home session: give the name "
+            "`list` printed for %s (the window is named '%s'); nothing was %s" % (what, tty, name, left))
+
+
 def no_session(what, tty):
     """The refusal of a tty with no session behind it. A rotation's names the way out: its old
     worker is gone, and the fresh one is spawned by brief.sh rotation, not by the rotation."""
@@ -9924,9 +9937,7 @@ def cmd_rotate(args):
     # iTerm tab's title is rewritten by a working host, so a tab goes without and is said.
     if not args.expect:
         if window and stable_title(title or ""):
-            die("rotate: refused: --expect-title is required for a window of a home session: "
-                "give the name `list` printed for %s (the window is named '%s'); nothing was "
-                "spawned" % (args.old_tty, title or ""))
+            die(title_required("rotate", args.old_tty, title or "", "spawned"))
         if not DRY_RUN:
             print("rotate: warning: no --expect-title: the session on %s is told from "
                   "another's by its id alone" % args.old_tty, file=sys.stderr)
