@@ -684,16 +684,19 @@ async function changeEntry($: Host<'clock' | 'fs' | 'process'>, path: string, ch
 // measure handler is the only writer of a key: a same-key race is last-writer-wins,
 // at most one measure of freshness. The relay writes its own file (writeWait).
 // The row is written atomically (writeAtomic): a reader never meets a row caught mid-write.
-export async function writeSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, patch: Partial<SessionRow>): Promise<void> {
-  await onOwnRow(async () => {
+// Answers whether no row stood at the key before.
+export async function writeSession($: Host<'clock' | 'env' | 'fs' | 'process'>, id: string, patch: Partial<SessionRow>): Promise<boolean> {
+  return onOwnRow(async () => {
     const path = `${await storeOf($)}/${sessionKey(id)}`
-    const base: SessionRow = parseSessionRow(String(await $.fs.read(path).catch(() => ''))) ?? {
+    const held = parseSessionRow(String(await $.fs.read(path).catch(() => '')))
+    const base: SessionRow = held ?? {
       role: null, name: null, repo: null,
       context_percent: 0, context_tokens: 0, window: 0,
       model: '', busy: false, updated_at: '',
     }
     const row: SessionRow = { ...base, ...patch, updated_at: patch.updated_at ?? new Date().toISOString() }
     await writeAtomic($, path, JSON.stringify(row) + '\n')
+    return held === null
   })
 }
 
@@ -798,7 +801,10 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   const stale = staleTemporaries(dir, entries, Date.now())
   for (const entry of entries) {
     if (!entry || entry.kind !== 'file' || isTemporary(entry.name)) continue
-    const text = String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))
+    // A row listed that cannot be read is unknown to this read, never an empty one: its session's own end removes it
+    // between the listing and the read, before it hands its questions on.
+    const text = await $.fs.read(`${dir}/${entry.name}`).then(String, () => null)
+    if (text === null) continue
     const row = parseSessionRow(text)
     const waits = `${await storeOf($)}/waits/${entry.name}`
     read.push([entry.name, text, row && await withShown($, entry.name, withWait(row, String(await $.fs.read(waits).catch(() => ''))))])
@@ -835,24 +841,29 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
 }
 
 // The entries a session left open and no session end closed (a killed host, a tab closed with no
-// clean end, an end past its bound): every open entry of this machine whose sender's row this read
-// has just judged dead and removed is withdrawn, on the read every reader makes — the sender
-// `co round` prints as « sender gone » — or, its sender having learnt a successor, moved to that
-// successor, as the sender's own end would have done. Only a row removed here is judged: a
-// session not yet measured (a successor an entry was moved to) has no row and is not gone. An
-// entry naming no session, or from another machine, is not judged. A sweep that fails is one log
-// line and the read goes on.
+// clean end, an end past its bound): every open entry of this machine, of the relay or asked with
+// `ask`, whose sender's row this read has just judged dead and removed is withdrawn, on the read
+// every reader makes — the sender `co round` prints as « sender gone » — or, its sender having
+// learnt a successor, moved to that successor, as the sender's own end would have done. Only a row
+// removed here is judged: a session not yet measured (a successor an entry was moved to) has no
+// row and is not gone. An entry naming no session, or from another machine, is not judged. A sweep
+// that fails is one log line and the read goes on.
 async function sweepGoneSenders($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, removed: ReadonlyMap<string, LearntSuccessor | null>): Promise<void> {
   try {
     const senders = new Set<string>()
-    for (const { entry } of await readRound($)) {
+    const asked: Asked[] = []
+    const round = await readRound($, (text) => {
+      const entry = parseAsked(text)
+      if (entry) asked.push(entry)
+    })
+    for (const entry of [...round.map(read => read.entry), ...asked.map(askedAsEntry)]) {
       if (entry.status === 'open' && entry.session !== '' && !entry.origin && removed.has(sessionKey(entry.session))) senders.add(entry.session)
     }
     for (const sessionId of senders) {
       const successor = removed.get(sessionKey(sessionId)) ?? null
       const settled = successor
         ? await moveToSuccessor($, sessionId, successor)
-        : await withdrawStale($, sessionId, SESSION_ENDED)
+        : await withdrawEnded($, sessionId)
       await tellSettled($, settled, Date.now() + RELAY_BOUND_MS)
     }
   } catch (err) {
@@ -1432,7 +1443,7 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // The record is read for what the row lacks: with neither pid nor tty, no reading of the rests lists its session.
   const recorded = !walked.late || (held?.name && held.pid) ? null : await recordedSelf($, sessionId)
   const named = held?.name ? null : recorded?.name ?? null
-  await writeSession($, sessionId, {
+  const first = await writeSession($, sessionId, {
     ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : named !== null ? { role: roleOf(named), name: named } : {}),
     ...(walked.pid ? { pid: walked.pid } : recorded?.pid && !held?.pid ? { pid: recorded.pid } : {}),
     ...(walked.tty ? { tty: walked.tty } : {}),
@@ -1451,7 +1462,21 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
       updated_at: reading.updated_at,
     } : { updated_at: '' }),
   })
+  // A row written where none stood is the session's first, or one a read of the store removed, judging dead a session
+  // that lives: the questions that read withdrew are open again.
+  if (first) await reopenOwnAsked($, sessionId)
   return walked
+}
+
+// The questions asked with `ask` that the end of this session, or a read of the store that judged it dead, withdrew:
+// open again, the session running. Bounded, and a failure is one log line.
+async function reopenOwnAsked($: Held, sessionId: string): Promise<void> {
+  try {
+    const reopened = await withDeadline(reopenAsked($, sessionId), RELAY_BOUND_MS)
+    if (isDegradedPass(reopened)) await logLine($, 'supervision', `reopen: did not finish within ${RELAY_BOUND_MS} ms`)
+  } catch (err) {
+    await logLine($, 'supervision', `reopen: ${messageOf(err)}`)
+  }
 }
 
 // The session's repository, read once it answers and kept in the module's cache (`ownRepo`), not at every
@@ -2283,6 +2308,14 @@ async function closeUnhosted($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'proces
   }
 }
 
+// What a session that ended, or died, with no successor left open: its entries of the relay and its
+// questions asked with `ask`, each withdrawn by it. Answers those the coordinator here was shown.
+async function withdrawEnded($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, sessionId: string): Promise<Settled[]> {
+  const settled = await withdrawStale($, sessionId, SESSION_ENDED)
+  const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
+  return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
+}
+
 // The questions asked with `ask` withdrawn by their asker that the coordinator here was shown,
 // as the settled notices tell them: each closed by its asker, why.
 async function shownAsked($: Host<'env' | 'fs'>, withdrawn: readonly Asked[], why: string): Promise<Settled[]> {
@@ -2532,12 +2565,7 @@ export function registerPaneTool(on: On<Held>): void {
 export function registerStartState(on: On<Held>): void {
   on('session.start', {}, async ($, e, next) => {
     // A resume of the same id: the end of the process it replaces withdrew the questions it had open.
-    try {
-      const reopened = await withDeadline(reopenAsked($, await $.session.id()), RELAY_BOUND_MS)
-      if (isDegradedPass(reopened)) await logLine($, 'supervision', `reopen: did not finish within ${RELAY_BOUND_MS} ms`)
-    } catch (err) {
-      await logLine($, 'supervision', `reopen: ${messageOf(err)}`)
-    }
+    await reopenOwnAsked($, await $.session.id())
     try {
       const shown = await withDeadline(showStartState($), RELAY_BOUND_MS)
       if (isDegradedPass(shown)) await logLine($, 'supervision', `tab-state: did not finish within ${RELAY_BOUND_MS} ms`)
@@ -2699,10 +2727,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         ? moveToSuccessor($, sessionId, successor)
         : named
         ? moveToSuccessor($, sessionId, named, true)
-        : withdrawStale($, sessionId, SESSION_ENDED).then(async settled => {
-          const asked = await withdrawAsked($, sessionId, SESSION_ENDED)
-          return [...settled, ...await shownAsked($, asked, SESSION_ENDED)]
-        }), bound)
+        : withdrawEnded($, sessionId), bound)
       if (isDegradedPass(done)) await logLine($, 'supervision', `round: did not finish within ${bound} ms`)
       else await tellSettled($, done, until)
     } catch (err) {
