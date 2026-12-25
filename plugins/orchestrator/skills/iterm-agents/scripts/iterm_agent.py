@@ -11071,6 +11071,12 @@ def cmd_resume_line(args):
     iterm_restart.resume_line(sys.modules[__name__], args.pid)
 
 
+def cmd_switch(args):
+    """The move of a session to the other plan's account, in its pane, which is iterm_restart.py's."""
+    import iterm_restart
+    iterm_restart.switch(sys.modules[__name__], args)
+
+
 COMMANDS = {
     "list": cmd_list, "spawn": cmd_spawn, "verify": cmd_verify, "close": cmd_close,
     "move": cmd_move, "rotate": cmd_rotate,
@@ -11078,7 +11084,7 @@ COMMANDS = {
     "home": cmd_home, "home-release": cmd_home_release, "takeover": cmd_takeover,
     "home-watch": cmd_home_watch, "pair": cmd_pair, "bench-open": cmd_bench_open,
     "home-reload": cmd_home_reload, "restart": cmd_restart, "resume-line": cmd_resume_line,
-    "words": cmd_words,
+    "words": cmd_words, "switch": cmd_switch,
 }
 
 

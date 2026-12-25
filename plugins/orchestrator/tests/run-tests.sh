@@ -3383,6 +3383,96 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   check "and it rotates none: no replacement is made in its own server, and the old window is kept" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
   aihother kill-server 2>/dev/null
+  # A session moved to the other plan's account, in its pane. The switch made by hand on 2026-12-25
+  # (a respawn of the pane, the host's dialogs answered by keys) came back as a copy: another session
+  # id, the first prompt for a name, the launch's directory, and a session its launcher no longer
+  # knew for its own, the chain naming its old tty. The host stands in: it registers what it was
+  # started with under its account, then shows its prompt, or a dialog.
+  SWHOME="$WORK/swhome"; SWSTATE="$WORK/sw-state"; SWBIN="$WORK/sw-bin"; SWTYPED="$WORK/sw-typed.py"
+  mkdir -p "$SWHOME/.claude/sessions" "$SWHOME/.claude-bis" "$SWSTATE/round" "$SWBIN" "$WORK/sw-launch" "$WORK/sw-worked"
+  SWWORKED=$(cd "$WORK/sw-worked" && pwd -P)
+  printf '%s\n' "import time" "print('\u2500' * 40 + '\n\u276f\u00a0keep this\n' + '\u2500' * 40, flush=True)" "time.sleep($AIHMARK)" > "$SWTYPED"
+  printf '%s\n' '#!/usr/bin/env python3' 'import json, os, sys, time' \
+    'config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")' \
+    'words = sys.argv[1:]' 'if words[:1] == ["auth"]:' '    sys.exit(1)' \
+    'after = lambda flag: next((b for a, b in zip(words, words[1:]) if a == flag), "")' \
+    'dialog = os.environ.get("ORCHESTRATOR_SW_DIALOG")' \
+    'os.makedirs(os.path.join(config, "sessions"), exist_ok=True)' \
+    'with open(os.path.join(config, "sessions", "%d.json" % os.getpid()), "w") as fh:' \
+    '    json.dump({"sessionId": "s-copy" if dialog else after("--resume"), "name": after("--name"), "cwd": os.getcwd(),' \
+    '               "config": os.path.basename(config), "words": " ".join(words), "spawned": os.environ.get("ORCHESTRATOR_SPAWNED", "")}, fh)' \
+    'print("This session belongs to another account" if dialog else "\u2500" * 40 + "\n\u276f\u00a0\n" + "\u2500" * 40, flush=True)' \
+    "time.sleep($AIHMARK)" > "$SWBIN/claude"
+  chmod +x "$SWBIN/claude"
+  swsrv() { env -u TMUX -u TMUX_PANE HOME="$SWHOME" TMUX_TMPDIR="$AIHDIR" tmux -L "orch-asw$$" "$@"; }
+  sw_of() { swsrv display-message -p -t "home:$1" "#{$2}"; }
+  sw_env() { env -u TMUX -u TMUX_PANE -u ORCHESTRATOR_TRUST_FILE HOME="$SWHOME" PATH="$SWBIN:$PATH" TMUX_TMPDIR="$AIHDIR" ORCHESTRATOR_TMUX="$(command -v tmux)" \
+    ORCHESTRATOR_STATE_DIR="$SWSTATE" ORCHESTRATOR_PS_TABLE="$WORK/ps-sw.txt" ORCHESTRATOR_OSASCRIPT=/usr/bin/false ORCHESTRATOR_LOGIN_SHELL=/bin/sh \
+    ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_SPAWN_TIMEOUT=20 ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_HOST_ENV='["ORCHESTRATOR_SPAWNED=1","PATH=/usr/bin"]' \
+    ORCHESTRATOR_HOST_ARGV='["/opt/x/claude","--model","launch-model","--effort","low","--permission-mode","auto","--name","Fable: s","the first prompt"]' "$@"; }
+  SWCHAINS=$(sw_env "$py" -c "import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts'); import iterm_agent as m; print(m.CHAINS_DIR)")
+  sw_reset() { # <the session's box> <its status>: window 0 an orchestrator, the session it launched on plan 1, and an agent of that session
+    swsrv kill-server 2>/dev/null
+    rm -rf "$SWHOME/.claude/sessions" "$SWHOME/.claude-bis/sessions" "$SWCHAINS"; mkdir -p "$SWHOME/.claude/sessions" "$SWCHAINS"
+    printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"},"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$SWWORKED" > "$SWHOME/.claude.json"
+    printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-two","organizationUuid":"org-two"}}' > "$SWHOME/.claude-bis/.claude.json"
+    swsrv -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: x' "$py $AIHBOX"
+    swsrv new-window -d -a -t 'home:{end}' -n 'Fable: s' -c "$WORK/sw-launch" "$py $1"
+    swsrv new-window -d -a -t 'home:{end}' -n 'Work: child' "$py $AIHBOX"
+    SW0=$(sw_of 0 pane_tty); SW1=$(sw_of 1 pane_tty); SW2=$(sw_of 2 pane_tty); SWPID=$(sw_of 1 pane_pid); SWSOCK=$(sw_of 0 socket_path)
+    printf '%s /opt/x/claude --name Orch: x\n%s %s /opt/x/claude --name Fable: s\n%s /opt/x/claude --name Work: child\n' "$SW0" "$SW1" "$SWPID" "$SW2" > "$WORK/ps-sw.txt"
+    printf '{"pid":%s,"sessionId":"s-sw","name":"Fable: s","cwd":"%s","status":"%s"}\n' "$SWPID" "$WORK/sw-launch" "$2" > "$SWHOME/.claude/sessions/$SWPID.json"
+    pair_transcript s-sw live-model high
+    { printf '{"type":"session-owner","accountUuid":"acc-one","organizationUuid":"org-one","via":"login","sessionId":"s-sw"}\n'
+      printf '{"type":"user","cwd":"%s"}\n{"type":"user","cwd":"%s"}\n' "$WORK/sw-launch" "$SWWORKED"; } >> "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl"
+    printf '{"tab_id": "tmux:%s:%s", "tty": "%s", "owner": "tmux:%s:%%0"}\n' "$SWSOCK" "$(sw_of 1 window_id)" "$SW1" "$SWSOCK" > "$SWCHAINS/${SW0##*/}.jsonl"
+    printf '{"tab_id": "tmux:%s:%s", "tty": "%s", "owner": "tmux:%s:%s"}\n' "$SWSOCK" "$(sw_of 2 window_id)" "$SW2" "$SWSOCK" "$(sw_of 1 pane_id)" > "$SWCHAINS/${SW1##*/}.jsonl"
+  }
+  sw_panes() { swsrv list-panes -a -F '#{window_id} #{pane_id} #{pane_pid} #{window_name}' | nl_join; }
+  sw_refused() { # <the session's box> <its status> <a title> <a plan> [<a tty, else the session's>]: the exit code and the refusal, then whether the session runs on untouched
+    local before
+    sw_reset "$1" "$2"; before=$(sw_panes)
+    sw_env bash "$AGENT" switch --tty "${5:-$SW1}" --expect-title "$3" --plan "$4" > "$WORK/sw.out" 2>&1
+    printf '%s|%s|%s' "$?" "$(grep -c "^ERROR: switch: $SWSAYS" "$WORK/sw.out")" "$([ "$before" = "$(sw_panes)" ] && echo untouched)"; }
+  printf '{"sender":{"session":"s-sw"},"status":"open"}\n' > "$SWSTATE/round/q-s-sw-1.json"
+  sw_reset "$AIHBOX" idle; SWBEFORE="$(sw_of 1 window_id) $(sw_of 1 pane_id)"
+  sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  SWNEW=$(sw_of 1 pane_tty); SWHOST=$(cat "$SWHOME"/.claude-bis/sessions/*.json 2>/dev/null)
+  check "a switch starts the session again in its pane and its window, on another tty, and says where" \
+    "0|1|$SWBEFORE|moved" "$SWRC|$(grep -cx "switched Fable: s to plan 2 on $SWNEW" "$WORK/sw.out")|$(sw_of 1 window_id) $(sw_of 1 pane_id)|$([ "$SWNEW" != "$SW1" ] && echo moved)"
+  check "the host runs on the other plan's account, on the same conversation under its name, a question it asked still its own" \
+    ".claude-bis|s-sw|Fable: s|s-sw" "$(printf '%s' "$SWHOST" | jq -r '[.config, .sessionId, .name] | join("|")')|$(jq -r .sender.session "$SWSTATE/round/q-s-sw-1.json")"
+  check "it starts in the directory the session worked in, not its launch's, on the pair it ran on, its first prompt left out" \
+    "$SWWORKED|--model live-model --effort high --permission-mode auto --resume s-sw --name Fable: s|1" \
+    "$(printf '%s' "$SWHOST" | jq -r '[.cwd, .words, .spawned] | join("|")')"
+  check "its owner and the trust of its directory are written ahead for that account, so the host asks nothing" "acc-two|true" \
+    "$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)|$(jq -r --arg d "$SWWORKED" '.projects[$d].hasTrustDialogAccepted' "$SWHOME/.claude-bis/.claude.json")"
+  check "the chain of its launcher names its new tty, and its own chain follows it there" "$SWNEW|$SW2" \
+    "$(jq -r .tty "$SWCHAINS/${SW0##*/}.jsonl")|$(jq -r .tty "$SWCHAINS/${SWNEW##*/}.jsonl" 2>/dev/null)"
+  SWSAYS="refused: the window on .* is named 'Fable: s', which does not contain 'Fable: other'"
+  check "a switch refuses a title the window does not bear" "1|1|untouched" "$(sw_refused "$AIHBOX" idle 'Fable: other' 2)"
+  SWSAYS="refused: the session on .* is in a turn"
+  check "it refuses a session in a turn" "1|1|untouched" "$(sw_refused "$AIHBOX" busy 'Fable: s' 2)"
+  SWSAYS="refused: the prompt on .* still holds text the operator typed and has not sent"
+  check "it refuses a prompt that holds text he typed and has not sent" "3|1|untouched" "$(sw_refused "$SWTYPED" idle 'Fable: s' 2)"
+  SWSAYS="refused: the session on .* already runs on plan 1"
+  check "it refuses the plan the session runs on" "1|1|untouched" "$(sw_refused "$AIHBOX" idle 'Fable: s' 1)"
+  SWSAYS="no window of this home session runs on /dev/ttys902"
+  check "it refuses a tty that is no pane of a home or an agents' server" "1|1|untouched" "$(sw_refused "$AIHBOX" idle 'Fable: s' 2 /dev/ttys902)"
+  # A refusal comes before anything is written: the session that stays keeps its owner.
+  sw_reset "$AIHBOX" idle; SWBEFORE=$(sw_panes)
+  printf '{"hasCompletedOnboarding":true,"oauthAccount":{"accountUuid":"acc-one","organizationUuid":"org-one"}}' > "$SWHOME/.claude.json"
+  sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a directory its own account does not trust is refused, the session and its owner left as they were" "1|1|untouched|acc-one" \
+    "$SWRC|$(grep -c '^ERROR: switch: the host has not been told to trust' "$WORK/sw.out")|$([ "$SWBEFORE" = "$(sw_panes)" ] && echo untouched)|$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)"
+  sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 --trust > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "--trust records it for the other account, as for a spawn, and the switch is made" "0|true" \
+    "$SWRC|$(jq -r --arg d "$SWWORKED" '.projects[$d].hasTrustDialogAccepted' "$SWHOME/.claude-bis/.claude.json")"
+  sw_reset "$AIHBOX" idle
+  sw_env ORCHESTRATOR_SPAWN_TIMEOUT=3 ORCHESTRATOR_HOST_ENV='["ORCHESTRATOR_SW_DIALOG=1"]' bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
+  check "a host that comes up on a question, or as another session, is no switch: it dies showing the pane and the line" "1|1|1|1" \
+    "$SWRC|$(grep -c '^ERROR: switch: session s-sw did not come up at its prompt' "$WORK/sw.out")|$(grep -c '^This session belongs to another account' "$WORK/sw.out")|$(grep -c '^its line: cd ' "$WORK/sw.out")"
+  swsrv kill-server 2>/dev/null
   # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
   # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
   aih_reset
