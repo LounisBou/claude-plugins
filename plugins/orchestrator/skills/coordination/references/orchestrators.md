@@ -23,7 +23,7 @@ Then, on its `paused-ready` (none in five minutes: read its screen):
    that shows a home session takes its whole server, workers and auditors included: `home:` names
    window 0's session, each `auditor:` line one auditor. Where the host refuses the close, a home
    holding an auditor is a failed pause; else message it « call mcp__orchestrator__end_session »
-   and prove its end, `verify --tty` failing.
+   and prove its end, `verify --tty` silent at exit 1.
 3. **Record it sleeping**, its name without its reference:
 
    ```
