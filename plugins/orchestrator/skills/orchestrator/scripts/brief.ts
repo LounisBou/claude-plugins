@@ -510,7 +510,7 @@ function coordinatorValues(f: Fields, deps: Deps): Values {
     PREDECESSOR_TTY: f['tty'] ?? '',
     CLOSE_STEP: closeStep(f['tty'] ?? '', 'Coord:', deps,
       `**CLOSE ITS TAB**, nothing asked of the operator, one the launcher did not open included, once \`list\` still shows a session on ${f['tty'] ?? ''} that is not \`self\`; its \`closed 1 session\` line is the proof (a predecessor the launcher did not open: the title \`list\` printed for it as \`--expect-title\`):`,
-      `\n\n   Where the host refuses the close, message \`${name}\` « call mcp__orchestrator__end_session », prove its end with \`verify --tty ${f['tty'] ?? ''}\` failing, and tell the operator in one line that its tab holds only a shell.`),
+      `\n\n   Where the host refuses the close, message \`${name}\` « call mcp__orchestrator__end_session », prove its end with \`verify --tty ${f['tty'] ?? ''}\` silent at exit 1, and tell the operator in one line that its tab holds only a shell.`),
     NOTES_CAP: String(NOTES_CAP),
     NOTES_FILE: notesFile,
     NOTES: notes === undefined || notes.trim() === '' ? 'none' : [...notes].slice(0, NOTES_CAP).join('').replace(/\n+$/, ''),
