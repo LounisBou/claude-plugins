@@ -43,6 +43,7 @@ const KINDS = [
   { kind: 'question', head: 'Questions à trancher', color: 'warning' },
   { kind: 'merge', head: 'Fusions à valider', color: 'success' },
   { kind: 'trial', head: 'Essais demandés', color: 'autoAccept' },
+  { kind: 'finding', head: 'Constats à trancher', color: 'warning' },
 ] as const
 
 // His questions are in « Questions » alone, nothing counted twice (his answer of 2026-12-07T19:36Z).
@@ -126,6 +127,12 @@ export async function readWaiting($: Held): Promise<ForYou> {
       }
     }
     entries.push(...merges.values())
+    // A session's open findings, one card each: read in code and seen by nobody, they wait on his ruling, said in that tab.
+    for (const row of Object.values(rows)) {
+      for (const one of row.unattended?.findings ?? []) {
+        entries.push({ kind: 'finding', what: `${one.subject} (ligne ${one.id})`, blocks: null, since: null, tab: row.name ?? 'sans nom', machine: row.machine ?? null })
+      }
+    }
     // The coordinator's pane's rule, read only: its asker has a row, or, moved to a successor, a record the host runs.
     const open = (await readAsked($)).filter(asked => asked.status === 'open')
     const moved = open.filter(asked => asked.origin === undefined && asked.movedFrom !== undefined && !(sessionKey(asked.sender.session) in local))

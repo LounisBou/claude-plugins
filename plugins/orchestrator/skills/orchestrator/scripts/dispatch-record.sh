@@ -1,7 +1,8 @@
 #!/bin/bash
 # dispatch-record.sh - one row per dispatch, and the signal the routing rule needs.
 #
-#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore] [--from <owner/name>#<n>|none]
+#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore] [--from <owner/name>#<n>|none] [--seen "<what was seen, where, when>"]
+#   dispatch-record.sh seen    <record> <id> "<what was seen, where, when, or the operator's dated words>"   (a finding becomes a defect)
 #   dispatch-record.sh round   <record> <id>
 #   dispatch-record.sh review  <record> <id> --head <sha> [--norms tool|none]
 #   dispatch-record.sh verdict <record> <id> --head <sha> --result <pass|fail|accepted> --words "<a few words>" [--findings <index path>] [--reviewed]
@@ -63,6 +64,10 @@
 # `row … closed`, `release installed`). No row with no agent takes a date, whatever its class, but a reading planned at an instant
 # (class `measure`, `investigation` or `proof`): a date alone is that, and the operator's deferral (`defer`). The module names a defect row nobody is on, at each turn end
 # (« Défauts sans worker ni date ») and to the watch, unless what its blocker waits on is still to come.
+# A defect nobody saw happen is a finding: `open` of a class `defect`, `fix` or `bugfix` with no `--seen` writes the row
+# as class `finding` and says so. A finding calls no worker and holds no wait; the module names the open ones once
+# (« Constats de lecture non lancés »), for one question to the operator. `seen` makes it a defect: what was seen in
+# service, at a trial or by a red test, or his dated words that order the fix; his refusal closes it.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
 # without one (a defect with no agent gets it from `defer --until "until <ISO UTC time> — <reason>"`), and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.
