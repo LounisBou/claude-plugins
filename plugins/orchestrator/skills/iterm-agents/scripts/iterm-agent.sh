@@ -111,6 +111,13 @@
 #     and refuses, and does nothing. A run left unfinished is finished by the next one. --on runs
 #     it over ssh on a machine of remote-machines.json, which takes it from a line of no session
 #     (--from-fleet). --run and --from-fleet are the command's own, never typed
+#   iterm-agent.sh switch --tty /dev/ttysNNN --expect-title "<name>" --plan <1|2> [--trust]
+#     the session at rest in that tmux pane started again there on the other plan's account
+#     (iterm_restart.py): the same conversation under its id and its name, its window, the
+#     directory it works in, the chains naming its new tty. No key is sent to the host: the trust
+#     of its directory and its owner are written ahead. Refused: a turn in progress, text typed and
+#     not sent, a tty that is no pane of a home or an agents' server. Prints `switched <name> to
+#     plan <n> on <tty>`; a host that does not come back at its prompt dies with its screen
 #   iterm-agent.sh resume-line --pid <pid>
 #     prints the line that resumes that running session once it has ended, built as a restart's:
 #     its directory, plan, kept ORCHESTRATOR_* variables, options and name; read while it runs.

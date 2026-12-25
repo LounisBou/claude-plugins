@@ -1306,6 +1306,63 @@ test("a turn end whose name walk ran out of its bound is sent at a later try, on
   expect(fx.sent.length).toBe(1)
 })
 
+// An orchestrator whose walk answers past its bound once: its turn end's first try reads no name, and a later one does.
+function lateOnce(over: Over = {}) {
+  const fx = retrying({ name: ORCH, role: 'orchestrator', walk: 'agent', ...over })
+  const { env, process } = fx.dollar
+  const get = env.get
+  env.get = async (n: string) => (n === 'ORCHESTRATOR_SIDE_READ_MS' ? '20' : get(n))
+  const run = process.run
+  let slow = true
+  process.run = async (argv, init) => {
+    if (slow && argv[0] === 'sh' && argv[2] === 'ps -o ppid=,tty= -p $$') {
+      slow = false
+      await new Promise(resolve => setTimeout(resolve, 60))
+    }
+    return run(argv, init)
+  }
+  return fx
+}
+
+// The timers armed so far, each fired once, the held turn end's try among them: an orchestrator's watches arm theirs again without end.
+async function fired(fx: ReturnType<typeof retrying>): Promise<void> {
+  for (let left = fx.later.filter(t => !t.cancelled).length; left > 0 && await fx.fire(); left--) { /* fired */ }
+}
+
+test("a late try of an orchestrator's turn end that declared no wait leaves the wait of the turn after it", async () => {
+  const chains = mounted()
+  const fx = lateOnce()
+  DECLARATIONS.turnStarted()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Dispatched the row.', 'turn-1'))
+  expect(fx.logged.some(l => l.includes("own name was not read in time — try 1 of 5")), fx.logged.join(' | ')).toBe(true)
+  // The next turn starts and ends waiting on the operator, before the first turn end is tried again.
+  await drive(chains, 'turn.start', fx.dollar, {})
+  DECLARATIONS.turnStarted()
+  DECLARATIONS.declare({ kind: 'operator', blocks: 'the merge' })
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Asked.', 'turn-2'))
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBe('operator')
+  await fired(fx)
+  expect(JSON.parse(fx.files.get(WAIT)!).waiting).toBe('operator')
+})
+
+test("a late try of an orchestrator's turn end that proposed its close enters no proposal once a turn started since", async () => {
+  const chains = mounted()
+  const fx = lateOnce()
+  fx.files.set(`${STATE}/coordinator.json`, JSON.stringify({ name: 'Coord: ops' }))
+  const proposals = () => [...fx.files].filter(([path, text]) => path.includes('/round/') && text.includes('"status":"open"')).map(([path]) => path)
+  DECLARATIONS.turnStarted()
+  DECLARATIONS.declare({ kind: 'done', blocks: '' })
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('All merged.', 'turn-1'))
+  expect(fx.logged.some(l => l.includes("own name was not read in time — try 1 of 5")), fx.logged.join(' | ')).toBe(true)
+  // The session works again: a turn starts, and ends with nothing declared.
+  await drive(chains, 'turn.start', fx.dollar, {})
+  DECLARATIONS.turnStarted()
+  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Dispatched one more row.', 'turn-2'))
+  await fired(fx)
+  expect(proposals()).toEqual([])
+  expect(fx.files.has(WAIT) ? JSON.parse(fx.files.get(WAIT)!).waiting ?? null : null).toBeNull()
+})
+
 test('every try refused is one line each, then one line naming the session says the tries are exhausted', async () => {
   const chains = mounted()
   const fx = retrying({ send: 'refuse' })

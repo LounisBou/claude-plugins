@@ -34,10 +34,7 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # is exclusive with --prompt/--prompt-file, which stay for a spawn that carries no brief
     # (`--prompt "Read and execute <path>. Your orchestrator is <name [ref]>."` hand-built,
     # unlinted).
-    # One of --brief, --prompt or --prompt-file is REQUIRED: a launch carrying none of the
-    # three is refused before any tab exists (the host writes no transcript before a first
-    # prompt, so the session's mode could never be read, §29) — --no-verify does not lift
-    # this, a promptless session stays refused whether or not the mode is checked.
+    # One of --brief, --prompt or --prompt-file is required, with --no-verify too.
     # --title is `Orch: <subject>` for an orchestrator and its successor, `Review: <subject>`
     # for a review (keeps the review tool), else `Work: <subject>`, the subject at most 25
     # characters; any other title, or none, is
@@ -270,6 +267,7 @@ An orchestrator's tab holds a tmux session of its own, its **home session**, on 
 - **`close`** kills the window, guarded by `--expect-title` against the window's name, proved gone on the process table (a host still there is sent SIGTERM, then SIGKILL) and the checkout handled, as for a tab. A tty of another tmux session is refused. On a tab that shows a home session it keeps the server while another window runs a host (window 0 killed, kept on a tab of this machine, one `agent:` line each with its attach command); `--end-agents` ends the server and them; a process table or pane list it cannot read refuses, killing nothing. A home session's window 0 is closed only by `takeover`: `close` refuses it, before anything is killed.
 - **`move`** is `move-window`, with the operator's view kept; window 0 is refused as a subject (the caller's own, `--leftmost` or beside a tab, moves its home's tab), as an anchor to place something before, and as `--leftmost`. **`rotate`** spawns, verifies, then closes, as for tabs, after refusing before any spawn what `close` would refuse (window 0 included).
 - **`home --session <id> --name "Orch: <subject>"`** is run by the hooks module, never by hand, at the end of the turn that names an orchestrator or the coordinator, or of the first uninterrupted turn of one resumed outside a home session: it makes the server, resumes the same conversation in window 0 and opens a tab showing it, printing `moved: …` and `wait: <seconds>` or `stay: <why>`. A prompt typed in the old tab after the move is refused, naming the new tab; an old session still there after the wait is said, and `home-release --abandon <server>` ends the server and closes its tab. **`home-release`** is window 0's watcher, closing the tab the orchestrator left once the resumed host is proved running. **`takeover --tty <predecessor> --expect-title <words>`** is a successor's close of its predecessor: it first waits for the predecessor's « handed over » on its transcript, or five minutes of an idle transcript, and prints which; then window 0 is killed (the title being required), its host proved gone, and the successor's window moved to index 0.
+- **`switch --tty <tty> --expect-title "<name>" --plan <1|2>`** starts the session at rest in that pane again on the other plan's account, its conversation, id, name, window and working directory kept; it sends the host no key.
 - **The tab bar** shows one block per window — the name, then the state icon the module wrote on the window (the legend is the table of the plugin's README, « Where agents run »). A click on a block or `C-b n` / `C-b p` switches; the windows keep their numbers, so `C-b <digit>` still selects one, though the bar shows none. `C-b C-b` sends a Ctrl-B to the pane.
 
 ## How the launcher builds a tab
