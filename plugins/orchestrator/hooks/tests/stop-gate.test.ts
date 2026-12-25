@@ -1308,7 +1308,7 @@ test('a light CI that failed holds the turn end once and the operator wait, unti
   expect(String((await declare()).result)).not.toContain('light CI')
 })
 
-// Mutation: `resumeKey(id)` removed from deleteSession's removals (supervision.ts): the file of a relaunch owed stays and this test falls.
+// Mutation: `resumeKey` removed from besideRow's list (supervision.ts): the file of a relaunch owed stays and this test falls.
 test('a deleted session takes its kept relaunch with it', async () => {
   const w = prWorld([9], 0)
   await deleteSession(w.dollar, 'a1b2c3')
