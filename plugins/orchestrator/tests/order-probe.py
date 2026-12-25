@@ -129,6 +129,11 @@ ia.registered_coord_on = lambda tty: ia.coord_name_on(tty) if registered[0] == t
 registered = [""]
 ia.host_cli_on = lambda tty: None
 ia.host_clis_on = lambda tty, strict=False: []
+# The ttys of these tabs are invented (/dev/ttys001 and on) and real ones on macOS: the machine's own
+# process table says nothing of them. Seen 2026-12-25: a tmux client of an agents' server really
+# ran on /dev/ttys031, the close of the tab given that tty was refused as that server's tab, and
+# the capped case kept a tab it had to drop.
+ia.ps_rows = lambda tty, strict=False: []
 # The live hosts of the whole machine: none is read, so no orphan is listed nor a chain pruned.
 ia.live_host_ttys = lambda: None
 # No tab of the probe shows a home server: its tty reads no tmux client from the process table.
