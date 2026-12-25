@@ -108,9 +108,11 @@ export async function recheck($: Held, sessionId: string, checked: Map<string, C
       if (!mine) continue
       const answer = await $.tool.call({ tool: 'mcp__github__gh', command: 'pr-readiness', args: { pr: ref.pr, state: 'ready' }, repo: ref.repo })
       if (!saysReady(answer)) continue
-      checked.set(key, { at: now, install, told: true })
       const text = readyText(entry, ref)
-      await $.prompt.submit({ text })
+      // Told once the host took the line: one it dropped is said again at the next check due.
+      const taken = await $.prompt.submit({ text })
+      if (typeof taken === 'object' && taken !== null && 'drop' in taken && taken.drop) throw new Error(`the host dropped the Ready line: ${String(taken.drop)}`)
+      checked.set(key, { at: now, install, told: true })
       told.push(text)
     }
   }

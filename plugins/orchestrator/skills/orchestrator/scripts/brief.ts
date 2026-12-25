@@ -531,11 +531,11 @@ const VALUES: Record<Command, (f: Fields, deps: Deps) => Values> = {
   'coordinator-takeover': coordinatorValues,
 }
 
-/** `git -C <dir>`, its stdout trimmed; undefined when it fails. */
+/** `git -C <dir>`, its stdout less the blank at its end (a status line starts with its column, a space when unstaged); undefined when it fails or prints nothing. */
 export function git(dir: string, args: readonly string[]): string | undefined {
   try {
-    const out = execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 }).trim()
-    return out === '' ? undefined : out
+    const out = execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 }).trimEnd()
+    return out.trim() === '' ? undefined : out
   } catch {
     return undefined
   }
