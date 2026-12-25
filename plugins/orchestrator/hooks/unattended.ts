@@ -353,9 +353,10 @@ export function waitingOnMerge(list: readonly Unattended[]): Unattended[] {
 }
 
 // The refusal of a done while pull requests wait on the operator's merge: merge them where the repository is in
-// auto-merge (the session's own merge, done before it ends), else name them in an operator wait, which needs no `ask`.
+// auto-merge (the session's own merge, done before it ends), else declare an operator wait, which needs no `ask` and no
+// blocks: the module names them in it (wait.ts, MERGES_ONLY).
 export function mergeRefusal(line: string): string {
-  return `Not done: ${line}. Merge each one in a repository in auto-merge; otherwise declare an operator wait whose blocks name them (no \`ask\` is needed for it).`
+  return `Not done: ${line}. Merge each one in a repository in auto-merge; otherwise declare an operator wait without blocks, which the module fills with them (no \`ask\` is needed for it).`
 }
 
 // What the declared wait asks before it takes a done or a deferred: the refusal while a pull request
@@ -379,7 +380,7 @@ export function readyRefusal(reading: Reading | null): string | null {
   const named = readyRowsLine((reading?.ready ?? []).filter(row => row.deferred !== true))
   if (named === null) return null
   return `An operator wait parks work that can start. ${named.slice(0, READY_REFUSAL_MAX)}. Dispatch them now, stacked on the branch heads they need: a merge is never awaited. `
-    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a defect row with no worker takes no measure): declare the wait once it does.'
+    + 'A row you cannot start for a measured reason carries it as its blocker (`dispatch-record.sh blocker <id> "measure …"` or `until …`; a row with no worker takes neither, a planned reading aside): declare the wait once it does.'
 }
 
 // The reading as the session's row says it, written when it differs from what the row holds (true when it wrote): the

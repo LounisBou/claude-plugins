@@ -293,7 +293,7 @@ function machine(on: TestOn, m: { system: string; record?: string; launcher?: bo
     const args = e.argv.join(' ')
     if (args === 'git branch --show-current') return ok(m.branch ?? 'feat/demo')
     if (args === 'git rev-parse --show-toplevel') return ok('/work')
-    if (args === 'git rev-parse --absolute-git-dir') return ok(m.gitDir ?? '/work/.git')
+    if (args === 'git rev-parse --absolute-git-dir') return m.gitDir === '' ? { value: { exitCode: 128, stdout: '', stderr: 'fatal' } } : ok(m.gitDir ?? '/work/.git')
     if (args === 'uname -s') return ok(m.system)
     if (e.argv[0] === LAUNCHER) runs.launcherTimeout = e.init?.timeoutMs
     if (e.argv[0] === LAUNCHER) runs.launcherEnv = e.init?.env
@@ -354,6 +354,13 @@ test('in a worktree the headless reviewer\'s log goes to the worktree\'s git dir
   const out = await review($)
   expect((runs.find(argv => argv[0] === 'sh') ?? [])[5]).toBe('/main/.git/worktrees/demo/implement-review.log')
   expect(String(out.text)).toContain('its report goes to /main/.git/worktrees/demo/implement-review.log')
+})
+
+test('a checkout whose git directory cannot be read starts no headless reviewer, and says so', async ($, on) => {
+  const runs = machine(on, { system: 'Linux', gitDir: '' })
+  const out = await review($)
+  expect(runs.some(argv => argv[0] === 'sh')).toBe(false)
+  expect(String(out.text)).toBe('The headless reviewer was not started: git names no directory of its own for this checkout.')
 })
 
 test('the headless reviewer starts with Remote Control off', async ($, on) => {

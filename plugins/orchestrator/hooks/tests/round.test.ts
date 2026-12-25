@@ -178,6 +178,7 @@ test('an owner written in the text is the owner of the link, whatever the known 
     { href: 'https://github.com/other/infra/pull/5', text: 'other/infra#5' },
   ])
   expect(prReferences('other/infra#5')).toEqual([{ at: 0, text: 'other/infra#5', repo: 'infra', number: 5, owner: 'other' }])
+  expect(prReferences('see LounisBou/.github#3 now')).toEqual([{ at: 4, text: 'LounisBou/.github#3', repo: '.github', number: 3, owner: 'LounisBou' }])
 })
 
 test('a reference stuck to the word or the sign before it is still linked', () => {

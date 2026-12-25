@@ -1041,10 +1041,10 @@ test('an orchestrator\'s pane lists the agents its own tab spawned, read from th
   expect(JSON.stringify(await fresh['ui.render'](blind.dollar, renderEvent, (x: unknown) => ({ passed: x })))).toContain('no worker running')
 })
 
-test('a pane the module no longer remembers opening asks to be opened again', async () => {
+test('a pane the module no longer remembers opening says the two gestures that open it again', async () => {
   const { handlers } = mounted(registerSupervision)
   const text = JSON.stringify(await handlers['ui.render'](fakeDollar().dollar, renderEvent, (x: unknown) => ({ passed: x })))
-  expect(text).toContain('type /supervision to open the pane again')
+  expect(text).toContain('this pane is fed no more: type /supervision to close it, then again to open it')
 })
 
 test('a session in its first turn is listed: its row is written at the turn start, before any measure, and the pane lists it', async () => {
@@ -2919,7 +2919,7 @@ test('a pane the host still shows when the module starts over is taken back: dra
   expect(fx.timers.map(t => t.ms)).toEqual([2000])
   const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
   expect(drawn).toContain('Sessions')
-  expect(drawn).not.toContain('to open the pane again')
+  expect(drawn).not.toContain('this pane is fed no more')
 })
 
 test('a reload\'s start takes a shown pane back, drawn with no turn after it; a closed one is not opened', async () => {
@@ -2930,7 +2930,7 @@ test('a reload\'s start takes a shown pane back, drawn with no turn after it; a 
   await mounted(registerPaneTool).handlers['session.start'](fx.dollar, startEvent, (x: unknown) => x)
   const drawn = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
   expect(drawn).toContain('Sessions')
-  expect(drawn).not.toContain('to open the pane again')
+  expect(drawn).not.toContain('this pane is fed no more')
   expect(fx.opened.length).toBe(1)
   const closed = coordinatorSession()
   closed.files.set(KEPT_OPEN, 'open\n')
