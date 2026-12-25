@@ -54,6 +54,15 @@ describe('register', () => {
     assert.deepEqual(f.err, ['coordinator: replaced a stale record: Coord: old', 'coordinator: replaced a stale record: an unreadable record'])
   })
 
+  it('says no replacement of a record it did not replace', () => {
+    const f = fixture({ env: { COORDINATOR_VERIFY: '/nowhere/verify' } })
+    mkdirSync(f.state, { recursive: true })
+    writeFileSync(join(f.state, 'coordinator.json'), 'not json')
+    assert.equal(main(f.ctx, ['register', '--name', 'Coord: two', '--tty', '/dev/ttys102']), 1)
+    assert.deepEqual(f.err, ['coordinator: the liveness command /nowhere/verify is missing or not executable'])
+    assert.equal(readFileSync(join(f.state, 'coordinator.json'), 'utf8'), 'not json')
+  })
+
   it('is no registration when the record cannot be written', () => {
     const f = withCheck({})
     mkdirSync(join(f.state, 'coordinator.json'), { recursive: true })

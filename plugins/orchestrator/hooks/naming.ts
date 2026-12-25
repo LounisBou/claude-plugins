@@ -493,18 +493,18 @@ function endMove(hold: HomeHold): void {
 }
 
 // He kept the session, or the host refused its exit: the new home server and its tab are closed at
-// once and nothing tries the move again by itself.
+// once and nothing tries the move again by itself. The log says what the close answered.
 async function keptHere($: Held, hold: HomeHold, mine: Left, why: string): Promise<void> {
   if (hold.left !== mine) return
   endMove(hold)
-  await logLine($, 'naming', `${why}: it stays out of its home session, the home server ${mine.server} is closed and the move is not tried again`)
   try {
-    $.ui.toast('This session stays here: its exit did not happen, so the new tab is closed and the move into a home session is not tried again.')
+    $.ui.toast('This session stays here: its exit did not happen, and the move into a home session is not tried again.')
   } catch (err) {
     await logLine($, 'naming', `the ended move could not be said in the session: ${reasonOf(err)}`)
   }
   const closed = await $.process.run([launcherOf($.plugin.root), 'home-release', '--abandon', mine.server], { timeoutMs: HOME_MOVE_MS, cwd: CHILD_CWD })
-  if (closed?.exitCode !== 0) await logLine($, 'naming', `the home server ${mine.server} could not be closed: ${String(closed?.stderr ?? '').trim().split('\n').pop()}`)
+  const server = closed?.exitCode === 0 ? `the home server ${mine.server} is closed` : `the home server ${mine.server} could not be closed: ${String(closed?.stderr ?? '').trim().split('\n').pop()}`
+  await logLine($, 'naming', `${why}: it stays out of its home session and the move is not tried again; ${server}`)
 }
 
 // The move, with what it holds: the launcher's `home`, and once it moved, the prompts held until the

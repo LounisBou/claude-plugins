@@ -193,13 +193,13 @@ describe('sleeping, wake-done and drop', () => {
     assert.deepEqual(readdirSync(f.state), ['sleeping.json'])
   })
 
-  it('drop says a brief already gone, and drops nothing when the brief cannot be moved', () => {
+  it('drop says a brief that is not on this machine, and drops nothing when the brief cannot be moved', () => {
     const f = fixture()
     const { brief, dir } = project(f)
     mkdirSync(f.state, { recursive: true })
     writeFileSync(join(f.state, 'sleeping.json'), JSON.stringify([{ name: 'Orch: a', brief: join(dir, 'gone.md'), prs: [], checkouts: [] }, { name: 'Orch: b', brief, prs: [], checkouts: [] }]))
     assert.equal(main(f.ctx, ['drop', '--name', 'Orch: a']), 0)
-    assert.deepEqual(f.out, ['dropped Orch: a', `brief ${join(dir, 'gone.md')} was already gone`, 'left untouched: none'])
+    assert.deepEqual(f.out, ['dropped Orch: a', `no brief at ${join(dir, 'gone.md')} on this machine: none moved`, 'left untouched: none'])
     writeFileSync(join(dir, 'briefs', 'abandoned'), 'in the way')
     assert.equal(main(f.ctx, ['drop', '--name', 'Orch: b']), 1)
     assert.deepEqual(f.err, [`coordinator: drop: cannot move the brief ${brief} into ${join(dir, 'briefs', 'abandoned')}: nothing was dropped`])

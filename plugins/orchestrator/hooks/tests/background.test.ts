@@ -265,10 +265,12 @@ test('the walk climbs from the shell to the first recorded ancestor, and its rec
 
 test('a background session whose process is not proved is never signalled, and the log says so', async () => {
   for (const fake of [{ ppid: '4242', records: [] }, { ppid: '1', records: ['/u/cfg/sessions/1.json'] }, { ppid: 'x' }]) {
-    const { dollar, runs, logs } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, ...fake })
+    const { dollar, runs, logs, toasts } = world({ env: { CLAUDE_CODE_SESSION_KIND: 'bg' }, ...fake })
     await start(dollar)
     expect(runs.filter(argv => argv[0] === 'kill')).toEqual([])
     expect(logs.some(line => line.includes('could not be ended'))).toBe(true)
+    // Nothing says it ended.
+    expect([...logs, ...toasts].filter(line => line.includes(BACKGROUND_END))).toEqual([])
   }
 })
 

@@ -335,13 +335,14 @@ export async function endIfBackground($: Held): Promise<void> {
     $.ui.toast(BACKGROUND_KEPT)
     return
   }
-  await logLine($, 'background', BACKGROUND_END)
-  $.ui.toast(BACKGROUND_END)
   const pid = await ownPid($)
   if (pid === null) {
     await logLine($, 'background', 'the background session could not be ended: its own process was not proved')
     return
   }
+  // Said before the signal: the session ends on it.
+  await logLine($, 'background', BACKGROUND_END)
+  $.ui.toast(BACKGROUND_END)
   const killed = await $.process.run(['kill', '-TERM', pid], { timeoutMs: 5_000, cwd: CHILD_CWD })
   if (killed.exitCode !== 0) await logLine($, 'background', `the background session could not be ended: kill ${pid} answered ${killed.exitCode}`)
 }
