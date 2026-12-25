@@ -2,7 +2,8 @@
 // test-and-set every caller shares, the hooks module and the suite included. Its holder writes
 // `<pid> <operation>` into it, so a refusal names who holds it and whether it still runs. A
 // caller waits five seconds at most, then refuses; a lock is never broken here, since a holder
-// read as dead may be one whose process table read failed. Only the holder removes it.
+// read as dead may be one whose process table read failed. Only the holder removes it: a signal
+// that would end the process is held from the take, so the command returns and releases it.
 import { accessSync, constants, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { die, stateOf, type Context } from './context.ts'
@@ -52,6 +53,7 @@ export function withCoordinatorLock<T>(ctx: Context, operation: string, work: ()
     die(`cannot write into the state directory ${state}`)
   }
   const lock = lockPath(state)
+  ctx.holdSignals()
   for (let tries = 0; ; ) {
     try {
       mkdirSync(lock)
@@ -71,20 +73,10 @@ export function withCoordinatorLock<T>(ctx: Context, operation: string, work: ()
       // A lock that cannot be removed is left for the operator, whose refusal names it.
     }
   }
-  held.add(release)
   try {
     writeFileSync(join(lock, 'holder'), `${ctx.pid} ${operation}\n`)
     return work()
   } finally {
-    held.delete(release)
     release()
   }
-}
-
-const held = new Set<() => void>()
-
-/** Releases every lock this process holds: the entry point calls it when a signal ends it. */
-export function releaseHeld(): void {
-  for (const release of held) release()
-  held.clear()
 }

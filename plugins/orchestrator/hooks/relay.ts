@@ -445,7 +445,8 @@ const LIMIT_TEXT = /^(?:You['’]ve hit your\b|Credit balance is too low\b)/i
 // The host's error texts: « API Error: … », and a session logged out of the API.
 const ERROR_TEXT = /^(?:API Error\b|Please run \/login\b|Not logged in\b)/i
 
-// The stop a turn's text is, read on its first line; null for any text the model wrote.
+// The stop a turn's text is worded as, read on its first line. The wording does not say who wrote it:
+// the transcript's line does (stopInTail).
 export function hostStopOf(text: string): HostStop | null {
   const first = (text.trim().split('\n')[0] ?? '').trim()
   if (LIMIT_TEXT.test(first)) return { kind: 'limit', text: first }
@@ -454,9 +455,9 @@ export function hostStopOf(text: string): HostStop | null {
 }
 
 // The stop a transcript's tail ends on: its last message line (the user's or the assistant's, the
-// host's system lines skipped) when the host wrote it — the model `<synthetic>` or an API error
-// line — read by its text, an unknown error text said as an API error. Null when the turn ended on
-// the model's own words, or a prompt came after.
+// host's system lines skipped) when the host wrote it (`isApiErrorMessage`, which each of its limit
+// and error lines carries and no line of the model does), read by its text, an unknown error text
+// said as an API error. Null when the turn ended on the model's own words, or a prompt came after.
 export function stopInTail(tail: string): HostStop | null {
   const lines = tail.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -466,15 +467,14 @@ export function stopInTail(tail: string): HostStop | null {
     } catch {
       continue
     }
-    const fields = typeof line === 'object' && line !== null ? line as { type?: unknown; isApiErrorMessage?: unknown; message?: { model?: unknown; content?: unknown } } : {}
+    const fields = typeof line === 'object' && line !== null ? line as { type?: unknown; isApiErrorMessage?: unknown; message?: { content?: unknown } } : {}
     if (fields.type === 'user') return null
     if (fields.type !== 'assistant') continue
+    if (fields.isApiErrorMessage !== true) return null
     const content = fields.message?.content
     const text = typeof content === 'string' ? content
       : Array.isArray(content) ? content.map(part => (typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('') : ''
-    const stop = hostStopOf(text)
-    if (stop) return stop
-    return fields.isApiErrorMessage === true && text.trim() !== '' ? { kind: 'error', text: text.trim().split('\n')[0] ?? '' } : null
+    return hostStopOf(text) ?? (text.trim() !== '' ? { kind: 'error', text: text.trim().split('\n')[0] ?? '' } : null)
   }
   return null
 }
