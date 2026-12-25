@@ -3301,6 +3301,84 @@ print('%s|%s' % (code, ','.join(asked) or 'no-app'))
   check "and a session outside the home closes the auditor's window, the orchestrator and its agents kept" \
     "1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys900 bash "$AGENT" close --tty "$AIH1" --expect-title 'Audit: tm' 2>/dev/null | grep -cx "closed 1 session on $AIH1")|$(aih_bar)"
+  # Seen 2026-12-24 on IznoServer: a close run over ssh, in no tmux and no tab of the app, of a
+  # worker's window of its orchestrator's home server was refused, « the prompt on /dev/ttys020
+  # cannot be read (no tab or pane was found on that tty) »: the window was looked for among the
+  # app's tabs. It is read where it is, and closed with the refusals a close from inside has.
+  aih_reset
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Work: w' "$py $AIHBOX"
+  AIHTYPED="$WORK/aih-typed.py"
+  printf '%s\n' "import time" "print('─' * 40 + '\n❯ keep this\n' + '─' * 40, flush=True)" "time.sleep($AIHMARK)" > "$AIHTYPED"
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Work: typed' "$py $AIHTYPED"
+  AIHW=$(pane_of 3 pane_tty); AIHT=$(pane_of 4 pane_tty); AIHWID=$(pane_of 3 window_id)
+  printf '%s /opt/x/claude --name Work: w\n%s /opt/x/claude --name Work: typed\n' "$AIHW" "$AIHT" >> "$WORK/ps-aih.txt"
+  AIHCHAINS=$(aih_env "$py" -c "import sys; sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts'); import iterm_agent as m; print(m.CHAINS_DIR)")
+  AIHSOCK="$("$py" -c "import os, sys; print(os.path.realpath(sys.argv[1]))" "$AIHDIR/tmux-$(id -u)")/$AIHSRV"
+  mkdir -p "$AIHCHAINS"
+  printf '{"tab_id": "tmux:%s:%s", "tty": "%s", "owner": "tmux:%s:%%0"}\n' "$AIHSOCK" "$AIHWID" "$AIHW" "$AIHSOCK" > "$AIHCHAINS/${AIH0##*/}.jsonl"
+  aih_shell() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 bash "$AGENT" close "$@"; }
+  aih_shell --tty "$AIHW" --expect-title 'Work: other' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  check "a close from a shell in no tmux and no tab finds a worker's window of a home server, and refuses a title it does not bear" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
+    "$AIHRC|$(grep -c "is named 'Work: w', which does not contain 'Work: other'" "$WORK/aih-shell.out")|$(aih_bar)"
+  aih_shell --tty "$AIHT" --expect-title 'Work: typed' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  check "it reads the prompt in that window: text he typed and has not sent keeps it open, his text said" \
+    "3|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: w⏎Work: typed" \
+    "$AIHRC|$(grep -c 'His text: «keep this»' "$WORK/aih-shell.out")|$(aih_bar)"
+  check "and a screen from that shell shows what the window shows" "1" \
+    "$(aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 bash "$AGENT" screen --tty "$AIHT" --lines 5 2>/dev/null | grep -c 'keep this$')"
+  # The host leaves the process table as its window dies.
+  ( while aihsrv list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHW"; do sleep 0.1; done
+    grep -v "^$AIHW " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &
+  aih_shell --tty "$AIHW" --expect-title 'Work: w' > "$WORK/aih-shell.out" 2>&1; AIHRC=$?
+  wait
+  check "an empty prompt closes it: that window alone, and its entry leaves the chain that named it" \
+    "0|1|Orch: x⏎Agent: one⏎Agent: two⏎Work: typed|0" \
+    "$AIHRC|$(grep -cx "closed 1 session on $AIHW" "$WORK/aih-shell.out")|$(aih_bar)|$(grep -c "$AIHWID" "$AIHCHAINS/${AIH0##*/}.jsonl" 2>/dev/null)"
+  # Nothing more is opened. From that shell a move and a rotation of such a window stay the app's,
+  # as before, and window 0's close its home's. A caller in another tmux server (another project's
+  # orchestrator, a session of an agents' server) closes, moves and rotates no window of this home.
+  # Seen 2026-12-25, on the first reading of this change: a rotation run from window 0 of another
+  # home made its replacement in the caller's server and closed the worker in its own.
+  aih_reset
+  AIHA=$(pane_of 1 pane_tty); AIHB=$(pane_of 2 pane_tty)
+  printf '%s /opt/x/claude --name Agent: one\n%s /opt/x/claude --name Agent: two\n' "$AIHA" "$AIHB" >> "$WORK/ps-aih.txt"
+  aihother() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "orch-aio$$" "$@"; }
+  aihother -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Orch: y' "$py $AIHBOX"
+  AIHO=$(aihother display-message -p -t home:0 '#{pane_tty}')
+  printf '%s /opt/x/claude --name Orch: y\n' "$AIHO" >> "$WORK/ps-aih.txt"
+  aih_bars() { printf '%s|%s' "$(aih_bar)" "$(aihother list-windows -t home -F '#{window_name}' | nl_join)"; }
+  aih_out() { aih_env ORCHESTRATOR_SELF_TTY=/dev/ttys901 ORCHESTRATOR_INPUT_WAIT=0 ORCHESTRATOR_BACKEND=applescript "$@" > "$WORK/aih-shell.out" 2>&1; }
+  aih_from() { aih_out ORCHESTRATOR_SELF_TTY="$AIHO" TMUX="$AIHDIR/tmux-$(id -u)/orch-aio$$,1,0" TMUX_PANE=%0 "$@"; }
+  # A rotation of 'Agent: one' whose replacement would start: its host is a sleep the spawn takes
+  # for running, and the app answers that it shows no session on a window's tty.
+  AIHROTATE="
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+m.session_title = lambda tty, what: None
+m.build_command = lambda *a, **k: 'sleep $AIHMARK'
+m.await_host = lambda *a, **k: None
+m.verify_mode = lambda *a, **k: 'mode: stubbed'
+m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title', 'Agent: one', '--dir', '$WORK', '--title', 'Work: one', '--prompt', 'p', '--trust', '--model', 'haiku', '--effort', 'low']))"
+  aih_out bash "$AGENT" move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
+  check "a move from that shell stays the app's, which answers nothing there: no window of the home is moved" \
+    "1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(aih_bars)"
+  aih_out "$py" -c "$AIHROTATE"; AIHRC=$?
+  check "a rotation from that shell dies before any launch, on a session the app does not show" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_out bash "$AGENT" close --tty "$AIH0" --expect-title 'Orch: x'; AIHRC=$?
+  check "window 0 is not closed as a window from that shell: its close is its home's, refused here, the server kept" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c 'the server was NOT ended' "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_from bash "$AGENT" close --tty "$AIHA" --expect-title 'Agent: one'; AIHRC=$?
+  check "a caller in another tmux server closes no agent's window of this home: its prompt is not read there" \
+    "3|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "the prompt on $AIHA cannot be read" "$WORK/aih-shell.out")|$(aih_bars)"
+  aih_from bash "$AGENT" move --tty "$AIHB" --left-of "$AIHA"; AIHRC=$?
+  check "it moves none" "1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(aih_bars)"
+  aih_from "$py" -c "$AIHROTATE"; AIHRC=$?
+  check "and it rotates none: no replacement is made in its own server, and the old window is kept" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
+  aihother kill-server 2>/dev/null
   # The auditor is no agent of its orchestrator's home: a close or a rotation of the orchestrator's
   # tab reads no agent beside window 0 while the auditor alone runs there, and ends the server.
   aih_reset
@@ -14149,8 +14227,11 @@ check "an option that takes a value and has none is refused" "refused: --model h
 
 echo "== iterm-agents: the tabs keep the order the operator sees =="
 # Over an app of the probe's own (tests/order-probe.py): no iTerm2, no tmux, no process.
+# In a tmux directory of its own, empty: the ttys the probe invents (/dev/ttys001 and on) are real ones
+# on macOS, and a home server another case left running there would make a window of one of its tabs.
+TABORDER_TMUX=$(mktemp -d "$OWN_TMUX_ROOT/order.XXXXXX")
 tabs_order() { rm -rf "$WORK/taborder"; mkdir -p "$WORK/taborder"
-  env -u ORCHESTRATOR_PS_TABLE -u ORCHESTRATOR_BACKEND "$py" "$ROOT/tests/order-probe.py" "$ROOT/skills/iterm-agents/scripts" "$WORK/taborder" "$1" 2>&1; }
+  env -u ORCHESTRATOR_PS_TABLE -u ORCHESTRATOR_BACKEND TMUX_TMPDIR="$TABORDER_TMUX" "$py" "$ROOT/tests/order-probe.py" "$ROOT/skills/iterm-agents/scripts" "$WORK/taborder" "$1" 2>&1; }
 ordered() { res=$(tabs_order "$1"); printf '%s|%s' "$(sfield "$res" before)" "$(sfield "$res" after)"; }
 check "a tab replaced while it runs: the new one takes its place" "A B C D|A B C D" "$(ordered replaced-live)"
 check "the operator's own order holds through a batch of two moves, each closed then woken" "D A C B|D A C B" "$(ordered batch)"
