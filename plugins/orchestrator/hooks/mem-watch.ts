@@ -3,8 +3,9 @@
 // segments with 17 swapfiles and low swap space). One reading is one `sysctl`: the kernel's pressure level (1 normal,
 // 2 warn, 4 critical) first, the compressor full being what kills, and the swap used second. The launcher refuses a
 // spawn, a resumed one included, and a rotation at the refusal limits (launcher.ts); each orchestrator's and the
-// coordinator's module reads the machine every minute, tells its own session when the state changes (alert, refusal,
-// calm again) and again every 30 minutes while it lasts, and the first of them on the machine pushes the operator.
+// coordinator's module reads the machine every minute; the coordinator's tells its session when the state changes
+// (alert, refusal, calm again), and the first of them on the machine pushes the operator, again every 30 minutes while
+// it lasts.
 // Each line names the biggest processes and those that grew since the last reading by their executable, never its
 // arguments, each with the session that started it, else its working directory. The phone's push carries the machine,
 // the figure and its limit, and the two biggest by owner and size, within the 200 characters it shows.
