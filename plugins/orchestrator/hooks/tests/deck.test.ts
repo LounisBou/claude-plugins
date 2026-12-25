@@ -143,11 +143,14 @@ test('a session of no role with no name or no tab is left out: there is nowhere 
   expect(deck.unattached_agents.map(a => a.name)).toEqual(['Agent: loose'])
 })
 
-test('a session of no role a chain names goes under the orchestrator that launched it', () => {
-  const deck = deckOf(input({
-    local: { ...input().local, 'sessions/s-agent': row({ role: null, name: 'Launched', tty: '/dev/ttys005' }) },
-  }))
-  expect(deck.orchestrators[0]?.agents.map(a => a.name)).toEqual(['Launched'])
+test('a session of no role, or an auditor, a chain names stands on its own: only a worker goes under the orchestrator that launched it', () => {
+  for (const role of [null, 'auditor'] as const) {
+    const deck = deckOf(input({
+      local: { ...input().local, 'sessions/s-agent': row({ role, name: 'Launched', tty: '/dev/ttys005' }) },
+    }))
+    expect(deck.orchestrators[0]?.agents.map(a => a.name)).toEqual([])
+    expect(deck.unattached_agents.map(a => a.name)).toEqual(['Agent: loose', 'Launched'])
+  }
 })
 
 test('an agent whose tty a newer chain of a dead owner also names stays under the live owner', () => {
