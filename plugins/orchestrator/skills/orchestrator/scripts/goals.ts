@@ -11,7 +11,7 @@
 //   goals.sh reopen    <goals.md> <G>
 //   goals.sh check     <goals.md> [--json]
 //
-// Run through `dispatch-record.sh goals <record> <subcommand> ...`, which names the file beside
+// All but `line` and `unplanned` run through `dispatch-record.sh goals <record> <subcommand> ...`, which names the file beside
 // the record (`<record's directory>/goals.md`) and registers the record under the session.
 //
 // Why it exists: a build was declared done against its plan while three of its spec's five goals
