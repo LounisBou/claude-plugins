@@ -40,9 +40,9 @@ export type DeckInput = {
 export const deckLists = (row: SessionRow): boolean => (row.role !== null && row.role !== 'auditor') || (Boolean(row.name) && Boolean(row.tty) && !row.machine)
 
 // The deck the inputs describe. Orchestrators come sorted by name, a remote one after a
-// local one of the same name never (the local row wins, as in the pane); agents follow the
-// chain that launched them to the orchestrator measured on that chain's tty, a session of no
-// role or an auditor like a worker.
+// local one of the same name never (the local row wins, as in the pane); a worker follows the
+// chain that launched it to the orchestrator measured on that chain's tty. A session of no
+// role, or an auditor, stands with the unattached agents even when a chain names it.
 export function deckOf(input: DeckInput): Deck {
   const urgentOf = new Map<string, boolean>()
   for (const entry of input.round) if (entry.status === 'open' && entry.urgent) urgentOf.set(entry.session, true)
@@ -87,7 +87,9 @@ export function deckOf(input: DeckInput): Deck {
   }
   const unattached: DeckAgent[] = []
   for (const [key, row] of entries.filter(([, row]) => row.role !== 'coordinator' && row.role !== 'orchestrator' && deckLists(row)).sort(([, a], [, b]) => (a.name ?? '').localeCompare(b.name ?? ''))) {
-    const owner = row.tty ? chainOwnerTty(input.chains, row.tty, owner => byTty.has(owner)) : null
+    // Only a worker follows its chain: a session of no role, or an auditor, is one the operator
+    // talks to himself, so it stands on its own whoever launched it.
+    const owner = row.role === 'worker' && row.tty ? chainOwnerTty(input.chains, row.tty, owner => byTty.has(owner)) : null
     const orchestrator = owner ? byTty.get(owner) : undefined
     ;(orchestrator ? orchestrator.agents : unattached).push(session(key, row))
   }
