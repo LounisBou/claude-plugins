@@ -187,7 +187,6 @@ export async function receiveAsked($: Held, from: string, object: Record<string,
     await updateOver(storeIo($), await pathOf($, asked.id), current => {
       const held = current === undefined ? null : parseAsked(current)
       // A file here that is no replica of that machine's (this machine's own question, or one it cannot read) is never overwritten.
-      // Any session of the owner's machine pushes, from its own address: the replica follows the last one.
       owned = current !== undefined && (held === null || held.origin === undefined || held.origin.machine !== asked.sender.machine)
       if (owned || (held !== null && held.seq >= asked.seq)) return undefined
       const pending = held?.delivery?.state === 'pending' || held?.delivery?.state === 'sent'
@@ -447,7 +446,7 @@ function saidIn(answer: { text: string } | null | undefined): string | undefined
   return answer === null || answer === undefined ? undefined : givenFields(answer.text).typed ?? answer.text
 }
 
-// The seq a replica's answer was given at (settle.ts), kept by a delivery rebuilt for it.
+// The seq a delivery holds, the one a replica's answer was given at (settle.ts); a delivery a send rebuilt holds none.
 function givenSeq(was: NonNullable<Asked['delivery']>): { seq?: number } {
   return was.seq === undefined ? {} : { seq: was.seq }
 }
