@@ -207,7 +207,7 @@ export function mergedLines(all: readonly Row[], repo: string, merged: readonly 
 export function trialLines(all: readonly Row[], repo: string, merged: readonly MergedPr[], since: string | undefined, until: string | undefined): string[] {
   const { from, until: end } = READINESS_CONTRACT.light.trial
   // The merged list is the period's: read only inside the trial's window, else a pull request merged before the draw counts in a half.
-  if (since === undefined || until === undefined || Date.parse(since) < Date.parse(from) || Date.parse(until) > Date.parse(end)) {
+  if (!(Date.parse(since ?? '') >= Date.parse(from) && Date.parse(until ?? '') <= Date.parse(end))) {
     return [`light-lane trial of ${repo}: read it with --since and --until inside its window, ${from} to ${end}`]
   }
   const defects = new Map<number, number>()

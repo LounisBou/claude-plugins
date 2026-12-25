@@ -229,6 +229,9 @@ test('a table is a list naming its columns, at any width; a code block and a lon
   expect(listedTables('before\n\n| PR | State |\n|---|:--|\n| a#1 | x \\| y |\n| a#2 | |\n\nafter')).toBe('before\n\n- **PR** : a#1 · **State** : x \\| y\n- **PR** : a#2 · **State** : \n\nafter')
   const code = '```\n| a | b |\n|---|---|\n| 1 | 2 |\n```\na | b'
   expect(listedTables(code)).toBe(code)
+  // A table of a head alone has no row to list: it stays as written.
+  const headOnly = 'before\n\n| PR | State |\n|---|---|\n\nafter'
+  expect(listedTables(headOnly)).toBe(headOnly)
 })
 
 test('a whole answer is drawn as its Markdown, a folded one without its marks, the question and its session in colour', async () => {

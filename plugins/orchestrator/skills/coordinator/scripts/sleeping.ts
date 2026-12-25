@@ -240,7 +240,8 @@ export function drop(ctx: Context, args: readonly string[]): number {
     return { one, moved }
   })
   ctx.out(`dropped ${name}`)
-  ctx.out(moved === undefined ? `brief ${shown(one['brief'])} was already gone` : `brief moved to ${moved}`)
+  // A sleeper of another machine keeps its brief there: only this machine was looked at.
+  ctx.out(moved === undefined ? `no brief at ${shown(one['brief'])} on this machine: none moved` : `brief moved to ${moved}`)
   const left = [...list(one['prs']), ...list(one['checkouts'])]
   ctx.out(`left untouched: ${left.length > 0 ? left.join(', ') : 'none'}`)
   return 0

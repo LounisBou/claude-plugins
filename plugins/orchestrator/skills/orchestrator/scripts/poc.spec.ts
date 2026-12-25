@@ -542,7 +542,7 @@ test('with one checkout for both, B is refused while the checkout stands on the 
   await opened(w, a)
   const published = commit(a, 'a published')
   assert.match(await cli(w, 'publish', '185-A'), /^0\|/)
-  assert.equal(await cli(w, 'publish', '185-B'), `1||ERROR: 185-B would serve the code of 185-A: ${a} stands on ${published.slice(0, 8)}, the commit 185-A serves; check out 185-B's own commit there, then publish again\n`)
+  assert.equal(await cli(w, 'publish', '185-B'), `1||ERROR: 185-B would serve the code of 185-A: ${a} stands on ${published.slice(0, 8)}, the commit of 185-A; check out 185-B's own commit there, then publish again\n`)
   assert.equal(w.served.get('185-B'), undefined)
   const b = commit(a, 'b variant')
   assert.match(await cli(w, 'publish', '185-B'), /^0\|185-B published/)

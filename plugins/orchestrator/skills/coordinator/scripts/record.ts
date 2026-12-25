@@ -90,14 +90,12 @@ export function register(ctx: Context, args: readonly string[]): number {
   if (name === '' || tty === '') die('register: usage: register --name "<name [ref]>" --tty /dev/ttysNNN')
   const path = recordPath(ctx.env)
   withCoordinatorLock(ctx, 'registration', () => {
-    if (isFile(path)) {
-      const old = readRecord(path)
-      if (old.tty !== '' && alive(ctx, old.tty, old.pid)) die(`refused: a live coordinator is recorded: ${old.name} on ${old.tty}`)
-      say(ctx, `replaced a stale record: ${old.name === '' ? 'an unreadable record' : old.name}`)
-    }
+    const old = isFile(path) ? readRecord(path) : undefined
+    if (old !== undefined && old.tty !== '' && alive(ctx, old.tty, old.pid)) die(`refused: a live coordinator is recorded: ${old.name} on ${old.tty}`)
     const pid = ttyPid(ctx, tty)
     const record = { name, tty, started: utc(ctx.now()), ...(pid === '' ? {} : { pid: Number(pid) }) }
     writeWhole(path, JSON.stringify(record, null, 2))
+    if (old !== undefined) say(ctx, `replaced a stale record: ${old.name === '' ? 'an unreadable record' : old.name}`)
   })
   ctx.out(`registered ${name}`)
   return 0
