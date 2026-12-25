@@ -765,6 +765,22 @@ test('a session resumed under the same id has the questions its end withdrew ope
   expect(read('q-done')).toEqual(done)
 })
 
+// The same for a session killed with no end: the read of the store that removes its row withdraws its question
+// as its end would have, and the start of the same id opens it again, the question it was.
+test('a session killed with no end, then resumed under the same id, has the question the store\'s read withdrew open again', async () => {
+  const chains = mounted()
+  const fx = fake()
+  const { mine, theirs, read } = withAsked(fx)
+  // The machine's listing no longer holds the pid of its row.
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'ps' ? { exitCode: 0, stdout: '  777 S ttys001\n', stderr: '' } : run(argv, init))
+  await readSessions(fx.dollar)
+  expect([read('q-mine').status, read('q-mine').answer?.text]).toEqual(['withdrawn', "the sender's session ended"])
+  await drive(chains, 'session.start', fx.dollar, { cwd: '/w' })
+  expect([read('q-mine').id, read('q-mine').status, read('q-mine').answer, read('q-mine').ask, read('q-mine').sender]).toEqual(['q-mine', 'open', null, mine.ask, mine.sender])
+  expect(read('q-theirs')).toEqual(theirs)
+})
+
 test('a question answered or withdrawn by another hand is not reopened by a start of its session', async () => {
   const chains = mounted()
   const fx = fake()
@@ -796,6 +812,47 @@ for (const [label, name, before] of [
     await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
     expect(read('q-mine')).toEqual({ ...mine, sender: { ...mine.sender, session: '', name }, movedFrom: 's-one', seq: 2 })
     expect(read('q-theirs')).toEqual(theirs)
+  })
+}
+
+// A session's end removes its row before it hands its questions on. Another session's read of the store that listed
+// the row before, and reads it after, reads nothing: no row it knows dead, and the questions stay the end's to move.
+for (const [label, before, sender] of [
+  ['its learnt successor', async (fx: ReturnType<typeof fake>, chains: Hooks) => {
+    successorRunning(fx)
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+  }, { session: 's-two', name: 'Orch: belt-2' }],
+  ['its name, asked to pause', async (fx: ReturnType<typeof fake>, chains: Hooks) => {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Coord: ops [abc]', 'The operator asks you to pause, relayed by Coord: ops [abc] at 2026-12-02T19:30:00Z.'))
+  }, { session: '', name: 'Orch: belt' }],
+] as const) {
+  test(`a read of the store between the listing of a row and its read, its end removing it meanwhile, leaves its question to ${label}`, async () => {
+    const chains = mounted()
+    const fx = fake()
+    const { mine, read } = withAsked(fx)
+    await before(fx, chains)
+    const { list } = fx.dollar.fs
+    const { run } = fx.dollar.process
+    let reader: 'idle' | 'listed' | 'done' = 'idle'
+    // The other session's listing still names the row, which its read no longer finds.
+    fx.dollar.fs.list = async (dir: string) => {
+      const now = await list(dir)
+      return reader === 'listed' && dir.endsWith('/store/sessions') ? [...now, { name: 's-one', kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false }] : now
+    }
+    fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+      // The machine's listing answers, and holds no pid of a row.
+      if (argv[0] === 'ps') return { exitCode: 0, stdout: '  777 S ttys009\n', stderr: '' }
+      const done = await run(argv, init)
+      if (reader === 'idle' && argv[0] === 'rm' && argv.includes(ROW)) {
+        reader = 'listed'
+        await readSessions(fx.dollar)
+        reader = 'done'
+      }
+      return done
+    }
+    await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+    expect(reader).toBe('done')
+    expect(read('q-mine')).toEqual({ ...mine, sender: { ...mine.sender, ...sender }, movedFrom: 's-one', seq: 2 })
   })
 }
 

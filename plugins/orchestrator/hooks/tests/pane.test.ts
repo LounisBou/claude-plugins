@@ -4655,6 +4655,32 @@ test('the last paragraph of an answer asks the operator, and so does a question 
   expect(proseQuestions('Tu veux que je relance ?\n\nTu veux que je relance ?')).toEqual(['Tu veux que je relance ?'])
 })
 
+test('a blank line inside a fenced block cuts no paragraph: the code under it is not the session\'s words', () => {
+  // The block closes the answer, or sits above its last paragraph and holds a word that addresses him.
+  expect(proseQuestions('Le correctif :\n\n```ts\nconst at = now()\n\nconst mode = dry ? plan : run\n```')).toEqual([])
+  expect(proseQuestions('Le script :\n\n~~~sh\nset -e\n\ntest -n $you ?\n~~~\n\nJe surveille la CI.')).toEqual([])
+  // A question in prose beside such a block is still one, where it was one before.
+  expect(proseQuestions('Le script :\n\n```sh\nset -e\n\nnpm test\n```\n\nJe le lance ?')).toEqual(['Je le lance ?'])
+  expect(proseQuestions('Voulez-vous ce script ?\n\n```sh\nset -e\n\nnpm test\n```')).toEqual(['Voulez-vous ce script ?'])
+  // A block stays a paragraph of its own: a question above it that does not address him still reports.
+  expect(proseQuestions('Pourquoi la suite cassait ?\n\n```\ntrace\n\nat line 3\n```')).toEqual([])
+})
+
+test('only a fenced block that closes is taken out before the cut: a fence that pairs with nothing hides no question under it', () => {
+  const asked = ['Je l\'envoie ?']
+  for (const above of [
+    // A fence of four marks, alone or around one of three (a brief quoted whole), and one closed by a longer fence.
+    'Le brief :\n\n````md\nFais ceci.\n````', 'Le brief :\n\n````md\nLance :\n\n```sh\nnpm test\n```\n\nFin.\n````', 'Le brief :\n\n~~~~\ntexte\n~~~~',
+    'Code :\n\n```\nx\n````',
+    // No block at all, or one that never closes: a closing fence followed by words, three marks in a line, a fence under a list mark.
+    '```\nx\n``` (fin)', '```npm test``` lance la suite.', '- ```sh\n  npm test\n  ```', 'Le diff :\n\n```diff\n- a\n+ b',
+  ]) expect(proseQuestions(`${above}\n\nJe l'envoie ?`)).toEqual(asked)
+  // A block under a list mark closes like any other: the fence that ends it opens nothing with the next block's.
+  expect(proseQuestions('- ```sh\n  npm test\n  ```\n\nTu veux que je le lance ?\n\n```\nfin\n```')).toEqual(['Tu veux que je le lance ?'])
+  // The code of a block of four marks, a blank line in it, is still no question.
+  expect(proseQuestions('Le brief :\n\n````md\nLance :\n\n```sh\ntest -n $you ?\n```\n````\n\nJe surveille la CI.')).toEqual([])
+})
+
 test('what it asks him to tell it, with no « ? », is a need wherever the answer puts it; quoted or reported, it is none', () => {
   // Seen on real turn ends of 2026-12-16 to 2026-12-21.
   for (const one of ['Dites-moi si vous avez ce matériel sous la main.', 'Dites-moi lesquelles.', 'Si vous la voyez communiquer quelque part, dites-moi où et à quelle heure.',
