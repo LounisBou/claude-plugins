@@ -299,6 +299,8 @@ interface Context {
   registerAbsent: boolean
   /** The row the write touched, once known: the dispatch event names it. */
   row: string | null
+  /** The write found its work already done and wrote nothing: no dispatch event is published. */
+  unchanged: boolean
 }
 
 function die(ctx: Context, message: string): never {
@@ -343,7 +345,8 @@ const flagOf = (argv: readonly string[], name: string): string | undefined => {
  * subcommand, the row with the class and the pair it runs on, a one-word verdict (`verdict`'s
  * result, or `close`'s verdict when it is one plain word), the head a `--head` names in full. A
  * value the contract does not take is written null, so the event is never lost for it. A read
- * (`summary`, `goals status|check`) publishes nothing.
+ * (`summary`, `goals status|check`) publishes nothing, nor does a write that found its work already
+ * done (`unchanged`), nor `agent` and `facts`, which the contract's subcommands do not name.
  */
 function publish(ctx: Context, argv: readonly string[]): void {
   const goalWrite = ctx.cmd === 'goals' && GOAL_WRITES.has(argv[2] ?? '')
@@ -826,6 +829,7 @@ function fixed(ctx: Context, id: string, args: readonly string[]): void {
   // One head's correction round is counted once, whoever writes it first: the review tool or a hand.
   if (head.length >= 7 && previous.length >= 7 && sameCommit(ctx, previous, head)) {
     say(ctx, `row ${id}: already fixed at ${previous}, nothing counted`)
+    ctx.unchanged = true
     return
   }
   if (text(or(field(row['review'], 'head'), '')) === '') warn(ctx, `fixed: row ${id} has no review recorded: the correction round should answer a review round, recording it anyway`)
@@ -956,12 +960,14 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
   const already = `cost: session ${session} is already counted on row ${id} (a row written before the unpriced list takes --recount naming its unpriced session)`
   if (recount === 'counted' && typeof before !== 'number') {
     warn(ctx, already)
+    ctx.unchanged = true
     return
   }
   // The launcher's close and the module both write a session's cost: one row of the record counts it.
   const elsewhere = recount === 'new' ? readRows(ctx).find(other => asList(other['sessions']).includes(session)) : undefined
   if (elsewhere !== undefined) {
     warn(ctx, `cost: session ${session} is already counted on row ${text(elsewhere['id'])}, not counted again on row ${id}`)
+    ctx.unchanged = true
     return
   }
   const measured = await ctx.deps.run(['python3', ctx.deps.routingPy, 'cost', '--session', session, '--json'], { stderr: 'inherit' })
@@ -975,6 +981,7 @@ async function cost(ctx: Context, id: string, args: readonly string[]): Promise<
   if (usd !== null && typeof usd !== 'number') die(ctx, `could not update ${ctx.record}`)
   if (typeof before === 'number' && (usd === null || usd <= before)) {
     warn(ctx, already)
+    ctx.unchanged = true
     return
   }
   if (usd === null) warn(ctx, `cost: session ${session} has an unpriced model: row ${id} is marked cost_incomplete`)
@@ -1248,7 +1255,10 @@ function archivePr(ctx: Context, args: readonly string[]): void {
     // A line archived before this call is done, not missing: the archive tells the two apart.
     const archive = archiveOf(ctx.record)
     const archived = isFile(archive) && ledgerLines(readText(archive) ?? '').some(l => l.repo === repo && l.pr === pr)
-    if (archived) return say(ctx, `already archived ${key}`)
+    if (archived) {
+      ctx.unchanged = true
+      return say(ctx, `already archived ${key}`)
+    }
     die(ctx, `pr-archive: ${key} has no line in ${ctx.record}`)
   }
   // The module closes a pull request's agent from its line once it is merged or closed, then archives the line itself.
@@ -1391,7 +1401,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     cmd, record, deps,
     goalsFile: goalsFileOf(record),
     ownerFile: ownerFileOf(record),
-    writing: false, claimed: false, registerAbsent: false, row: null,
+    writing: false, claimed: false, registerAbsent: false, row: null, unchanged: false,
   }
   let code = 0
   try {
@@ -1401,7 +1411,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     code = error.code
   }
   finish(ctx, code)
-  if (code === 0) publish(ctx, argv)
+  if (code === 0 && !ctx.unchanged) publish(ctx, argv)
   return code
 }
 

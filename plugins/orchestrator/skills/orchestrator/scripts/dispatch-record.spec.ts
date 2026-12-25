@@ -869,6 +869,31 @@ test('each write is published as a dispatch event: the row, its class and pair, 
   assert.ok(!JSON.stringify(d.dispatches).includes('secret'))
 })
 
+test('a write that finds its work already done publishes no dispatch event: a head already fixed, a session already counted, a line already archived', async () => {
+  await withGoals()
+  const d = journaled()
+  await cli(['open', rec(), '--class', 'feature', '--tier', 'deep'], d)
+  await cli(['open', rec(), '--class', 'feature', '--tier', 'deep'], d)
+  // A row whose session was counted before each session's figure was kept.
+  writeFileSync(rec(), `${readFileSync(rec(), 'utf8')}{"id":3,"class":"feature","rounds":0,"state":"open","cost_usd":0.5,"sessions":["old"],"unpriced":[]}\n`)
+  await cli(['fixed', rec(), '1', '--head', 'c'.repeat(7)], d)
+  await cli(['cost', rec(), '1', '--session', 'agent-7'], d)
+  await cli(['pr', rec(), 'acme/app#7', '--waiting', 'the checks'], d)
+  await cli(['pr-archive', rec(), 'acme/app#7'], d)
+  assert.deepEqual(d.dispatches.map(e => (e['fact'] as { sub: string }).sub), ['open', 'open', 'fixed', 'cost', 'pr', 'pr-archive'])
+  d.dispatches.length = 0
+  d.events.length = 0
+  const held = readFileSync(rec(), 'utf8')
+  assert.match(await cli(['fixed', rec(), '1', '--head', 'c'.repeat(7)], d), /^0\|/)
+  // The same figure measured again, a session another row counts, a session counted with no figure kept.
+  assert.match(await cli(['cost', rec(), '1', '--session', 'agent-7'], d), /^0\|/)
+  assert.match(await cli(['cost', rec(), '2', '--session', 'agent-7'], d), /^0\|/)
+  assert.match(await cli(['cost', rec(), '3', '--session', 'old'], d), /^0\|/)
+  assert.match(await cli(['pr-archive', rec(), 'acme/app#7'], d), /^0\|/)
+  assert.equal(readFileSync(rec(), 'utf8'), held)
+  assert.deepEqual([d.dispatches, d.events], [[], []])
+})
+
 test('the record is named under the configuration directory when it lies there', async () => {
   const d = journaled()
   const inCfg = join(dir, 'cfg', 'claude-orchestrator', 'briefs', 'proj', 'dispatch.jsonl')
