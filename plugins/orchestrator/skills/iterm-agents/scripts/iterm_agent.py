@@ -4317,14 +4317,13 @@ def remote_control_due(name, had, tty):
 
 
 def with_remote_control(words, name):
-    """`words` ending with `--remote-control <name>`, and with no `remoteControlAtStartup` in a
-    `--settings` they carry inline: the host takes the flag or the setting, never both."""
-    kept, i = [], 0
+    """`words` with `--remote-control`, last under `name` when they carry none, and with no
+    `remoteControlAtStartup` in a `--settings` they carry inline: the host takes the flag or the
+    setting, never both."""
+    kept, i, flagged = [], 0, False
     while i < len(words):
         option, eq, value = words[i].partition("=")
-        if option == "--remote-control":
-            i += 1 if eq or i + 1 >= len(words) or words[i + 1].startswith("-") else 2
-            continue
+        flagged = flagged or option == "--remote-control"
         if option == "--settings" and not eq and i + 1 < len(words):
             value, i = words[i + 1], i + 1
         if option == "--settings":
@@ -4339,7 +4338,7 @@ def with_remote_control(words, name):
         else:
             kept.append(words[i])
         i += 1
-    return kept + ["--remote-control", name]
+    return kept if flagged else kept + ["--remote-control", name]
 
 
 def host_argv(pid):
