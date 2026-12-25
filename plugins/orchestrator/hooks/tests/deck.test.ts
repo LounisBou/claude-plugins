@@ -72,6 +72,8 @@ test('the deck lists what waits on the operator as the supervision does, in a fi
     { kind: 'question', what: 'Which label?', ...at, blocks: 'the form', answerable: true },
     { kind: 'dialog', what: 'question', detail: 'Which one?', ...at },
     { kind: 'merge', what: 'app#12 · Ready', link: { href: 'https://github.com/acme/app/pull/12', text: 'app#12' }, ...at },
+    // A build's state is drawn in the pane and left out of the file, whose reader knows no such kind.
+    { kind: 'build', what: 'En cours : buts 2/3 atteints · 4 ligne(s) hors but', ...at, since: null, shown: true },
   ] }))
   expect(deck.for_you).toEqual([
     { kind: 'question', what: 'Which label?', detail: null, blocks: 'the form', since: AT, tab: 'Orch: belt', machine: null, url: null, answerable: true },
