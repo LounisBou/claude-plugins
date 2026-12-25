@@ -1015,6 +1015,43 @@ test('an agent the host halted at its weekly limit is told to its orchestrator o
   expect(fx.sent.length).toBe(1)
 })
 
+// The fake host whose transcript ends on `lines`, as `tail` reads it.
+function tailed(fx: ReturnType<typeof fake>, lines: readonly string[]) {
+  const transcript = `${HOME}/.claude/projects/-w/s-one.jsonl`
+  const { list } = fx.dollar.fs
+  const { run } = fx.dollar.process
+  return {
+    ...fx.dollar,
+    fs: { ...fx.dollar.fs, list: async (dir: string) => (dir === `${HOME}/.claude/projects` ? [{ name: '-w', kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }] : list(dir)), exists: async (p: string) => p === transcript || fx.files.has(p) },
+    process: { run: async (argv: readonly string[]) => (argv[0] === 'tail' && argv[3] === transcript ? { exitCode: 0, stdout: `${lines.join('\n')}\n`, stderr: '' } : run(argv)) },
+  }
+}
+
+test('an agent\'s report whose first line reads as an API error is its report, not a stop of the host', async () => {
+  const report = 'API error rate of the import is back under 1 %: the retry was missing its backoff.\n\nowner/app#12 abcdef0 — gate green — blocking: none — report: /r.md\nstatus: done — PR #12'
+  // The model's own line, as a transcript holds it: no `isApiErrorMessage`.
+  const written = JSON.stringify({ type: 'assistant', message: { model: 'm', role: 'assistant', content: [{ type: 'text', text: report }] } })
+  expect(stopInTail(`${written}\n`)).toBeNull()
+  const chains = mounted()
+  const fx = fake()
+  await drive(chains, 'turn.complete', tailed(fx, [written]), turnEnd(report, 'turn-1'))
+  expect(fx.sent.map(s => s.to)).toEqual([ORCH])
+  expect(fx.sent[0]!.text.startsWith(`[module] ${AGENT} reports its delivery`), fx.sent[0]!.text).toBe(true)
+})
+
+// The line a transcript of 2026-12-24 ends on, written by the host at 19:38:29 UTC, less what names its session.
+const LIMIT_OF_THE_NIGHT = '{"isSidechain":false,"type":"assistant","timestamp":"2026-12-24T19:38:29.501Z","message":{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","stop_sequence":"","type":"message","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"You\'ve hit your Fable limit · resets 8pm (Europe/Paris)"}]},"error":"rate_limit","isApiErrorMessage":true,"apiErrorStatus":429,"userType":"external"}'
+
+test('the limit line the host wrote in the transcript is still told to the orchestrator', async () => {
+  const said = "You've hit your Fable limit · resets 8pm (Europe/Paris)"
+  expect(stopInTail(`${LIMIT_OF_THE_NIGHT}\n${JSON.stringify({ type: 'system', subtype: 'turn_duration' })}\n`)).toEqual({ kind: 'limit', text: said })
+  const chains = mounted()
+  const fx = fake()
+  await drive(chains, 'turn.complete', tailed(fx, [LIMIT_OF_THE_NIGHT]), turnEnd(said, 'turn-1'))
+  expect(fx.sent).toEqual([{ to: ORCH, text: `[module] ${AGENT} stopped: `
+    + `usage limit (resets 8pm (Europe/Paris)) — « ${said} »` }])
+})
+
 test('a turn the host ended on an error, its text only in the transcript, is told as an API error', async () => {
   const chains = mounted()
   const fx = fake()

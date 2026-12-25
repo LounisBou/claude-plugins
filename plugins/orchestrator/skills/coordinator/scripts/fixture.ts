@@ -45,6 +45,7 @@ export function fixture(options: FixtureOptions = {}): Fixture {
     },
     sleep: ms => { slept.push(ms) },
     isRunning: options.running ?? (() => false),
+    holdSignals: () => undefined,
   }
   return { ctx, root, state, out, err, runs, slept }
 }

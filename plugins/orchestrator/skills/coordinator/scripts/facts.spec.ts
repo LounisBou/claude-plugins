@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -353,6 +354,28 @@ describe('facts', () => {
     assert.deepEqual(f.out, found)
     assert.equal(run(f, 'check', '--every', 'soon'), 1)
     assert.deepEqual(f.err, ['coordinator: check: usage: check [--every <seconds>]'])
+  })
+
+  it('ends a check waiting with --every at a signal', async () => {
+    const f = fixture()
+    const empty = join(f.root, 'empty')
+    writeFileSync(empty, '')
+    const env = {
+      PATH: process.env['PATH'] ?? '', HOME: f.root, CLAUDE_CONFIG_DIR: join(f.root, 'config'), ORCHESTRATOR_STATE_DIR: f.state,
+      ORCHESTRATOR_WORKSPACES: join(f.root, 'workspaces'), COORDINATOR_PS_TABLE: empty, COORDINATOR_CWDS: empty,
+    }
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', join(import.meta.dirname, 'coordinator.ts'), 'check', '--every', '600'], { env, stdio: 'ignore' })
+    const ended = new Promise<string>(resolve => child.once('exit', (code, signal) => resolve(signal ?? `exit ${code}`)))
+    const within = (ms: number): Promise<string> => new Promise(resolve => setTimeout(() => resolve('still running'), ms).unref())
+    try {
+      // Its first reading is recorded: it found nothing new and waits.
+      for (let tries = 0; tries < 600 && !existsSync(join(f.state, 'coordinator-check.json')); tries++) await within(50)
+      assert.ok(existsSync(join(f.state, 'coordinator-check.json')), 'the check recorded no reading')
+      child.kill('SIGTERM')
+      assert.equal(await Promise.race([ended, within(5000)]), 'SIGTERM')
+    } finally {
+      child.kill('SIGKILL')
+    }
   })
 
   it('says a check record it cannot write, and still reports', () => {
