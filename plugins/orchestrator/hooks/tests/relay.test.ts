@@ -815,6 +815,47 @@ for (const [label, name, before] of [
   })
 }
 
+// A session's end removes its row before it hands its questions on. Another session's read of the store that listed
+// the row before, and reads it after, reads nothing: no row it knows dead, and the questions stay the end's to move.
+for (const [label, before, sender] of [
+  ['its learnt successor', async (fx: ReturnType<typeof fake>, chains: Hooks) => {
+    successorRunning(fx)
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Orch: belt-2'))
+  }, { session: 's-two', name: 'Orch: belt-2' }],
+  ['its name, asked to pause', async (fx: ReturnType<typeof fake>, chains: Hooks) => {
+    await drive(chains, 'session.receive', fx.dollar, confirmed('Coord: ops [abc]', 'The operator asks you to pause, relayed by Coord: ops [abc] at 2026-12-02T19:30:00Z.'))
+  }, { session: '', name: 'Orch: belt' }],
+] as const) {
+  test(`a read of the store between the listing of a row and its read, its end removing it meanwhile, leaves its question to ${label}`, async () => {
+    const chains = mounted()
+    const fx = fake()
+    const { mine, read } = withAsked(fx)
+    await before(fx, chains)
+    const { list } = fx.dollar.fs
+    const { run } = fx.dollar.process
+    let reader: 'idle' | 'listed' | 'done' = 'idle'
+    // The other session's listing still names the row, which its read no longer finds.
+    fx.dollar.fs.list = async (dir: string) => {
+      const now = await list(dir)
+      return reader === 'listed' && dir.endsWith('/store/sessions') ? [...now, { name: 's-one', kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false }] : now
+    }
+    fx.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+      // The machine's listing answers, and holds no pid of a row.
+      if (argv[0] === 'ps') return { exitCode: 0, stdout: '  777 S ttys009\n', stderr: '' }
+      const done = await run(argv, init)
+      if (reader === 'idle' && argv[0] === 'rm' && argv.includes(ROW)) {
+        reader = 'listed'
+        await readSessions(fx.dollar)
+        reader = 'done'
+      }
+      return done
+    }
+    await drive(chains, 'session.end', fx.dollar, { sessionId: 's-one' })
+    expect(reader).toBe('done')
+    expect(read('q-mine')).toEqual({ ...mine, sender: { ...mine.sender, ...sender }, movedFrom: 's-one', seq: 2 })
+  })
+}
+
 test('a move into a home session holds the question at the end it makes, and no longer at a later end with no successor', async () => {
   for (const [agoMs, status] of [[1_000, 'open'], [3 * 24 * 3_600_000, 'withdrawn']] as const) {
     const chains = mounted()

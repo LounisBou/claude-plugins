@@ -798,7 +798,10 @@ async function readStore($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' |
   const stale = staleTemporaries(dir, entries, Date.now())
   for (const entry of entries) {
     if (!entry || entry.kind !== 'file' || isTemporary(entry.name)) continue
-    const text = String(await $.fs.read(`${dir}/${entry.name}`).catch(() => ''))
+    // A row listed that cannot be read is unknown to this read, never an empty one: its session's own end removes it
+    // between the listing and the read, before it hands its questions on.
+    const text = await $.fs.read(`${dir}/${entry.name}`).then(String, () => null)
+    if (text === null) continue
     const row = parseSessionRow(text)
     const waits = `${await storeOf($)}/waits/${entry.name}`
     read.push([entry.name, text, row && await withShown($, entry.name, withWait(row, String(await $.fs.read(waits).catch(() => ''))))])
