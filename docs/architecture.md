@@ -63,6 +63,21 @@ pr-review supply reviews to github's ready gate, bugs-bot turns
 reports into its inputs, statusbar shows a session's context against the orchestrator's gate.
 cloudflare stands outside it, and preview, which serves a project's PoCs and pull requests at one address, beside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none.
 
+A session of no role is primary or secondary (the operator's words, 2026-12-25). A primary one is a
+session he starts, or one started on his order. A secondary one is started by a primary as an
+agent: for a task of its own, to help it, for a review. A secondary is under its primary's
+tutelage, which means the primary starts it and ends it, and says nothing of whom it obeys. The
+place says which it is: a primary has a tmux server of its own, or a tab of the app, and the
+sessions it launches are windows of its server, past window 0 (or the windows of its agents'
+server when it runs in a tab). One the coordinator starts on his order for new work, tied to no
+session and to no orchestration already there, is a primary. What follows: a secondary ends itself
+at rest and comes up without remote control, as a worker does; a primary is ended by no rule and
+comes up under remote control when the launcher starts it again, as a coordinator, an orchestrator
+and an auditor do. Two gaps on 2026-12-25: the rest rule still reads who launched a session in the
+launcher's chains, not in its place; and the launcher has no path that starts a primary session of
+no role on his order from another session (`spawn --open` is an orchestrator's), so such a session
+is launched as a secondary of its caller.
+
 ## Packaging
 
 The host installs a plugin by copying its directory into its cache: nothing outside
