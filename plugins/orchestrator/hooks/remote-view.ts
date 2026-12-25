@@ -321,8 +321,10 @@ const PYTHON = '/usr/bin/python3'
 type Voice = { program: string; config: string }
 
 // What a view's relay needs, written, or nothing where this Mac lacks its program: its view is then the ssh
-// alone. Without tmux or the host's CLI here, the relay runs with no dictation.
-async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined> {
+// alone. Without tmux or the host's CLI here, the relay runs with no dictation. `keeps`: a caller outside a session,
+// whose environment is not the coordinator's, takes the files as the coordinator wrote them, and writes them only where
+// they are not: every open view reads them.
+async function voiceFiles($: ViewHost, root: string, keeps = false): Promise<Voice | undefined> {
   try {
     const source = await $.fs.read(`${$.plugin.root}/hooks/voice_view.py`).then(String, () => undefined)
     if (source === undefined) return undefined
@@ -332,6 +334,7 @@ async function voiceFiles($: ViewHost, root: string): Promise<Voice | undefined>
     const tools = found.exitCode === 0 && tmux?.startsWith('/') && cli?.startsWith('/')
     const voice = { program: `${root}/views/voice_view.py`, config: `${root}/views/voice.json` }
     if (!PATH_SHAPE.test(voice.program) || !PATH_SHAPE.test(voice.config)) return undefined
+    if (keeps && await $.fs.exists(voice.program) && await $.fs.exists(voice.config)) return voice
     await $.process.run(['mkdir', '-p', `${root}/views`], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD })
     await writeAtomic($, voice.program, source)
     await writeAtomic($, voice.config, JSON.stringify({
@@ -673,7 +676,7 @@ function refusedLine(view: Wanted, versions: string | undefined, words: string):
  * it closed again; then the tick's own check and opening. Answers the sentence to show him. `socketShape`
  * is a bench's own (ViewsOptions).
  */
-export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, options: Pick<ViewsOptions, 'now' | 'socketShape'> = {}): Promise<string> {
+export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, options: Pick<ViewsOptions, 'now' | 'socketShape'> & { keepsRelay?: boolean } = {}): Promise<string> {
   const shape = options.socketShape ?? HOME_SHAPE
   const root = await stateDir($)
   const file = `${root}/${MACHINES_FILE}`
@@ -687,9 +690,42 @@ export async function openView($: ViewHost, row: ViewHome, memory: ViewsMemory, 
   for (const [pid, seen] of memory.seen ?? []) if (viewKey(seen) === viewKey(view)) memory.seen!.delete(pid)
   const kept: Kept = { closed: new Map(), file: `${root}/${CLOSED_FILE}`, machines, tabsLeft: false }
   await keepClosed($, kept, homeKey(view.machine, view.socket), undefined)
-  const said = await checkAndOpen($, view, memory, shape, tabs, await voiceFiles($, root), kept, options.now ?? Date.now())
+  const said = await checkAndOpen($, view, memory, shape, tabs, await voiceFiles($, root, options.keepsRelay), kept, options.now ?? Date.now())
   // The log's lines name the ssh destination; what he is shown names the machine.
   return said.replaceAll(view.dest, view.machine)
+}
+
+// How long the tab of a view just opened is looked for in the process table: iTerm2 answers before its shell shows there.
+const SHOWN_TRIES = 15
+const SHOWN_POLL_MS = 200
+
+// The terminal of the tab that shows the row's view, or none where no view of it is live.
+async function viewTty($: ViewHost, row: ViewHome, shape: RegExp): Promise<string | undefined> {
+  const root = await stateDir($)
+  const machines = parseMachines(await $.fs.read(`${root}/${MACHINES_FILE}`).then(String, () => ''))
+  const view = typeof machines === 'string' ? undefined : wantedViews([row], machines, shape).wanted[0]
+  if (typeof machines === 'string' || !view) return undefined
+  const ps = await $.process.run([...PS_ARGV], { timeoutMs: PS_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
+  if (ps?.exitCode !== 0) return undefined
+  const table = String(ps.stdout ?? '')
+  const live = liveViews(table, shape, await tabsOf($, `${root}/views`, machines, table)).find(one => viewKey(one) === viewKey(view))
+  const tty = live && table.split('\n').map(line => PS_LINE.exec(line)).find(m => m?.[1] === live.pid)?.[2]
+  return tty !== undefined && /^ttys\d+$/.test(tty) ? `/dev/${tty}` : undefined
+}
+
+// The row's view for a caller that then brings its tab forward (view-show.sh): the terminal of the live one, else of the
+// one opened now, as « open here » opens it. No terminal: what came of the opening, in `said`.
+export async function showView($: ViewHost, row: ViewHome, options: Pick<ViewsOptions, 'now' | 'socketShape'> = {}): Promise<{ tty: string } | { said: string }> {
+  const shape = options.socketShape ?? HOME_SHAPE
+  const live = await viewTty($, row, shape)
+  if (live !== undefined) return { tty: live }
+  const said = await openView($, row, newViewsMemory(), { ...options, keepsRelay: true })
+  for (let tried = 0; tried < SHOWN_TRIES; tried++) {
+    const tty = await viewTty($, row, shape)
+    if (tty !== undefined) return { tty }
+    await $.clock.sleep(SHOWN_POLL_MS)
+  }
+  return { said }
 }
 
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file
