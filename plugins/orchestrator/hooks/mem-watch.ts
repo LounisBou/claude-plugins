@@ -26,10 +26,11 @@ export type Reading = { level: number; swapBytes: number; memBytes: number }
 export type Limits = { alertLevel: number; refuseLevel: number; alertSwap: number; refuseSwap: number }
 export type State = 'calm' | 'alert' | 'refuse'
 /*
- * A process, its size the memory it holds compressed or swapped included (top's MEM), else its resident size, in KiB,
- * and how long it has been alive, in seconds (NaN when unread).
+ * A process: its resident size (`rss`), the memory it holds compressed or swapped included where top names it
+ * (`footprint`, top's MEM), its size as said (`kb`: the second, else the first), all in KiB, and how long it has been
+ * alive, in seconds (NaN when unread).
  */
-export type Proc = { pid: number; ppid: number; kb: number; secs: number; exe: string }
+export type Proc = { pid: number; ppid: number; kb: number; rss: number; footprint: number | null; secs: number; exe: string }
 /*
  * One process named: its executable, its size, what it grew by, and who started it (a session) or where it runs.
  * `orphan`: its parent is 1 and no session's record, named or not, is on it.
@@ -119,7 +120,8 @@ export function procsOf(ps: string, top: string): Proc[] {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)
     if (!match) return []
     const pid = Number(match[1])
-    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? Number(match[3]), secs: secsOf(match[4] ?? ''), exe: (match[5] ?? '').trim() }]
+    const rss = Number(match[3])
+    return [{ pid, ppid: Number(match[2]), kb: footprint.get(pid) ?? rss, rss, footprint: footprint.get(pid) ?? null, secs: secsOf(match[4] ?? ''), exe: (match[5] ?? '').trim() }]
   })
 }
 
@@ -150,12 +152,22 @@ async function ownerOf(proc: Proc, byPid: ReadonlyMap<number, Proc>, probe: Prob
 const namedOf = (proc: Proc, grew: number, byPid: ReadonlyMap<number, Proc>, probe: Probe, atOne?: boolean): Promise<Culprit> =>
   ownerOf(proc, byPid, probe, atOne).then(owner => ({ pid: proc.pid, exe: proc.exe, kb: proc.kb, grew, secs: proc.secs, ...owner }))
 
-/** The five biggest processes, and the three grown most since `before` (pid to KiB, 256 MiB or more), each named. */
-export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, number> | null, probe: Probe): Promise<{ biggest: Culprit[]; growing: Culprit[] }> {
+/*
+ * What a process grew by since the reading before, in KiB, measured on one size: its footprint where both readings hold
+ * it, else its resident size. A footprint against a resident size is no growth: what the compressor holds of a process
+ * paged out, which top reads and `ps` does not.
+ */
+function grewBy(proc: Proc, before: Proc | undefined): number {
+  if (before === undefined) return 0
+  return proc.footprint !== null && before.footprint !== null ? proc.footprint - before.footprint : proc.rss - before.rss
+}
+
+/** The five biggest processes, and the three grown most since the reading `before` (by pid, 256 MiB or more), each named. */
+export async function culpritsOf(procs: readonly Proc[], before: ReadonlyMap<number, Proc> | null, probe: Probe): Promise<{ biggest: Culprit[]; growing: Culprit[] }> {
   const byPid = new Map(procs.map(proc => [proc.pid, proc]))
   const named = (proc: Proc, grew = 0): Promise<Culprit> => namedOf(proc, grew, byPid, probe)
   const biggest = [...procs].sort((a, b) => b.kb - a.kb).slice(0, 5)
-  const grown = before === null ? [] : procs.map(proc => ({ proc, grew: proc.kb - (before.get(proc.pid) ?? proc.kb) }))
+  const grown = before === null ? [] : procs.map(proc => ({ proc, grew: grewBy(proc, before.get(proc.pid)) }))
     .filter(one => one.grew >= 256 * 1024).sort((a, b) => b.grew - a.grew).slice(0, 3)
   return { biggest: await Promise.all(biggest.map(proc => named(proc))), growing: await Promise.all(grown.map(one => named(one.proc, one.grew))) }
 }
