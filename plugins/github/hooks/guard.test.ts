@@ -4213,11 +4213,31 @@ test('a rebase that leaves the diff unchanged carries the orchestrator\'s accept
   expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
 })
 
-test('a rebase that changed the diff carries nothing but the operator\'s E2E waiver', async ($, on) => {
-  const seen = await world($, on, { records: {}, labels: ['Ready'], tree: earlier(CLEAN_OLD), fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
+// The operator's ruling of 2026-12-26: what follows a review is its correction, which needs green CI and no second reading.
+const STANDS = (result: string): string => 'review of abcdef0 (' + result + ') stands, corrected since'
+
+test('commits pushed after a review need no second review: the review stands, Ready on green CI', async ($, on) => {
+  const seen = await world($, on, { records: {}, tree: earlier(CLEAN_OLD), fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
+  const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
+  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', e2e carried from abcdef0')
+})
+
+test('a review that failed stands once the commits have changed since: the correction needs green CI, no second review', async ($, on) => {
+  const tree = earlier([at('review', 'fail'), at('e2e', 'waived', { detail: 'no E2E, 2026-11-01' })])
+  const seen = await world($, on, { records: {}, tree, fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
+  const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
+  expect(seen.logs.join('\n')).toContain(STANDS('fail'))
+})
+
+test('a review that failed is not corrected by other commits of the same diff: a squash or a merge of the base changes nothing', async ($, on) => {
+  const tree = earlier([at('review', 'fail'), at('e2e', 'waived', { detail: 'no E2E, 2026-11-01' })], OLD_DIR, 3)
+  await world($, on, { records: {}, commits: 2, tree, fingerprints: { [HEAD]: SAME, [OLD]: OTHER }, diffs: { [HEAD]: SAME, [OLD]: SAME } })
   await $.tool.call(gh('pr-gate', { pr: 12 }))
-  expect(seen.logs).toEqual(['github: acme/thing#12 back to Not Ready at 0123456. Missing: review: no record at 0123456;'
-    + ' e2e carried from abcdef0'])
+  const out = await missingProbe($)
+  expect(out.result).toContain('Missing: review: no record at 0123456')
+  expect(out.result).not.toContain('stands')
 })
 
 test('an E2E pass at the earlier head is carried with the review and norms', async ($, on) => {
@@ -4281,13 +4301,13 @@ test('a head that merged the base carries the records of the head before the mer
   expect(fingerprintRuns(seen)).toEqual([HEAD + ' x3', OLD + ' x2'])
 })
 
-test('a head that merged the base carries nothing when the merge changed the pull request\'s diff (a conflict resolved in its files)', async ($, on) => {
+test('a head that merged the base with a conflict resolved in its files keeps the review of before: it stands', async ($, on) => {
   const seen = await world($, on, {
-    records: {}, labels: ['Ready'], commits: 3, tree: earlier(CLEAN_OLD), merged: [HEAD], fingerprints: { [OLD]: SAME }, diffs: { [HEAD]: OTHER, [OLD]: SAME },
+    records: {}, commits: 3, tree: earlier(CLEAN_OLD), merged: [HEAD], fingerprints: { [OLD]: SAME }, diffs: { [HEAD]: OTHER, [OLD]: SAME },
   })
-  await $.tool.call(gh('pr-gate', { pr: 12 }))
-  expect(seen.logs).toEqual(['github: acme/thing#12 back to Not Ready at 0123456. Missing: review: no record at 0123456;'
-    + ' e2e carried from abcdef0'])
+  const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
+  expect(seen.logs.join('\n')).toContain(STANDS('pass'))
 })
 
 test('a head that merged the base carries from an earlier head that merged it too, whatever their commit counts', async ($, on) => {
@@ -4326,13 +4346,14 @@ test('a head whose own diff cannot be read is blamed, not the earlier head that 
   expect(seen.logs[0]).toBe('github: acme/thing#12: no review, norms record carried to 0123456: 0123456\'s commits cannot be fingerprinted: pr-fingerprint answered no fingerprint')
 })
 
-test('a head that merged the base carries nothing from an earlier head with another diff', async ($, on) => {
-  await world($, on, {
-    records: {}, labels: ['Ready'], commits: 3, tree: earlier(CLEAN_OLD), merged: [HEAD], fingerprints: { [OLD]: SAME }, diffs: { [HEAD]: SAME, [OLD]: OTHER },
+test('a head that merged the base keeps the review of an earlier head with another diff, and carries no norms check from it', async ($, on) => {
+  const seen = await world($, on, {
+    records: {}, commits: 3, tree: earlier(CLEAN_OLD), merged: [HEAD], fingerprints: { [OLD]: SAME }, diffs: { [HEAD]: SAME, [OLD]: OTHER },
   })
-  await $.tool.call(gh('pr-gate', { pr: 12 }))
-  const out = await missingProbe($)
-  expect(out.result).toContain('Missing: review: no record at 0123456; e2e carried from abcdef0')
+  const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
+  expect(seen.logs.join('\n')).toContain(STANDS('pass'))
+  expect(seen.logs.join('\n')).not.toContain('norms carried')
 })
 
 test('the records of another pull request with the same diff are never carried, nothing is fingerprinted', async ($, on) => {
@@ -4370,13 +4391,14 @@ test('a kept fingerprint of another version is computed again, and a kept count 
   expect(JSON.parse(String(seen.files[fingerprintFile(OLD)]))).toEqual({ v: 3, repo: 'acme/thing', pr: 12, head: OLD, commits: 2, fingerprint: SAME })
 })
 
-test('an earlier head of more commits whose top ones are the head\'s carries nothing but the E2E waiver, and is not fingerprinted', async ($, on) => {
+test('an earlier head of more commits whose top ones are the head\'s keeps its passed review, carries no other record, and is not fingerprinted', async ($, on) => {
   const seen = await world($, on, {
-    records: {}, labels: ['Ready'], commits: 2, tree: earlier(CLEAN_OLD, OLD_DIR, 3), fingerprints: { [HEAD]: SAME, [OLD]: SAME },
+    records: {}, commits: 2, tree: earlier(CLEAN_OLD, OLD_DIR, 3), fingerprints: { [HEAD]: SAME, [OLD]: SAME },
   })
-  await $.tool.call(gh('pr-gate', { pr: 12 }))
-  expect(seen.logs).toEqual(['github: acme/thing#12 back to Not Ready at 0123456. Missing: review: no record at 0123456;'
-    + ' e2e carried from abcdef0'])
+  const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
+  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', e2e carried from abcdef0')
+  expect(seen.logs.join('\n')).not.toContain('norms carried')
   expect(fingerprintRuns(seen)).toEqual([HEAD + ' x2'])
 })
 

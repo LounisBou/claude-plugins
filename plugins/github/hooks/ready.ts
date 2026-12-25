@@ -536,7 +536,8 @@ export function recordPrs(files: RecordFile[]): number[] {
 
 // A record of an earlier head of the pull request, counted at its head as their diffs are the same, or
 // the operator's waiver of its E2E or norms check (`waived`: who recorded his answer, and when).
-export type Carried = { kind: Kind; from: string; waived?: string }
+// `corrected`: the result of a review at an earlier head whose commits have changed since; it stands, whatever it found.
+export type Carried = { kind: Kind; from: string; waived?: string; corrected?: string }
 
 // The kinds with no record of the pull request at its head: the ones an earlier head may carry. A
 // kind a file that does not parse may hold is none of them: that file may be its newest failure.
@@ -753,7 +754,9 @@ export function labelMove(gate: Gate, missing: string[], act = false): 'ready' |
 
 // The records counted at the head from an earlier head of the same diff, as the lines name them.
 export function carriedText(carried: Carried[]): string {
-  return carried.map((c) => (c.waived ? c.kind + ' waived by the operator (' + c.waived + ')' : c.kind + ' carried from ' + head7(c.from))).join(', ')
+  return carried.map((c) => (c.waived ? c.kind + ' waived by the operator (' + c.waived + ')'
+    : c.corrected ? c.kind + ' of ' + head7(c.from) + ' (' + c.corrected + ') stands, corrected since'
+      : c.kind + ' carried from ' + head7(c.from))).join(', ')
 }
 
 export const tail = (missing: string[], carried: Carried[] = []) =>
