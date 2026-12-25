@@ -1071,12 +1071,16 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
   }
   const newest = new Map<PrRecord['kind'], { record: PrRecord; from: string }>()
   const blocked = new Set<PrRecord['kind']>()
-  // The latest review of an earlier head the pull request's commits have changed since: it stands at the head, whatever it
-  // found. What follows a review is its correction, which needs green CI and no second reading (the operator's ruling, 2026-12-26).
-  let corrected: { record: PrRecord; from: string } | undefined
+  // The latest record of each kind at the earlier heads the pull request's commits have changed since. What follows a review
+  // is its correction, which needs green CI and no second reading (the operator's ruling, 2026-12-26): once one of them is a
+  // review, it stands at the head whatever it found, and so does a record of another kind that passed.
+  const before = new Map<PrRecord['kind'], { record: PrRecord; from: string }>()
   const past = (latest: PrRecord[], from: string): void => {
-    const record = latest.find((one) => one.kind === REVIEWED)
-    if (record && (!corrected || record.at > corrected.record.at)) corrected = { record, from }
+    for (const record of latest) {
+      const held = before.get(record.kind)
+      // At the same time, the record that carries nothing wins.
+      if (!held || record.at > held.record.at || (record.at === held.record.at && !carries(record))) before.set(record.kind, { record, from })
+    }
   }
   for (const { head, latest, unreadable } of candidates) {
     const unreadKinds = wanted.filter((kind) => unreadable.some((file) => file.kinds.includes(kind)))
@@ -1140,11 +1144,11 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
   return withWaiver(wanted.flatMap((kind): Carried[] => {
     const kept = newest.get(kind)
     if (kept && carries(kept.record) && !blocked.has(kind)) return [{ kind, from: kept.from }]
-    // No newer record of the same diff: the review of before the correction stands.
-    if (kind === REVIEWED && corrected && !blocked.has(kind) && (!kept || corrected.record.at > kept.record.at)) {
-      return [{ kind, from: corrected.from, corrected: corrected.record.result }]
-    }
-    return []
+    // No newer record of the same diff: what was recorded before the correction stands.
+    const stood = before.get(kind)
+    if (!before.has(REVIEWED) || !stood || blocked.has(kind) || (kept && kept.record.at >= stood.record.at)) return []
+    if (kind === REVIEWED) return [{ kind, from: stood.from, corrected: stood.record.result }]
+    return carries(stood.record) ? [{ kind, from: stood.from }] : []
   }))
 }
 

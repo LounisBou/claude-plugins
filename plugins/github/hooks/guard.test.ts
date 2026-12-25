@@ -4220,7 +4220,23 @@ test('commits pushed after a review need no second review: the review stands, Re
   const seen = await world($, on, { records: {}, tree: earlier(CLEAN_OLD), fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
   const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
-  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', e2e carried from abcdef0')
+  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', norms carried from abcdef0, e2e carried from abcdef0')
+})
+
+test('with no review before them, commits that change the diff carry no record but the operator\'s E2E waiver', async ($, on) => {
+  const tree = earlier([at('norms', 'pass'), at('e2e', 'waived', { detail: 'no E2E, 2026-11-01' })])
+  const seen = await world($, on, { records: {}, labels: ['Ready'], tree, fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(seen.logs).toEqual(['github: acme/thing#12 back to Not Ready at 0123456. Missing: review: no record at 0123456;'
+    + ' e2e carried from abcdef0'])
+})
+
+test('an E2E that failed before the correction does not stand with the review: it is run again', async ($, on) => {
+  const tree = earlier([at('review', 'fail'), at('norms', 'pass'), at('e2e', 'fail')])
+  await world($, on, { records: {}, tree, fingerprints: { [HEAD]: SAME, [OLD]: OTHER } })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  const out = await missingProbe($)
+  expect(out.result).toContain('Missing: e2e: no record at 0123456; ' + STANDS('fail') + ', norms carried from abcdef0')
 })
 
 test('a review that failed stands once the commits have changed since: the correction needs green CI, no second review', async ($, on) => {
@@ -4346,14 +4362,13 @@ test('a head whose own diff cannot be read is blamed, not the earlier head that 
   expect(seen.logs[0]).toBe('github: acme/thing#12: no review, norms record carried to 0123456: 0123456\'s commits cannot be fingerprinted: pr-fingerprint answered no fingerprint')
 })
 
-test('a head that merged the base keeps the review of an earlier head with another diff, and carries no norms check from it', async ($, on) => {
+test('a head that merged the base keeps the review of an earlier head with another diff, and the norms check that passed there', async ($, on) => {
   const seen = await world($, on, {
     records: {}, commits: 3, tree: earlier(CLEAN_OLD), merged: [HEAD], fingerprints: { [OLD]: SAME }, diffs: { [HEAD]: SAME, [OLD]: OTHER },
   })
   const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
-  expect(seen.logs.join('\n')).toContain(STANDS('pass'))
-  expect(seen.logs.join('\n')).not.toContain('norms carried')
+  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', norms carried from abcdef0')
 })
 
 test('the records of another pull request with the same diff are never carried, nothing is fingerprinted', async ($, on) => {
@@ -4391,14 +4406,13 @@ test('a kept fingerprint of another version is computed again, and a kept count 
   expect(JSON.parse(String(seen.files[fingerprintFile(OLD)]))).toEqual({ v: 3, repo: 'acme/thing', pr: 12, head: OLD, commits: 2, fingerprint: SAME })
 })
 
-test('an earlier head of more commits whose top ones are the head\'s keeps its passed review, carries no other record, and is not fingerprinted', async ($, on) => {
+test('an earlier head of more commits whose top ones are the head\'s keeps its passed review and norms check, and is not fingerprinted', async ($, on) => {
   const seen = await world($, on, {
     records: {}, commits: 2, tree: earlier(CLEAN_OLD, OLD_DIR, 3), fingerprints: { [HEAD]: SAME, [OLD]: SAME },
   })
   const out = await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(JSON.parse(String(out.result)).labels).toEqual(['Ready'])
-  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', e2e carried from abcdef0')
-  expect(seen.logs.join('\n')).not.toContain('norms carried')
+  expect(seen.logs.join('\n')).toContain(STANDS('pass') + ', norms carried from abcdef0, e2e carried from abcdef0')
   expect(fingerprintRuns(seen)).toEqual([HEAD + ' x2'])
 })
 
