@@ -732,12 +732,12 @@ async function askOne($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 's
     return refuse(`the question could not be stored (${messageOf(err)}); nothing was shown to the operator, ask again.`)
   }
   if (taken) return refuse(`a question with the id ${entry.id} is already in the round; ask again.`)
-  await awaitAnswer($, entry)
-  // The ✋ is the question's: the asker's window shows it while the question is open.
-  await setSessionWindow($, entry.sender.session, 'asks')
   if (record?.answer) {
     return { result: `Answered from the record, not asked again: the operator answered this question on ${record.answer.at} by ${record.answer.by} — ${record.answer.text} (question ${record.id}). Stored as ${entry.id}, answered.` }
   }
+  await awaitAnswer($, entry)
+  // The ✋ is the question's: the asker's window shows it while the question is open.
+  await setSessionWindow($, entry.sender.session, 'asks')
   // The turn's one question: « Question 1 of 1 », whatever stays open from an earlier turn.
   askedInTurn(entry.id)
   const block = questionBlock(entry, { i: 1, n: 1 })
