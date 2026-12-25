@@ -398,14 +398,14 @@ export async function republish($: Held, sessionId: string, reading: Reading): P
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(sessionId)}`))
   const held = row?.unattended
   const same = held !== undefined && held !== null && held.line === reading.line
-    && JSON.stringify([held.prs, held.unread, held.open, held.findings ?? [], held.goals ?? null]) === JSON.stringify([reading.list, reading.unread, reading.openKeys, findingsOf(reading).findings ?? [], findingsOf(reading).goals ?? null])
+    && JSON.stringify([held.prs, held.unread, held.open, held.findings ?? [], held.goals ?? null]) === JSON.stringify([reading.list, reading.unread, reading.openKeys, forPaneOf(reading).findings ?? [], forPaneOf(reading).goals ?? null])
   if (row === null || same) return false
-  await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...findingsOf(reading) })
+  await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...forPaneOf(reading) })
   return true
 }
 
 // The open findings and the build's goals as the session's row carries them, for the operator's pane; no field when there is none.
-const findingsOf = (reading: Reading): Pick<UnattendedView, 'findings' | 'goals'> => ({
+const forPaneOf = (reading: Reading): Pick<UnattendedView, 'findings' | 'goals'> => ({
   ...(reading.findings.length === 0 ? {} : { findings: reading.findings.map(row => ({ id: row.id, subject: row.subject !== '' ? row.subject : row.keyword })) }),
   ...(reading.goals === null ? {} : { goals: { ...reading.goals, outside: reading.outside.length } }),
 })
@@ -419,7 +419,8 @@ async function goalsOf($: Held, records: readonly string[]): Promise<GoalsCount 
       if (!(await $.fs.exists(path))) continue
       const { rows } = parseGoals(String(await $.fs.read(path)), path)
       count.met += rows.filter(row => row.status === 'met').length
-      count.left += rows.filter(row => row.status === 'open' || row.status === 'deferred').length
+      // Left to reach: whatever is neither met nor ruled out, a status the file does not know included.
+      count.left += rows.filter(row => row.status !== 'met' && row.status !== 'ruled-out').length
       count.total += rows.length
       read = true
     } catch (err) {
@@ -450,7 +451,7 @@ export function register(on: On<Held>): void {
         const owed = [...(pending.get(sessionId) ?? []).filter(text => read.includes(text)), ...read.filter(text => !before.includes(text))]
         if (owed.length === 0) pending.delete(sessionId)
         else pending.set(sessionId, owed)
-        await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...findingsOf(reading) })
+        await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...forPaneOf(reading) })
       }
     } catch (err) {
       await logLine($, 'unattended', messageOf(err))
