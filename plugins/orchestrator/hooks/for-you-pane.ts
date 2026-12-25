@@ -44,16 +44,17 @@ const KINDS = [
   { kind: 'merge', head: 'Fusions à valider', color: 'success' },
   { kind: 'trial', head: 'Essais demandés', color: 'autoAccept' },
   { kind: 'finding', head: 'Constats à trancher', color: 'warning' },
+  { kind: 'build', head: 'Chantiers', color: 'autoAccept' },
 ] as const
 
 // His questions are in « Questions » alone, nothing counted twice (his answer of 2026-12-07T19:36Z).
 const isAsked = (entry: Waiting): boolean => entry.kind === 'question'
-const isDecision = (entry: Waiting): boolean => !isAsked(entry)
+const isDecision = (entry: Waiting): boolean => !isAsked(entry) && entry.shown !== true
 
-// The entries each tab lists and counts.
+// The entries each tab lists; `isAsked` and `isDecision` are what the bar counts.
 const TABS = {
   [ASKED_PANE]: { lists: isAsked, empty: 'Aucune question pour vous.' },
-  [FOR_YOU_PANE]: { lists: isDecision, empty: 'Aucune décision à prendre.' },
+  [FOR_YOU_PANE]: { lists: (entry: Waiting): boolean => !isAsked(entry), empty: 'Aucune décision à prendre.' },
 } as const
 type Tab = keyof typeof TABS
 
@@ -62,6 +63,8 @@ export type Waiting = {
   what: string
   /** A question dialog's question, under its title. */
   detail?: string
+  /** Shown and not counted: a build's state while a goal is still to reach, which asks him nothing. */
+  shown?: true
   /** A pull request's address: `what` then starts with its name, the link's text. */
   link?: { href: string; text: string }
   blocks: string | null
@@ -133,6 +136,17 @@ export async function readWaiting($: Held, known?: { open: OpenSessions; asked: 
       for (const one of row.unattended?.findings ?? []) {
         entries.push({ kind: 'finding', what: `${one.subject} (ligne ${one.id})`, blocks: null, since: null, tab: row.name ?? 'sans nom', machine: row.machine ?? null })
       }
+    }
+    // A session's build: its goals met and its open rows outside them. Once no goal is left to reach, those rows are his to rule on.
+    for (const row of Object.values(rows)) {
+      const goals = row.unattended?.goals
+      if (goals === undefined || goals.total === 0) continue
+      const ended = goals.left === 0
+      const outside = goals.outside === 0 ? 'aucune ligne hors but' : `${goals.outside} ligne(s) hors but${ended ? ' à trancher' : ''}`
+      entries.push({
+        kind: 'build', what: `${ended ? 'Chantier terminé' : 'En cours'} : buts ${goals.met}/${goals.total} atteints · ${outside}`,
+        blocks: null, since: null, tab: row.name ?? 'sans nom', machine: row.machine ?? null, ...(ended && goals.outside > 0 ? {} : { shown: true as const }),
+      })
     }
     // The coordinator's pane's rule, read only: its asker has a row, or, moved to a successor, a record the host runs.
     const open = (known?.asked ?? await readAsked($)).filter(asked => asked.status === 'open')

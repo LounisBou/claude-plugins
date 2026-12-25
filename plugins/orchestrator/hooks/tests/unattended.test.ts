@@ -384,6 +384,24 @@ test('the reading names the open defect rows with no live agent and no date, wha
   expect((await readUnattended(unread.dollar, 's-orch', NOW))?.defectLine).toBe(null)
 })
 
+const GOALS = (...statuses: string[]) => `# Goals\nspec: none\nrepo: .\naim: ship\n\n| id | status | goal (verbatim from the spec) | plan | evidence or ruling |\n|---|---|---|---|---|\n${statuses.map((status, n) => `| G${n + 1} | ${status} | goal ${n + 1} | p |  |`).join('\n')}\n`
+
+test('the reading counts the build\'s goals and its open rows outside them, and gives those rows to the operator once no goal is left to reach', async () => {
+  const { dollar, files } = world({ launcher: '' })
+  files.set(RECORD, readyRecord([ROW(71, 'EXPORT: the csv header', { goal: 'G1' }), ROW(72, 'TIDY: rename a helper'), ROW(73, 'OLD: closed', { state: 'closed' })]))
+  // No goals file beside the record: nothing is counted.
+  expect((await readUnattended(dollar, 's-orch', NOW))?.goals).toBe(null)
+  files.set('/briefs/app/goals.md', GOALS('met', 'open', 'ruled-out'))
+  const building = await readUnattended(dollar, 's-orch', NOW)
+  expect(building?.goals).toEqual({ met: 1, total: 3, left: 1 })
+  expect(building?.outside.map(r => r.id)).toEqual([72])
+  expect(building?.finishedLine).toBe(null)
+  files.set('/briefs/app/goals.md', GOALS('met', 'met', 'ruled-out'))
+  const finished = await readUnattended(dollar, 's-orch', NOW)
+  expect(finished?.goals).toEqual({ met: 2, total: 3, left: 0 })
+  expect(finished?.finishedLine).toBe("Chantier terminé : buts 2/3 atteints. Lignes hors but encore ouvertes, à faire trancher par l'opérateur en une question : rename a helper (ligne 72)")
+})
+
 test('the reading names the open findings for the operator: none is ready, none is a defect to staff', async () => {
   const { dollar, files } = world({ launcher: '' })
   files.set(RECORD, readyRecord([ROW(61, 'READ: a path that would lose a file', { class: 'finding', blocker: 'none' }), ROW(62, 'CLOSED: ruled out', { class: 'finding', state: 'closed' })]))

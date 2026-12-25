@@ -17,6 +17,7 @@ import { orchestratorRoots } from '../../../core/roots.ts'
 import { claimOwner, createOnly, firstLineOf, readText, releaseOwner, update } from '../../../core/store.ts'
 import { isEntry, processIo, run, type Io, type Run } from './lib/process.ts'
 import { goalsFileOf, ownerFileOf, planNotePath } from './lib/record-paths.ts'
+import { parseGoals } from './lib/goals-file.ts'
 import { openWait, settleWait } from './lib/row-wait.ts'
 import { laneOf, linesOutsideTests, mergedLines, objects, overPrs, SEVERITIES, trialLines, yieldLines, type Lane, type MergedPr } from './lib/yield.ts'
 import { auditRun, fullHead, pointerOf, scriptJournal, writeAudit, writeEscape, type Journal } from './lib/audit.ts'
@@ -26,10 +27,10 @@ import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|seen|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|seen|finish|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'seen', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'seen', 'finish', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -697,8 +698,28 @@ async function facts(ctx: Context, id: string, args: readonly string[]): Promise
   await keepPrs(ctx, id, refs)
 }
 
+/** The ids of the goals the record's goals.md lists; none when it cannot be read. */
+function goalIds(ctx: Context): string[] {
+  try {
+    return parseGoals(readText(ctx.goalsFile) ?? '', ctx.goalsFile).rows.map(row => row.id)
+  } catch {
+    return []
+  }
+}
+
+/** The goal a row is given, a goals.md id: refused when the file lists no such goal. */
+function goalOf(ctx: Context, sub: string, given: string): string {
+  const ids = goalIds(ctx)
+  if (!ids.includes(given)) die(ctx, `${sub}: ${given} is no goal of ${ctx.goalsFile} (${ids.join(', ') || 'it lists none'})`)
+  return given
+}
+
+const oneLine = (words: string): string => words.replace(/\s+/g, ' ').trim()
+
 async function open(ctx: Context, args: readonly string[]): Promise<void> {
-  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker', '--from', '--seen'], ['--cascade', '--explore'])
+  const found = options(ctx, 'open', args, ['--class', '--tier', '--model', '--effort', '--label', '--blocker', '--from', '--seen', '--goal', '--done'], ['--cascade', '--explore'])
+  // The row's definition of done, written at its opening: the goal it serves and what is true when it is finished.
+  const done = oneLine(last(found, '--done'))
   const asked = currentClass(last(found, '--class'))
   // A defect nobody saw happen is a reading's finding: it calls no worker, the operator rules on it.
   const seen = last(found, '--seen').trim()
@@ -725,6 +746,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (fault !== undefined) die(ctx, `open: ${fault}`)
   // The spec's goals are written before the first dispatch, or done is measured against the plan alone.
   if (!isFile(ctx.goalsFile)) die(ctx, `open: no goals.md beside ${ctx.record}: write the spec's goals first, dispatch-record.sh goals ${ctx.record} init --spec <path>|none`)
+  const goal = last(found, '--goal').trim() === '' ? '' : goalOf(ctx, 'open', last(found, '--goal').trim())
   const unplanned = (await ctx.deps.run([...ctx.deps.goals, 'unplanned', ctx.goalsFile])).stdout.split('\n').filter(g => g !== '')
   for (const goal of unplanned) warn(ctx, `${goal} is in no phase and not ruled out: plan it or put it to the operator`)
   if (unplanned.length > 0) warn(ctx, (await ctx.deps.run([...ctx.deps.goals, 'line', ctx.goalsFile])).stdout.replace(/\n+$/, ''))
@@ -741,6 +763,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       if (why !== '') row['why'] = why
       if (from !== undefined) row['from'] = from
       if (seen !== '') row['seen'] = seen
+      if (goal !== '') row['goal'] = goal
+      if (done !== '') row['done'] = done
       if (spend !== undefined) row['spend'] = spend
       Object.assign(row, openWait(row, ctx.deps.now().getTime()))
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
@@ -753,6 +777,13 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (klass !== asked) {
     warn(ctx, `row ${id} is a finding, not a ${asked}: nothing says it was seen to happen, so it calls no worker and the operator rules on it. Seen in service, at a trial or by a red test, or ordered by him: dispatch-record.sh seen ${ctx.record} ${id} "<what was seen, where, when, or his dated words>" (or open with --seen)`)
     return
+  }
+  // Nothing is refused: a row with no goal counts outside the goals, one with no criterion has no stated end.
+  // A goals.md that lists no goal has none to name.
+  const unnamed = goal === '' && goalIds(ctx).length > 0
+  const lacks = [unnamed ? 'no goal of goals.md (it counts outside the goals)' : '', done === '' ? 'no end criterion' : ''].filter(Boolean)
+  if (lacks.length > 0) {
+    warn(ctx, `row ${id} names ${lacks.join(' and ')}: dispatch-record.sh finish ${ctx.record} ${id}${unnamed ? ' --goal <G>' : ''}${done === '' ? ' --done "<what is true when it is finished>"' : ''} (or open with them)`)
   }
   noteStep(ctx, 'open', String(id), 'implement', 'start')
 }
@@ -1042,6 +1073,8 @@ async function close(ctx: Context, id: string, args: readonly string[]): Promise
   const closed = stamp(ctx)
   rewrite(ctx, id, row => Object.assign(row, { state: 'closed', verdict, closed }, from === undefined ? {} : { from }))
   const row = rowOf(ctx, id)
+  // The end criterion written at the opening, said again beside the verdict that closes the row.
+  if (truthy(row['done'])) say(ctx, `row ${id} was to be finished when: ${text(row['done'])}`)
   if (row['from'] === undefined && isDefectClass(row['class'])) {
     warn(ctx, `close: row ${id} does not say where its defect came from: close it again with --from <owner/name>#<n>, the pull request that brought it, or --from none`)
   }
@@ -1294,7 +1327,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'summary') return summary(ctx, rest)
   if (cmd === 'yield') return yieldReport(ctx, rest)
   if (cmd === 'goals') return goals(ctx, rest)
-  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, seen, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
+  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, seen, finish, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
   const id = argv[2] ?? ''
   if (id === '') die(ctx, `${cmd}: a row id is required`)
   requireRow(ctx, cmd, id)
@@ -1326,6 +1359,23 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
     rewrite(ctx, id, row => {
       row['seen'] = said
       if (row['class'] === FINDING_CLASS) row['class'] = 'defect'
+    })
+    return
+  }
+  if (cmd === 'finish') {
+    // The row's definition of done, given or changed after its opening.
+    const found = options(ctx, 'finish', args, ['--goal', '--done'])
+    const given = (flag: string): boolean => found.some(([f]) => f === flag)
+    if (found.length === 0) die(ctx, 'finish: give --goal <G>|none, --done "<what is true when the row is finished>", or both')
+    if (rowOf(ctx, id)['state'] !== 'open') die(ctx, `finish: row ${id} is not open`)
+    const named = last(found, '--goal').trim()
+    const goal = !given('--goal') || named === 'none' ? '' : goalOf(ctx, 'finish', named)
+    const done = oneLine(last(found, '--done'))
+    if (given('--done') && done === '') die(ctx, 'finish: --done takes what is true when the row is finished, one sentence')
+    rewrite(ctx, id, row => {
+      if (goal !== '') row['goal'] = goal
+      else if (given('--goal')) delete row['goal']
+      if (done !== '') row['done'] = done
     })
     return
   }

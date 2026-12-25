@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { lint } from './brief-lint.ts'
 import { rowOfBrief } from './succession.ts'
-import { citedSections, git, hisWordsOn, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
+import { citedSections, finishOf, git, hisWordsOn, main, NOTES_CAP, parseArgs, missionOf, REPORT_STATE_CAP, reportState, rotateLine, sectionOf, slug, TEMPLATES, tierOf, todoLines, type Deps } from './brief.ts'
 import type { Sent } from './lib/operator-words.ts'
 
 let dir = ''
@@ -323,6 +323,10 @@ test('the tier reads the row: its tier, else its model and effort, else the host
   assert.equal(tierOf({ tier: '', model: 'big', effort: 'high' }), 'model big, effort high')
   assert.equal(tierOf({ model: 'small' }), 'model small')
   assert.equal(tierOf({}), 'the host default')
+  // The row's definition of done, as its opening wrote it, follows the row in the brief.
+  assert.equal(finishOf({ goal: 'G2', done: 'the import reads the file' }), ' — goal: G2 — finished when: the import reads the file')
+  assert.equal(finishOf({ done: 'the import reads the file' }), ' — finished when: the import reads the file')
+  assert.equal(finishOf({}), '')
 })
 
 test('audit: the brief is his words and the practical facts, with no mission of its own; the report is dated today', () => {

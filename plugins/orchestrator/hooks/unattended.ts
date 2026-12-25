@@ -6,14 +6,16 @@
 // the orchestrator on a pull request merged, closed or entering the anomaly. Every read is bounded;
 // one that fails is said, never a refusal.
 import {
-  archiveOf, defectRowsLine, everyAgentOf, findingRows, findingRowsLine, isLedgerMarked, ledgerLines, prKey, prStatesOf, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
-  withArchived, withoutLines, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
+  archiveOf, defectRowsLine, everyAgentOf, findingRows, findingRowsLine, finishedBuildLine, isLedgerMarked, ledgerLines, outsideGoalRows, prKey, prStatesOf, READY_LABEL, readyRows, readyRowsLine, unattended, unattendedLine, unstaffedDefects,
+  withArchived, withoutLines, type GoalsCount, type LedgerLine, type OpenPr, type ReadyRow, type Unattended,
 } from '../core/pr-ledger.ts'
 import { isTemporary, updateOver } from '../core/store-io.ts'
 import { closedDeliveries, RESUMABLE_MS } from './closed-delivery.ts'
 import { launcherOf, RECORDS_DIR, recordsRegistryPath } from '../core/orchestration.ts'
 import { tabsOf, isDegradedPass, isOwnRecord, listing, liveNames, orchestrationOf, ownerOf, withDeadline, type DeclaredWait } from './stop-gate.ts'
-import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf } from './supervision.ts'
+import { parseSessionRow, publishUnattended, sessionKey, sessionNameOf, storeOf, type UnattendedView } from './supervision.ts'
+import { goalsFileOf } from '../skills/orchestrator/scripts/lib/record-paths.ts'
+import { parseGoals } from '../skills/orchestrator/scripts/lib/goals-file.ts'
 import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type FsEntry, type Host, type On } from './host.ts'
 import { CHILD_CWD, dataDir, logLine, storeIo } from './module-io.ts'
@@ -36,6 +38,8 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `ready`: the open rows whose blocker has fallen (`none`, or an `until` past) that no live agent and no open pull request holds; `readyLine` says them.
 // `defectLine`: the open defect rows that need a worker now (core's `unstaffedDefects`).
 // `findingLine`: the open findings, which call no worker: the operator rules on them.
+// `goals`: the goals of the session's records as their goals.md files count them, null when none is read; `outside`: the open rows that name no goal;
+// `finishedLine`: those rows once every goal is met or ruled out, for his ruling.
 // `ended`: the session's own lines whose pull request the file reads merged or closed, each with its record; `kept`: its lines still open; `records`: its records, each with its path and its text.
 // `live`: the names the launcher lists running (every one a line names when its listing could not be read);
 // `tabs`: the tabs it lists running, by name, on the whole machine, each with its tty and whether it is idle (none when its listing was not read or could not be);
@@ -47,6 +51,7 @@ export const AUTO_MERGE_BOUND_MS = 5_000
 // `forge`: the file's current reading of each of the session's lines still open, by `owner/name#n`: its head, its base and its `mergeable`.
 export type Reading = {
   list: Unattended[]; toMerge: Unattended[]; autoMerge: ReadonlySet<string>; unread: string[]; line: string | null; ready: ReadyRow[]; readyLine: string | null; defectLine: string | null; findings: ReadyRow[]; findingLine: string | null
+  goals: GoalsCount | null; outside: ReadyRow[]; finishedLine: string | null
   ended: Ended[]; kept: LedgerLine[]; atReady: LedgerLine[]; readyHeads: ReadonlyMap<string, string>; records: RecordText[]; live: ReadonlySet<string>; tabs: ReadonlyMap<string, readonly { tty: string; idle: boolean }[]>; listed?: boolean; wanted: boolean
   openKeys: string[]; forge: ReadonlyMap<string, FilePr>; orchestration: string | null
 }
@@ -319,7 +324,9 @@ export async function readUnattended($: Held, sessionId: string, now: number = D
   const forge = new Map(repos.filter(repo => !unread.includes(repo)).flatMap(repo => prsOfRepo(file, repo, now) ?? [])
     .filter(pr => pr.state === 'OPEN' && keptKeys.has(prKey(pr.repo, pr.pr))).map(pr => [prKey(pr.repo, pr.pr), pr] as const))
   const findings = findingRows({ texts })
-  return { list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, findings, findingLine: findingRowsLine(findings), ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge, orchestration: orchestrationOf(row.name) }
+  const goals = await goalsOf($, own.map(record => record.path))
+  const outside = goals === null ? [] : outsideGoalRows({ texts })
+  return { goals, outside, finishedLine: finishedBuildLine(goals, outside), list, toMerge, autoMerge, unread, line: unattendedLine(list, unread), ready, readyLine: readyRowsLine(ready), defectLine, findings, findingLine: findingRowsLine(findings), ended, kept, atReady, readyHeads, records: own, live, tabs, listed, wanted, openKeys, forge, orchestration: orchestrationOf(row.name) }
 }
 
 // Whether a record's text holds a closed row whose `agent` field names an agent.
@@ -391,15 +398,37 @@ export async function republish($: Held, sessionId: string, reading: Reading): P
   const row = parseSessionRow(await readOr($, `${await storeOf($)}/${sessionKey(sessionId)}`))
   const held = row?.unattended
   const same = held !== undefined && held !== null && held.line === reading.line
-    && JSON.stringify([held.prs, held.unread, held.open, held.findings ?? []]) === JSON.stringify([reading.list, reading.unread, reading.openKeys, findingsOf(reading).findings ?? []])
+    && JSON.stringify([held.prs, held.unread, held.open, held.findings ?? [], held.goals ?? null]) === JSON.stringify([reading.list, reading.unread, reading.openKeys, forPaneOf(reading).findings ?? [], forPaneOf(reading).goals ?? null])
   if (row === null || same) return false
-  await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...findingsOf(reading) })
+  await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...forPaneOf(reading) })
   return true
 }
 
-// The open findings as the session's row carries them, for the operator's pane; no field when there is none.
-const findingsOf = (reading: Reading): { findings?: { id: number; subject: string }[] } =>
-  reading.findings.length === 0 ? {} : { findings: reading.findings.map(row => ({ id: row.id, subject: row.subject !== '' ? row.subject : row.keyword })) }
+// The open findings and the build's goals as the session's row carries them, for the operator's pane; no field when there is none.
+const forPaneOf = (reading: Reading): Pick<UnattendedView, 'findings' | 'goals'> => ({
+  ...(reading.findings.length === 0 ? {} : { findings: reading.findings.map(row => ({ id: row.id, subject: row.subject !== '' ? row.subject : row.keyword })) }),
+  ...(reading.goals === null ? {} : { goals: { ...reading.goals, outside: reading.outside.length } }),
+})
+
+// The goals of the records' goals.md files, counted together: null when no file is read.
+async function goalsOf($: Held, records: readonly string[]): Promise<GoalsCount | null> {
+  const count: GoalsCount = { met: 0, total: 0, left: 0 }
+  let read = false
+  for (const path of new Set(records.map(goalsFileOf))) {
+    try {
+      if (!(await $.fs.exists(path))) continue
+      const { rows } = parseGoals(String(await $.fs.read(path)), path)
+      count.met += rows.filter(row => row.status === 'met').length
+      // Left to reach: whatever is neither met nor ruled out, a status the file does not know included.
+      count.left += rows.filter(row => row.status !== 'met' && row.status !== 'ruled-out').length
+      count.total += rows.length
+      read = true
+    } catch (err) {
+      await logLine($, 'unattended', `the goals of ${path} could not be read: ${messageOf(err)}`)
+    }
+  }
+  return read ? count : null
+}
 
 // The lines each turn end leaves for the next turn's context, by session.
 const pending = new Map<string, string[]>()
@@ -415,14 +444,14 @@ export function register(on: On<Held>): void {
       const reading = await boundedReading($, sessionId)
       if (reading !== null) {
         // Each line is told apart: a change of one never says the others again.
-        const read = [reading.line, reading.readyLine, reading.defectLine, reading.findingLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
+        const read = [reading.line, reading.readyLine, reading.defectLine, reading.findingLine, reading.finishedLine].flatMap(text => (text ?? '').split('\n').filter(said => said !== ''))
         const before = lastRead.get(sessionId) ?? []
         lastRead.set(sessionId, read)
         // A change leaves the new lines only, beside the lines an earlier turn end left that no prompt has said yet and that still hold.
         const owed = [...(pending.get(sessionId) ?? []).filter(text => read.includes(text)), ...read.filter(text => !before.includes(text))]
         if (owed.length === 0) pending.delete(sessionId)
         else pending.set(sessionId, owed)
-        await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...findingsOf(reading) })
+        await publishUnattended($, sessionId, { at: new Date().toISOString(), line: reading.line, prs: reading.list, unread: reading.unread, open: reading.openKeys, ...forPaneOf(reading) })
       }
     } catch (err) {
       await logLine($, 'unattended', messageOf(err))
