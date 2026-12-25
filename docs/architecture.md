@@ -73,10 +73,10 @@ server when it runs in a tab). One the coordinator starts on his order for new w
 session and to no orchestration already there, is a primary. What follows: a secondary ends itself
 at rest and comes up without remote control, as a worker does; a primary is ended by no rule and
 comes up under remote control when the launcher starts it again, as a coordinator, an orchestrator
-and an auditor do. Two gaps on 2026-12-25: the rest rule still reads who launched a session in the
-launcher's chains, not in its place; and the launcher has no path that starts a primary session of
-no role on his order from another session (`spawn --open` is an orchestrator's), so such a session
-is launched as a secondary of its caller.
+and an auditor do. `spawn --open --title-free` starts a primary session of no
+role on his order from another session: a home server of its own, no chain, remote control. One
+gap on 2026-12-25: the rest rule still reads who launched a session in the launcher's chains, not
+in its place.
 
 ## Packaging
 

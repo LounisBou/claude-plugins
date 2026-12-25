@@ -8,7 +8,7 @@
 // trimmed, the gate a number) and the brief's prompt, its lint verdict and its path, and keeps the
 // refusals that read who the caller is: an opening's and a wake's caller, an Orch title's caller.
 import { resolve } from 'node:path'
-import { currentSessionName, NAMES_CONTRACT, prefixesOf } from '../../../core/names.ts'
+import { currentSessionName, NAMES_CONTRACT, prefixesOf, roleOf } from '../../../core/names.ts'
 import type { LauncherRequest, OptionValue } from '../../../core/launcher.ts'
 import { costRowOf } from '../../../hooks/review-reading.ts'
 import type { Run } from '../../orchestrator/scripts/lib/process.ts'
@@ -167,13 +167,16 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   }
   if (open) {
     noneOf([['--successor', successor], ['--auditor', auditor], ['--coordinator-successor', coordinator], ['--wake', wake],
-      ['--tier', !!tier], ['--inherit-model', inherit], ['--left-of', !!leftOf], ['--right-of', !!rightOf], ['--title-free', titleFree],
+      ['--tier', !!tier], ['--inherit-model', inherit], ['--left-of', !!leftOf], ['--right-of', !!rightOf],
       ['--resident', resident], ['--brief', !!brief], ['--orchestrator', !!orchestrator], ['--no-remote-control', noRemote]],
     flag => `spawn: refused: ${flag} is not an opening's: an opened orchestrator runs under its own name, on the model and the effort its order names or the host's default, lands immediately right of you, joins no chain, reads its brief from its prompt and comes up under remote control`)
     if (!!model !== !!effort) {
       refuse("spawn: refused: an opening types the model and the effort the order names, --model <id> --effort <level>, or neither (the host's default applies)")
     }
-    if (!isOrchName(title)) refuse(`spawn: refused: --open needs the new orchestrator's name, --title "Orch: <subject>" without a reference, got '${title}'`)
+    // With --title-free, a primary session of no role, opened on the operator's order: a name that reads no role.
+    if (titleFree ? !title || roleOf(title) !== null || AUDIT_NAME_SHAPE.test(title) : !isOrchName(title)) {
+      refuse(`spawn: refused: --open needs the new orchestrator's name, --title "Orch: <subject>" without a reference, or with --title-free the name of a session of no role, got '${title}'`)
+    }
   }
   if (auditor) {
     noneOf([['--successor', successor], ['--right-of', !!rightOf], ['--left-of', !!leftOf], ['--title-free', titleFree],

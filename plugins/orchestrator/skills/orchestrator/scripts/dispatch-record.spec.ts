@@ -138,11 +138,11 @@ test('open: validated, refused without goals, warned on unplanned goals', async 
 test('a defect whose fix is merged closes at its merge, with no proof in real use', async () => {
   await withGoals()
   const r = rec()
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'])
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light'])
   assert.equal(await cli(['close', r, '1', '--verdict', 'merged torrent-mate#10 59c143cb', '--from', 'none']), '0||')
   assert.equal(rows()[0]?.['state'], 'closed')
   // The pull request the row's own review read is its delivery: its merge closes the row too.
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'])
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light'])
   await cli(['verdict', r, '2', '--head', 'abc1234', '--result', 'fail', '--words', 'x', '--reviewed'])
   await cli(['facts', r, '2', '--head', 'abc1234', '--pr', 'o/torrent-mate#11'])
   assert.equal(await cli(['close', r, '2', '--verdict', 'o/torrent-mate#11 merged 59c143cb', '--from', 'o/torrent-mate#11']), '0||')
@@ -152,7 +152,7 @@ test('« no occurrence » names the detector read', async () => {
   await withGoals()
   const d = deps()
   const r = rec()
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'], d)
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light'], d)
   await cli(['close', r, '1', '--verdict', 'done', '--from', 'none'], d)
 
   await cli(['open', r, '--class', 'investigation', '--tier', 'light'], d)
@@ -243,8 +243,8 @@ test('a row with no agent takes no measure blocker and no date, whatever its cla
   // A refused open writes no row.
   assert.equal(existsSync(r), false)
   assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'measure p95']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
-  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'deep', '--blocker', 'row 1 closed']), '0|3\n|')
+  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'none']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'fix', '--seen', 'a trial', '--tier', 'deep', '--blocker', 'row 1 closed']), '0|3\n|')
   assert.equal(await cli(['blocker', r, '1', 'measure p99']), '0||')
   for (const id of ['2', '3']) assert.match(await cli(['blocker', r, id, 'measure p95']), refusal, id)
   assert.deepEqual(rows().map(row => row['blocker']), ['measure p99', 'none', 'row 1 closed'])
@@ -297,7 +297,7 @@ test('agent: puts a session on an open row, replaces it at a rotation, and is pr
 test('proof is no command of the record any more', async () => {
   await withGoals()
   const r = rec()
-  await cli(['open', r, '--class', 'fix', '--tier', 'light', '--label', 'one'])
+  await cli(['open', r, '--class', 'fix', '--seen', 'a trial', '--tier', 'light', '--label', 'one'])
   const said = await cli(['proof', r, '1', 'proof mac 2026-11-08T10:00Z: the watch said green'])
   assert.match(said, /^1\|\|ERROR: unknown subcommand: proof /)
   assert.equal(Object.hasOwn(rows()[0] ?? {}, 'note'), false)
@@ -347,11 +347,11 @@ test('a date whose reason names a measure or an answer of his is refused toward 
     assert.match(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', `until 2026-12-12T08:00:00Z — ${why}`]), refusal, why)
   }
   assert.equal(rows().length, 1)
-  await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep'])
   // A merged row is closed, never dated for a proof: its note holds no date on it.
   await cli(['note', r, '2', 'o/r#9 merged'])
   assert.match(await cli(['blocker', r, '2', 'until 2026-12-13T08:00:00Z — swap and domain']), /a row with no worker takes no `measure` blocker and no date, a planned reading \(class `measure`, `investigation` or `proof`\) aside/)
-  await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep'])
   assert.equal(await cli(['defer', r, '3', '--ruling', 'later, 2026-12-01', '--until', 'until 2026-12-13T08:00:00Z — swap and domain']), '0||')
   assert.equal(await cli(['blocker', r, '3', 'until 2026-12-14T08:00:00Z — swap and domain']), '0||')
 })
@@ -363,7 +363,7 @@ test('a defect row with no agent takes no date, at open or later: the operator\'
   for (const klass of ['defect', 'fix', 'bugfix']) assert.match(await cli(['open', r, '--class', klass, '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — too loaded']), refusal, klass)
   assert.equal(existsSync(r), false)
   assert.equal(await cli(['open', r, '--class', 'investigation', '--tier', 'deep', '--blocker', 'until 2026-12-12T08:00:00Z — the change window']), '0|1\n|')
-  assert.equal(await cli(['open', r, '--class', 'defect', '--tier', 'deep']), '0|2\n|')
+  assert.equal(await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep']), '0|2\n|')
   assert.match(await cli(['blocker', r, '2', 'until 2026-12-12T08:00:00Z — too loaded']), refusal)
   assert.equal(rows()[1]?.['blocker'], undefined)
   // His deferral gives the date; a worker on the row takes one too.
@@ -372,7 +372,7 @@ test('a defect row with no agent takes no date, at open or later: the operator\'
   assert.match(await cli(['defer', r, '2', '--ruling', 'later, 2026-12-01', '--until', 'tomorrow']), /defer: --until takes `until <ISO UTC time> — <reason>`, got: tomorrow/)
   assert.equal(await cli(['defer', r, '2', '--ruling', 'later, 2026-12-01', '--until', 'until 2026-12-12T08:00:00Z — he asked for the 12th']), '0||')
   assert.deepEqual([rows()[1]?.['blocker'], rows()[1]?.['why'], rows()[1]?.['deferred']], ['until 2026-12-12T08:00:00Z', 'he asked for the 12th', 'later, 2026-12-01'])
-  await cli(['open', r, '--class', 'defect', '--tier', 'deep'])
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'deep'])
   await cli(['agent', r, '3', 'Work: three'])
   assert.equal(await cli(['blocker', r, '3', 'until 2026-12-12T08:00:00Z — the change window']), '0||')
 })
@@ -1001,7 +1001,7 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
   mkdirSync(join(state, 'yield-plans'), { recursive: true })
   writeFileSync(join(state, 'yield-plans', 'o_r-pr7.json'), '{"v":1,"repo":"o/r","pr":7,"rounds":1}')
   const row = (id: number): Record<string, unknown> => rows().find(r => r['id'] === id) ?? {}
-  const open = (klass: string): Promise<string> => cli(['open', r, '--class', klass, '--tier', 'standard'], d)
+  const open = (klass: string): Promise<string> => cli(['open', r, '--class', klass, '--seen', 'a trial', '--tier', 'standard'], d)
   reviewPosted('abc1234', 'review-session', 'fail')
   reviewPosted('def5678')
 
@@ -1031,7 +1031,7 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
 
   // Row 3: a defect whose pull request the ledger names by its agent, opened after the period, from #7.
   const later = forge({ ...deps(), now: () => new Date('2026-12-01T00:00:00Z') })
-  await cli(['open', r, '--class', 'defect', '--tier', 'light'], later)
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light'], later)
   await cli(['agent', r, '3', 'Work: b'], later)
   await cli(['pr', r, 'o/r#3', '--working', 'Work: b'], later)
   assert.match(await cli(['close', r, '3', '--verdict', 'fixed'], later), /close: row 3 does not say where its defect came from/)
@@ -1097,7 +1097,7 @@ test('note: a pull request the note says merged gives the open row its lane at o
   mkdirSync(records, { recursive: true })
   writeFileSync(join(records, 'review.x.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 4, head: 'f'.repeat(40), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's', at: '2026-11-08T10:00:00Z' }))
   const row = (): Record<string, unknown> => rows().find(one => one['id'] === 1) ?? {}
-  await cli(['open', r, '--class', 'defect', '--tier', 'light', '--from', 'none'], d)
+  await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light', '--from', 'none'], d)
   await cli(['pr', r, 'o/r#7', '--waiting', 'CI'], d)
   await cli(['note', r, '1', 'r#7 in CI, after r#4'], d)
   assert.equal(row()['prs'], undefined)
@@ -1126,7 +1126,7 @@ test('yield --repo: the defects per merged pull request, reviewed or not and by 
   const records = join(dir, 'cfg', 'pr-records', 'o', 'r', 'f'.repeat(40))
   mkdirSync(records, { recursive: true })
   writeFileSync(join(records, 'review.x.json'), JSON.stringify({ v: 1, repo: 'o/r', pr: 4, head: 'f'.repeat(40), kind: 'review', result: 'pass', producer: 'orchestrator', detail: '', session: 's', at: '2026-11-08T10:00:00Z' }))
-  for (const from of [['--from', 'o/r#7'], ['--from', 'o/r#7'], ['--from', 'none'], []]) await cli(['open', r, '--class', 'defect', '--tier', 'light', ...from], d)
+  for (const from of [['--from', 'o/r#7'], ['--from', 'o/r#7'], ['--from', 'none'], []]) await cli(['open', r, '--class', 'defect', '--seen', 'a trial', '--tier', 'light', ...from], d)
   const said = async (): Promise<string[]> => {
     const lines = (await cli(['yield', r, '--since', '2026-11-01', '--until', '2026-12-01', '--repo', 'o/r'], d)).split('\n')
     return lines.slice(lines.findIndex(line => line.startsWith('merged pull requests')))
@@ -1174,4 +1174,26 @@ test('the light-lane trial table reads only a period inside its window, and call
   assert.match(inside.join('\n'), /drawn, review owed/)
   assert.match(inside.join('\n'), /not drawn, none owed/)
   assert.doesNotMatch(inside.join('\n'), /reviewed/)
+})
+
+test('a defect nobody saw happen is opened as a finding, which calls no worker; seen makes it a defect', async () => {
+  await withGoals()
+  const r = rec()
+  const opened = await cli(['open', r, '--class', 'defect', '--tier', 'light', '--label', 'READ: a path that would lose a file'])
+  assert.match(opened, /^0\|1\n\|WARNING: row 1 is a finding, not a defect: nothing says it was seen to happen/)
+  assert.match(opened, /dispatch-record\.sh seen .* 1 "/)
+  assert.equal(rows()[0]?.['class'], 'finding')
+  assert.equal(rows()[0]?.['seen'], undefined)
+  // Opened with what was seen, it is a defect at once.
+  assert.equal(await cli(['open', r, '--class', 'fix', '--tier', 'light', '--seen', 'preprod 2026-12-25 14:02Z, the file gone']), '0|2\n|')
+  assert.deepEqual([rows()[1]?.['class'], rows()[1]?.['seen']], ['fix', 'preprod 2026-12-25 14:02Z, the file gone'])
+  // Any other class is what it says, seen or not.
+  await cli(['open', r, '--class', 'feature', '--tier', 'light'])
+  assert.equal(rows()[2]?.['class'], 'feature')
+  // The operator's ruling, or the sight of it, makes the finding a defect; an empty word is refused.
+  assert.match(await cli(['seen', r, '1']), /^1\|\|ERROR: seen: give what was seen/)
+  assert.equal(await cli(['seen', r, '1', 'operator, 2026-12-25: « corrige-le »']), '0||')
+  assert.deepEqual([rows()[0]?.['class'], rows()[0]?.['seen']], ['defect', 'operator, 2026-12-25: « corrige-le »'])
+  await cli(['close', r, '1', '--verdict', 'pass', '--from', 'none'])
+  assert.match(await cli(['seen', r, '1', 'again']), /^1\|\|ERROR: seen: row 1 is not open/)
 })
