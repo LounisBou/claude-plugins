@@ -9,6 +9,7 @@
 import { register as registerAudit } from './audit.ts'
 import { register as registerResting } from './resting.ts'
 import { register as registerMemWatch } from './mem-watch-tick.ts'
+import { register as registerDeckBeat } from './deck-beat.ts'
 import { register as registerRedTests } from './red-tests.ts'
 import { register as registerDelivered } from './delivered.ts'
 import { register as registerGauge } from './gauge.ts'
@@ -91,6 +92,7 @@ export function register(on: On<Mod>): void {
   registerStatusSkill(on)
   registerResting(on)
   registerMemWatch(on)
+  registerDeckBeat(on)
   registerDelivered(on)
   registerNaming(on)
   registerShortCommands(on)
