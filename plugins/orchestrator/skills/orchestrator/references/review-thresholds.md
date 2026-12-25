@@ -12,4 +12,4 @@ They hold at every step of the loop, whatever the rest of this file adds.
 
 ## Scope
 
-- **The scope of a correction is the defect reported, nothing more.** An adjacent case, whoever finds it, is a new row, never added to the correction in hand. New functional scope is the USER's call: relay, never decide. **Arbitrations are relayed with their context**: what the thing is on the screen or in the data, the two readings, and what each costs — never a bare identifier.
+- **The scope of a correction is the defect reported, nothing more.** An adjacent case, whoever finds it, is a finding unless seen to happen, never added to the correction in hand. New functional scope is the USER's call: relay, never decide. **Arbitrations are relayed with their context**: what the thing is on the screen or in the data, the two readings, and what each costs — never a bare identifier.
