@@ -1969,14 +1969,20 @@ def chain_owner_lives(tty, live):
     """Whether the owner of the chain file named after `tty` still runs: a host that can own a
     chain on that tty, or the tmux client of a home server on it whose window 0 holds one. A tty
     is recycled within minutes, so an agent's tty carrying some host proves nothing about the
-    session that wrote the file."""
+    session that wrote the file. None when the tab's processes or the server's panes cannot be
+    read, which proves nothing."""
     if chain_host_on(tty, live):
         return True
-    socket = home_of_tab(tty)
+    try:
+        socket = home_of_tab(tty, strict=True)
+    except Exception:
+        return None
     if not socket:
         return False
     panes, _ = home_panes(socket)
-    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes or [])
+    if panes is None:
+        return None
+    return any(index == "0" and chain_host_on(pane, live) for index, pane in panes)
 
 
 def chain_prune(keep):
@@ -1986,7 +1992,7 @@ def chain_prune(keep):
     Those piled up under dead and recycled ttys, and a file kept because one of its agents'
     ttys had been recycled by a stranger was read, and rewritten, as a live chain.
     `keep`, the file being written and the caller's own, are never touched, nor is anything
-    when the process table cannot be read."""
+    when the process table cannot be read, nor a file whose owner could not be read."""
     if _PRUNED or not os.path.isdir(CHAINS_DIR):
         return
     _PRUNED.append(True)
@@ -1999,7 +2005,7 @@ def chain_prune(keep):
         tty = chain_tty(name)
         if tty in keep:
             continue
-        if not chain_owner_lives(tty, live):
+        if chain_owner_lives(tty, live) is False:
             try:
                 os.remove(chain_path(tty))
             except OSError:
@@ -8028,13 +8034,20 @@ def cmd_verify(args):
     if not args.tty:
         die("verify: --tty is required")
     # A home session's tab carries only the tmux client: its host runs in window 0 of the
-    # server that client shows, so that is where the host is read.
+    # server that client shows, so that is where the host is read. A read that fails is said,
+    # never answered « not running »: the caller reads exit 1 with nothing said as a dead session.
     host_tty = args.tty
-    socket = home_of_tab(args.tty)
-    if socket:
-        panes, _ = home_panes(socket)
-        host_tty = next((tty for index, tty in panes or [] if index == "0"), args.tty)
-    every = host_clis_on(host_tty)
+    try:
+        socket = home_of_tab(args.tty, strict=True)
+        if socket:
+            panes, why = home_panes(socket)
+            if panes is None:
+                raise RuntimeError(why)
+            host_tty = next((tty for index, tty in panes if index == "0"), args.tty)
+        every = host_clis_on(host_tty, strict=True)
+    except Exception as exc:
+        die("verify: whether %s runs on %s cannot be read (%s)"
+            % (HOST_CLI, args.tty, str(exc) or type(exc).__name__))
     # With --pid, only that process counts, whichever host CLI of the tty it is: another one
     # on a reused tty is « not running ».
     if args.pid is None:
