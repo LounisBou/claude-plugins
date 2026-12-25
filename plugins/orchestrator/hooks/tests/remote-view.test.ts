@@ -766,7 +766,7 @@ test("a view shown answers its tab's terminal, opening it first only where none 
 })
 
 test("a view shown from outside a session keeps the relay's configuration the coordinator wrote", async () => {
-  const fx = fake({ opensShow: true, live: [localTab], tools: '/usr/bin/tmux\n/usr/bin/claude\n' })
+  const fx = fake({ opensShow: true, live: [localTab], tools: '/usr/bin/tmux\n/usr/bin/host-cli\n' })
   fx.files.set('/plugins/orch-root/hooks/voice_view.py', 'new')
   const kept = [`${STATE}/views/voice_view.py`, `${STATE}/views/voice.json`] as const
   for (const path of kept) fx.files.set(path, 'written by the coordinator')
