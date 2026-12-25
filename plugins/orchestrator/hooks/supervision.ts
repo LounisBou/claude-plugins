@@ -2905,17 +2905,19 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
     const { tty, name, pid } = await walkWithinBound($, await $.session.id())
     const role = roleOf(name)
     if (name === null || (role !== 'coordinator' && role !== 'orchestrator')) return { result: PANE_ROLES_ONLY, isError: true }
-    const shown = await paneShown($)
+    const there = await ownPane($)
     if (action === 'close') {
       // His word is kept even when the pane was already gone (his ✕ before it).
-      if (shown) await closeShown($, pane, name)
+      if (there) await closeShown($, pane, name)
       else await keepPaneState($, name!, false)
-      return { result: shown ? 'Supervision pane closed.' : 'The supervision pane is not open.' }
+      return { result: there ? 'Supervision pane closed.' : 'The supervision pane is not open.' }
     }
-    if (shown) {
+    if (there && there.isPlaced !== false) {
       await takeShownPane($, pane, role, tty, pid, name)
       return { result: 'The supervision pane is already open.' }
     }
+    // A kept pane waiting undrawn is on no screen: closed, then opened again by his word, as the command does.
+    if (there) await closeShown($, pane, name)
     const placed = await openPane($, pane, role, tty, pid, name)
     if (placed && placed.isPlaced === false) return { result: `Supervision pane opened, not drawn yet: ${placed.reason ?? 'no reason given'}.` }
     return { result: 'Supervision pane opened.' }
