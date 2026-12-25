@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fixture } from './fixture.ts'
-import { lockHolder, lockPath, releaseHeld, withCoordinatorLock } from './lock.ts'
+import { lockHolder, lockPath, withCoordinatorLock } from './lock.ts'
 
 describe('the coordinator lock', () => {
   it('records its holder inside it while held, and is gone after', () => {
@@ -64,11 +64,11 @@ describe('the coordinator lock', () => {
     assert.throws(() => withCoordinatorLock(f.ctx, 'sleep', () => 1), { message: `cannot create the lock ${lockPath(f.state)}` })
   })
 
-  it('releases on a signal the locks this process holds', () => {
+  it('holds the ending signals before it takes the lock', () => {
     const f = fixture()
-    withCoordinatorLock(f.ctx, 'sleep', () => {
-      releaseHeld()
-      assert.equal(existsSync(lockPath(f.state)), false)
-    })
+    const seen: string[] = []
+    const ctx = { ...f.ctx, holdSignals: () => { seen.push(existsSync(lockPath(f.state)) ? 'held under the lock' : 'held before the lock') } }
+    withCoordinatorLock(ctx, 'sleep', () => { seen.push('work') })
+    assert.deepEqual(seen, ['held before the lock', 'work'])
   })
 })
