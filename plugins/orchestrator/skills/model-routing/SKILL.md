@@ -55,7 +55,7 @@ The floor `pick` lands on when no table names the class: the class's tier, throu
 | The final verification phase (spec conformity, norms over the full diff, E2E) | `final-verification` | `deep` | nobody |
 | A behaviour phase with the contract already fixed | `behaviour-phase` | `standard` | the test suite, then the review round |
 | A conversion phase (move, rename, extract) | `conversion-phase` | `standard` | « nothing observable changed »: the suite judges |
-| A corrective phase on a findings list | `corrective` | `standard` | the gate and a reader at its head: the diff, the decisive tests |
+| A corrective phase on a findings list | `corrective` | `standard` | the gate at its head: green CI, no second reading |
 | The fix of a defect | `defect` | `standard` | the test suite, then the review round |
 | A review collector, a comments worker | `review-collector`, `comments` | `standard` | its line, by you; a comments worker's tree too |
 | The review lenses, dispatched as the subagent type `orchestrator:lens` | `review-lens` | `standard` | the collector |

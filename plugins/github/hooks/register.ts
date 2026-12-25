@@ -1025,6 +1025,9 @@ async function earlierRecords($: Mod, gate: Gate, root: string): Promise<{ found
  * of a head of the same diff that does not parse may be that failure too: its kind is carried from no head.
  * A line on a fingerprint that cannot be taken asks nothing of anyone: the debug log's. The others go where `sink` says.
  */
+// The kind of a review's record.
+const REVIEWED: PrRecord['kind'] = 'review'
+
 async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () => Promise<Sink> = async () => 'transcript'): Promise<Carried[]> {
   await keepCount($, gate)
   // A tests record carries only to a stacked pull request: the bottom one reads no light CI.
@@ -1054,7 +1057,7 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
       .filter((file) => file.kinds.length > 0)
     if (latest.length > 0 || unreadable.length > 0) candidates.push({ head, latest, unreadable })
   }
-  if (!candidates.some((c) => c.latest.some(carries))) return withWaiver([])
+  if (!candidates.some((c) => c.latest.some((record) => carries(record) || record.kind === REVIEWED))) return withWaiver([])
   if (unread) {
     uncarried(unread, await sink())
     return withWaiver([])
@@ -1068,6 +1071,17 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
   }
   const newest = new Map<PrRecord['kind'], { record: PrRecord; from: string }>()
   const blocked = new Set<PrRecord['kind']>()
+  // The latest record of each kind at the earlier heads the pull request's commits have changed since. What follows a review
+  // is its correction, which needs green CI and no second reading (the operator's ruling, 2026-12-26): once one of them is a
+  // review, it stands at the head whatever it found, and so does a record of another kind that passed.
+  const before = new Map<PrRecord['kind'], { record: PrRecord; from: string }>()
+  const past = (latest: PrRecord[], from: string): void => {
+    for (const record of latest) {
+      const held = before.get(record.kind)
+      // At the same time, the record that carries nothing wins.
+      if (!held || record.at > held.record.at || (record.at === held.record.at && !carries(record))) before.set(record.kind, { record, from })
+    }
+  }
   for (const { head, latest, unreadable } of candidates) {
     const unreadKinds = wanted.filter((kind) => unreadable.some((file) => file.kinds.includes(kind)))
     // A head with no merge of the base is told by its commits (then of the same count); one with a merge, or
@@ -1082,7 +1096,20 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
     try {
       const kept = await keptOf($, await fingerprintPath($, gate.repo, gate.pr, head))
       if (!kept) throw new Error('the pull request was never read at that head, its commit count is not known')
-      if (current.fingerprint && kept.commits !== current.commits) continue
+      if (current.fingerprint && kept.commits !== current.commits) {
+        // Other commits. A review that failed there stands only once the diff has changed: a merge of the base corrects nothing.
+        const failed = latest.some((record) => record.kind === REVIEWED && !carries(record))
+        if (failed) {
+          earlier = await headFingerprint($, gate.repo, gate.pr, head, kept.commits, true)
+          current = current.diff ? current : await headFingerprint($, gate.repo, gate.pr, gate.head, current.commits, true)
+          if (earlier.diff === current.diff) {
+            blocked.add(REVIEWED)
+            continue
+          }
+        }
+        past(latest, head)
+        continue
+      }
       earlier = await headFingerprint($, gate.repo, gate.pr, head, kept.commits, !current.fingerprint)
       if (current.fingerprint && earlier.fingerprint) same = earlier.fingerprint === current.fingerprint
     } catch (err: unknown) {
@@ -1099,7 +1126,10 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
       }
       same = earlier.diff !== undefined && earlier.diff === current.diff
     }
-    if (!same) continue
+    if (!same) {
+      past(latest, head)
+      continue
+    }
     if (unreadKinds.length > 0) {
       for (const kind of unreadKinds) blocked.add(kind)
       const files = unreadable.map((file) => head.slice(0, 7) + "'s record " + file.name + ' does not parse').join(', ')
@@ -1111,9 +1141,14 @@ async function carriedRecords($: Mod, gate: Gate, files: RecordFile[], sink: () 
       if (!before || record.at > before.at || (record.at === before.at && !carries(record))) newest.set(record.kind, { record, from: head })
     }
   }
-  return withWaiver(wanted.flatMap((kind) => {
+  return withWaiver(wanted.flatMap((kind): Carried[] => {
     const kept = newest.get(kind)
-    return kept && carries(kept.record) && !blocked.has(kind) ? [{ kind, from: kept.from }] : []
+    if (kept && carries(kept.record) && !blocked.has(kind)) return [{ kind, from: kept.from }]
+    // No newer record of the same diff: what was recorded before the correction stands.
+    const stood = before.get(kind)
+    if (!before.has(REVIEWED) || !stood || blocked.has(kind) || (kept && kept.record.at >= stood.record.at)) return []
+    if (kind === REVIEWED) return [{ kind, from: stood.from, corrected: stood.record.result }]
+    return carries(stood.record) ? [{ kind, from: stood.from }] : []
   }))
 }
 
