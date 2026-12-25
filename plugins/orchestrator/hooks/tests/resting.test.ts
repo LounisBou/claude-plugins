@@ -1269,6 +1269,47 @@ test('a session launched by an auditor ends itself at its ten minutes though the
 })
 
 /*
+ * The review of that change, 2026-12-25: « a session sits on the tty » was read from the rows kept, and a listing that
+ * failed keeps every row with a pid, the dead ones too, while a row with no pid is kept an hour on its age alone. A dead
+ * row left on the tty the successor was just given let the guard go, towards the close. Mutation: `alive !== null` or
+ * `row.pid &&` removed from liveRows: the session ends itself, or is closed.
+ */
+test('a session whose chain was just handed over is held though a row not proved live is left on the successor\'s tty', async () => {
+  // The succession under way, and a row left on the tty its chain moved under.
+  const handedWith = (left: object, since: number = NOW - REST_MS) => {
+    const made = resting(world(), 's-mine', '502', 'Work: mine', since)
+    made.written.set(`${DATA}/chains/ttys050.jsonl`, NOW)
+    made.files.set(`${DATA}/chains/ttys050.jsonl`, made.files.get(`${DATA}/chains/ttys001.jsonl`)!)
+    made.files.delete(`${DATA}/chains/ttys001.jsonl`)
+    made.files.set(`${DATA}/store/sessions/s-gone`, JSON.stringify({ role: 'worker', name: 'Work: gone', repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: new Date(NOW).toISOString(), tty: '/dev/ttys050', ...left }))
+    return made
+  }
+  // The listing that fails: every row is kept, none is proved.
+  const unlisted = (made: ReturnType<typeof world>) => {
+    const run = made.dollar.process.run
+    made.dollar.process.run = async (argv: readonly string[], opts?: never) => (argv[0] === 'ps' && argv[1] === '-A' ? { exitCode: 1, stdout: '', stderr: 'denied' } : run(argv, opts))
+    return made
+  }
+  // A dead row with its pid, the listing failed.
+  expect((await ownRest(unlisted(handedWith({ pid: '999' })).dollar, [], NOW)).kind).toBe('kept')
+  // A row with no pid, written less than an hour ago.
+  expect((await ownRest(handedWith({}).dollar, [], NOW)).kind).toBe('kept')
+  // The reading of a supervising session, past the close bound, the listing failed.
+  const net = unlisted(handedWith({ pid: '999' }, NOW - CLOSE_MS))
+  net.dollar.session.id = async () => 's-me'
+  await restingTick(net.dollar, NOW)
+  expect(net.closed()).not.toContain('/dev/ttys002')
+  // A session proved there, whatever its role, is no successor still to come: nobody holds the worker.
+  const sat = handedWith({ pid: '999', role: 'auditor', name: 'Audit: billing' })
+  const run = sat.dollar.process.run
+  sat.dollar.process.run = async (argv: readonly string[], opts?: never) => {
+    const out = await run(argv, opts)
+    return argv[0] === 'ps' && argv[1] === '-A' ? { ...out, stdout: `${String(out.stdout)}\n999 S+ ttys050` } : out
+  }
+  expect((await ownRest(sat.dollar, [], NOW)).kind).toBe('ends')
+})
+
+/*
  * The same rests, read: a row written when its session's walk did not finish holds the pid of the host's record and no
  * tty, and the process listing the reading has just made names the tty of that pid. Mutation: `ttyListed` taken out of
  * liveRows: the session is not listed, ends nothing and is closed by nobody.
@@ -1330,6 +1371,12 @@ test('a session its own reading keeps open says why in the log, once a reason', 
   files.set(`${DATA}/round/q1.json`, JSON.stringify({ ...asked, status: 'answered', answer: { text: 'A', at: '2026-12-02T10:45:00.000Z' } }))
   await timers.at(-1)!()
   expect([commands, kept().length]).toEqual([['exit'], 2])
+  // A turn's end starts another rest: a reason said in the one before is said in this one.
+  await hooksOn(hooks, 'classic.Stop').at(-1)!.handler(dollar, { background_tasks: [{ command: 'gh pr checks 7 --watch', status: 'running' }], session_crons: [] }, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(dollar, {}, async () => undefined)
+  await timers.at(-1)!()
+  expect(kept()).toHaveLength(3)
+  expect(kept()[2]).toContain('session s-mine at rest is kept open, read again every 10 min: still running at its last stop: gh pr checks 7 --watch')
   // What the reading says of the rests seen: a stop not known, a row no walk gave a pid or a tty, a chain handed over.
   expect(await ownRest(resting(world(), 's-mine', '502', 'Work: mine').dollar, null, NOW)).toEqual({ kind: 'kept', why: 'what its last stop left running is not known' })
   const bare = resting(world(), 's-mine', '502', 'Work: mine')

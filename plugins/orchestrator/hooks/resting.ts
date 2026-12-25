@@ -76,8 +76,10 @@ async function chainsOf($: Reads): Promise<{ name: string; mtimeMs: number; text
 }
 
 // The store's rows of the live sessions, by session id, read here and never through readSessions: that read takes a row
-// it cannot read for an empty one, and an orchestrator left out would make its sessions look held by nobody.
-async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> {
+// it cannot read for an empty one, and an orchestrator left out would make its sessions look held by nobody. `sat` is
+// given the ttys a session is proved to sit on: a row whose pid the listing shows running. A listing that failed keeps
+// every row and proves none, and a row with no pid is kept on its age alone.
+async function liveRows($: Reads, now: number, sat?: Set<string>): Promise<[string, SessionRow][]> {
   const dir = `${await storeOf($)}/sessions`
   const rows: [string, SessionRow][] = []
   for (const entry of await entriesOf($, dir)) {
@@ -87,7 +89,9 @@ async function liveRows($: Reads, now: number): Promise<[string, SessionRow][]> 
   }
   const argv = livePidsArgv(rows.map(([, row]) => String(row.pid ?? '')))
   const alive = argv ? livePids(await $.process.run(argv, { timeoutMs: 5000, cwd: CHILD_CWD }).catch(() => null)) : null
-  return rows.filter(([, row]) => !isStale(row, now, alive)).map(([session, row]) => [session, row.tty ? row : { ...row, ...ttyListed(alive, row.pid) }])
+  const live = rows.filter(([, row]) => !isStale(row, now, alive)).map(([session, row]): [string, SessionRow] => [session, row.tty ? row : { ...row, ...ttyListed(alive, row.pid) }])
+  if (alive !== null) for (const [, row] of live) if (row.pid && row.tty) sat?.add(row.tty)
+  return live
 }
 
 // The tty of a row that holds none: its pid's on the listing. A row written when its session's walk did not finish
@@ -159,7 +163,8 @@ export function restSince(row: Pick<SessionRow, 'busy' | 'updated_at'>, hostSinc
  * the rows or the chains cannot be read whole.
  */
 export async function restingSessions($: Reads, now: number, idleMs: number = REST_MS, dated = false, left?: Map<string, string>): Promise<Resting[]> {
-  const rows = await liveRows($, now)
+  const sat = new Set<string>()
+  const rows = await liveRows($, now, sat)
   const chains = await chainsOf($)
   const resident = new Set(chains.flatMap(chain => parseChain(chain.text).filter(entry => entry.resident).map(entry => entry.tty)))
   const orchestrators = new Map<string, { session: string; name: string; at: string }>()
@@ -172,7 +177,6 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
   const asking = await withOperator($, now)
   // `spawn --successor` moves a chain before its successor's row is written (ledger.ts handedChain, the same bound).
   const written = chains.filter(chain => now - chain.mtimeMs < HANDED_MS)
-  const sat = new Set(rows.flatMap(([, row]) => (row.tty ? [row.tty] : [])))
   const found: Resting[] = []
   for (const [session, row] of rows) {
     // Why this one is left out, for the reading that asked.
@@ -202,8 +206,9 @@ export async function restingSessions($: Reads, now: number, idleMs: number = RE
     }
     const owner = chainOwnerTty(chains, row.tty, tty => orchestrators.has(tty))
     const held = row.role === null ? launcher : (owner === null ? undefined : orchestrators.get(owner)) ?? launcher
-    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged. A chain a live
-    // session sits on is no successor's still to come: an auditor's launches write its chain, and it holds nothing.
+    // Named by a chain just written whose orchestrator has no row yet: held, so nothing of it is judged. A chain a
+    // session is proved to sit on is no successor's still to come: an auditor's launches write its chain, and it holds
+    // nothing. A row not proved live (the listing failed, a row with no pid) proves no session there, and it stays held.
     if (held === undefined && chainOwnerTty(written, row.tty, tty => !sat.has(tty)) !== null) { out('a chain just written names it, for a successor whose row is not written yet'); continue }
     // `relayed_at` null: a later turn end is not yet sent (supervision.ts), and no delivery is read until it is.
     const delivery = wait?.delivered_head && wait.relayed_at !== null ? { head: wait.delivered_head, unanswered: wait.unanswered ?? null } : null

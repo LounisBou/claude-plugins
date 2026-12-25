@@ -1144,6 +1144,9 @@ test("a row written when its walk did not finish takes the pid of the host's rec
   expect((await run(JSON.stringify({ ...orch('Orch: alpha'), updated_at: '2026-11-30T10:00:00.000Z' }) + '\n'))?.pid).toBe('777')
   // Two records that no start orders: neither is taken for the session's process.
   expect((await run(null, {}))?.pid).toBeUndefined()
+  // A row that holds its pid and no name takes the name alone.
+  const unnamed = await run(JSON.stringify({ ...orch('Orch: alpha'), role: null, name: null, pid: '501', updated_at: '2026-11-30T10:00:00.000Z' }) + '\n')
+  expect([unnamed?.name, unnamed?.pid]).toEqual(['Review: gnss-engine', '501'])
   // A pid the row holds is its walk's, and stays.
   expect((await run(JSON.stringify({ ...orch('Orch: alpha'), pid: '501', updated_at: '2026-11-30T10:00:00.000Z' }) + '\n'))?.pid).toBe('501')
 })
