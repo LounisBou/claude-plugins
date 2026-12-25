@@ -562,7 +562,13 @@ test('a session with work in flight is not moved, and a « Stay » on the exit e
   const dollar: World = {
     ...fx.dollar,
     clock: { ...fx.dollar.clock, sleep: () => new Promise<void>(done => { ranOn = done }) },
-    process: { run: async (argv: readonly string[], opts?: ProcessRunInit) => { launched.push(argv); return fx.dollar.process.run(argv, opts) } },
+    process: {
+      run: async (argv: readonly string[], opts?: ProcessRunInit) => {
+        launched.push(argv)
+        // The close of the new home server fails: nothing says it closed.
+        return argv[1] === 'home-release' ? { exitCode: 1, stdout: '', stderr: 'no such server\n' } : fx.dollar.process.run(argv, opts)
+      },
+    },
   }
   const tasks = [{ id: 'b1', type: 'shell', status: 'running', command: 'npm run dev' }]
   await handlers['classic.Stop'](dollar, { background_tasks: tasks, session_crons: [] }, pass)
@@ -584,6 +590,9 @@ test('a session with work in flight is not moved, and a « Stay » on the exit e
   expect(fx.processes.length).toBe(1)
   expect(fx.toasts.length).toBe(2)
   expect(launched.map(argv => argv.slice(1))).toContainEqual(['home-release', '--abandon', 'orch-S1'])
+  const said = [...launched.map(argv => argv.join(' ')), ...fx.toasts]
+  expect(said.some(text => text.includes('the home server orch-S1 could not be closed: no such server'))).toBe(true)
+  expect(said.filter(text => /is closed/.test(text))).toEqual([])
   expect(await handlers['prompt.submit'](dollar, typed, pass)).toBe(typed)
 })
 
