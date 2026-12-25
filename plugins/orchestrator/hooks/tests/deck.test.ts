@@ -569,6 +569,32 @@ test('the read books the session\'s own transcript and its subagents\', into its
   expect(deck.usage_totals.day.tokens.input).toBe(1100)
 })
 
+test('a session of no role, or an auditor, in a named tab reads its usage as the deck lists it: its row, the deck and the totals carry it', async () => {
+  for (const [id, over] of [['s-free', { role: null, name: 'Port statistics' }], ['s-audit', { role: 'auditor', name: 'Audit: belt' }]] as const) {
+    const { fx, mine, ownRow } = solo(id)
+    fx.files.set(`${STORE}/sessions/${id}`, JSON.stringify(row({ ...over, pid: '502', tty: '/dev/ttys013', updated_at: new Date().toISOString() })) + '\n')
+    fx.files.set(`${PROJECT}/${id}.jsonl`, said('m1', 100))
+    fx.files.set(`${PROJECT}/${id}/subagents/agent-1.jsonl`, said('m2', 1000))
+    await refreshUsage(fx.dollar)
+    expect(ownRow().usage.day.tokens.input).toBe(1100)
+    expect(mine().usage.day.tokens.input).toBe(1100)
+    expect(JSON.parse(fx.files.get(DECK)!).usage_totals.day.tokens.input).toBe(1100)
+  }
+})
+
+test('a session of no role the deck does not list, with no name or no tab, reads nothing: no transcript, no prices, no row written', async () => {
+  for (const [id, over] of [['s-bare', { name: null, tty: null }], ['s-untabbed', { name: 'No tab', tty: null }], ['s-unnamed', { name: null, tty: '/dev/ttys015' }]] as const) {
+    const { fx, ownRow } = solo(id)
+    fx.files.set(`${STORE}/sessions/${id}`, JSON.stringify(row({ role: null, pid: '502', ...over, updated_at: new Date().toISOString() })) + '\n')
+    fx.files.set(`${PROJECT}/${id}.jsonl`, said('m1', 100))
+    await refreshUsage(fx.dollar)
+    expect(fx.reads).toEqual([])
+    expect(fx.touched.filter(p => p.startsWith(`${HOME}/.claude/projects`) || p.endsWith('/prices.json'))).toEqual([])
+    expect(fx.renames).toEqual([])
+    expect(ownRow().usage).toBeUndefined()
+  }
+})
+
 test('the read writes the usage into the row through one rename, no temporary file left', async () => {
   const { fx, ownRow } = solo('s-u9')
   fx.files.set(`${PROJECT}/s-u9.jsonl`, said('m1', 100))
