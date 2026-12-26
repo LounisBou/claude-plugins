@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orchForm, parseSessionName } from '../../../core/names.ts'
 import { isAgent } from '../../../hooks/row-owner.ts'
+import { openTodos, todoItems, todoPath } from '../../../hooks/todo-format.ts'
 import { sessionOrchestration } from '../../../core/session-orchestration.ts'
 import { recordsRegistryPath } from '../../../core/orchestration.ts'
 import { configDir, setting, type Env } from '../../../core/paths.ts'
@@ -1230,6 +1231,11 @@ function summary(ctx: Context, args: readonly string[]): void {
     return
   }
   for (const line of onlyOpen ? open.map(row => openLine(row)) : summaryLines(rows)) say(ctx, line)
+  // The operator's requests are kept in the owner's own list, which nobody else reads once that session has ended.
+  const owner = orchForm(firstLineOf(ctx.ownerFile))
+  if (!onlyOpen || owner === '' || owner === sessionOrchestration(ctx.deps.env)) return
+  const asked = openTodos(todoItems(readText(todoPath(stateRoot(ctx.deps.env), owner)) ?? '')).length
+  if (asked > 0) warn(ctx, `${asked} open request(s) of the operator are in the list of ${owner}: once it runs no more, the session that takes up its work takes them, \`todo\` take with from "${owner}"`)
 }
 
 async function goals(ctx: Context, args: readonly string[]): Promise<void> {
