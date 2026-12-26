@@ -83,7 +83,7 @@ mkdir -p "$SANDBOX/repo"
   && echo "scratch" > README.md && git add -A && git commit -q -m "Set up the scratch repository" )
 REC="$SANDBOX/dispatch.jsonl"
 bash "$RECORD" goals "$REC" init --spec none >/dev/null
-id=$(bash "$RECORD" open "$REC" --class probe --tier "$tier" --label "e2e")
+id=$(bash "$RECORD" open "$REC" --done 'the probe is read' --class probe --tier "$tier" --label "e2e")
 check "the dispatch is recorded before it happens" "1" "$id"
 # The documented placeholder reference: the brief must name exactly one address, and the
 # probe session is never messaged, so a real one would be a lie the lint could not see.

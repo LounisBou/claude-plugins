@@ -111,7 +111,7 @@ One row per dispatch in the project's build state: class, pair (or tier), rounds
 
 ```
 dispatch-record.sh open <record> --class <c> --model <alias> --effort <level> [--explore] --label "<what> <repo>#<n>" --goal <G> --done "<what is true when it is finished>"   # prints the row id
-dispatch-record.sh open <record> --class <c> --tier <t> --label <what>   # a tier row, when no pair is chosen
+dispatch-record.sh open <record> --class <c> --tier <t> --label <what> --done "<…>"   # a tier row, with no pair
 dispatch-record.sh round <record> <id>                                  # manual only
 dispatch-record.sh review <record> <id> --head <sha> [--norms tool|none]  # and what it read
 dispatch-record.sh fixed <record> <id> --head <sha>                     # the correction round, verified

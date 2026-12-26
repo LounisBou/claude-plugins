@@ -80,7 +80,7 @@ test('phase: the brief is printed from the row, the plan and the spec goals.md n
   const brief = readFileSync(path, 'utf8')
   assert.ok(brief.startsWith('# app — Phase 2: the routes\n'))
   assert.ok(!/^Mode:/m.test(brief), 'no mode line')
-  for (const part of ['Row: 2 API: routes — note: reuse the router\n', `Spec: \`${w.spec}\`\n`, `Plan: \`${w.plan}\` — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.\n`, `Checkout: \`${w.worktree}\``,
+  for (const part of ['Row: 2 API: routes — note: reuse the router — finished when: its pull request is merged\n', `Spec: \`${w.spec}\`\n`, `Plan: \`${w.plan}\` — its scope, non-goals, files, contracts, tests and definition of done are yours, nothing beyond.\n`, `Checkout: \`${w.worktree}\``,
     'Branch: `feat/routes`, from `origin/main`, which stood at abc123def456', 'Tier: standard\n', `Orchestrator: \`${ORCH}\``, `Report: ${join(w.briefs, 'report-routes.md')}\n`])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!brief.includes('Scope from the orchestrator'))
@@ -117,7 +117,7 @@ test('phase without --plan: a reported defect is dispatched on its row alone, wi
   assert.equal(w.run(...args), 0)
   const brief = readFileSync(join(w.briefs, 'fix.md'), 'utf8')
   assert.ok(brief.startsWith('# app — API: routes\n'))
-  for (const part of ['Row: 2 API: routes — note: reuse the router\n', 'Spec: none\n',
+  for (const part of ['Row: 2 API: routes — note: reuse the router — finished when: its pull request is merged\n', 'Spec: none\n',
     'Plan: none — the row is your whole scope: the defect it names, its fix and the one test that fails without the fix. No other test, message, rename or refactor.\n', 'Read the row, the repository\'s own instructions'])
     assert.ok(brief.includes(part), `the brief holds ${part}`)
   assert.ok(!/\{\{[A-Z_]+\}\}/.test(brief))
@@ -326,7 +326,9 @@ test('the tier reads the row: its tier, else its model and effort, else the host
   // The row's definition of done, as its opening wrote it, follows the row in the brief.
   assert.equal(finishOf({ goal: 'G2', done: 'the import reads the file' }), ' — goal: G2 — finished when: the import reads the file')
   assert.equal(finishOf({ done: 'the import reads the file' }), ' — finished when: the import reads the file')
-  assert.equal(finishOf({}), '')
+  // A row opened before the sentence was required has the end of its class.
+  assert.equal(finishOf({ class: 'defect' }), ' — finished when: its pull request is merged')
+  assert.equal(finishOf({ class: 'measure', goal: 'G1' }), ' — goal: G1 — finished when: its reading is reported')
 })
 
 test('audit: the brief is his words and the practical facts, with no mission of its own; the report is dated today', () => {

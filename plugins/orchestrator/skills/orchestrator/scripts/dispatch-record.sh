@@ -1,7 +1,7 @@
 #!/bin/bash
 # dispatch-record.sh - one row per dispatch, and the signal the routing rule needs.
 #
-#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore] [--from <owner/name>#<n>|none] [--seen "<what was seen, where, when>"] [--goal <G>] [--done "<what is true when it is finished>"]
+#   dispatch-record.sh open    <record> --class <c> (--tier <deep|standard|light> | --model <alias> [--effort <level>]) [--label <text>] [--blocker <b>] [--cascade] [--explore] [--from <owner/name>#<n>|none] [--seen "<what was seen, where, when>"] [--goal <G>] --done "<what is true when it is finished>"
 #   dispatch-record.sh seen    <record> <id> "<what was seen, where, when, or the operator's dated words>"   (a finding becomes a defect)
 #   dispatch-record.sh finish  <record> <id> [--goal <G>|none] [--done "<what is true when it is finished>"]
 #   dispatch-record.sh round   <record> <id>
@@ -69,10 +69,13 @@
 # as class `finding` and says so. A finding calls no worker and holds no wait; the module names the open ones once
 # (« Constats de lecture non lancés »), for one question to the operator. `seen` makes it a defect: what was seen in
 # service, at a trial or by a red test, or his dated words that order the fix; his refusal closes it.
-# A row's definition of done is written at its opening: `--goal`, the goals.md goal it serves, and `--done`, one sentence
-# of what is true when it is finished. Neither is required: a row with no goal counts outside the goals, and `open` says
-# what the row lacks. `finish` gives or changes them on an open row; the phase brief carries both, and `close` says the
-# criterion again. Once every goal is met or ruled out, the module names the open rows outside them for the operator's ruling.
+# A row's definition of done is written at its opening: `--done`, one sentence of what is true when it is finished,
+# and `--goal`, the goals.md goal it serves. No row opens without its sentence (the operator, 2026-12-26: « on ne
+# laisse pas de ligne sans fin »); one with no goal opens, counts outside the goals, and `open` says so. `finish`
+# gives or changes them on an open row; the phase brief carries both, and `close` says the sentence again. A row
+# opened before the sentence was required has the end of its class (core's `rowEnd`): a reading is reported, any
+# other work is merged. Once every goal is met or ruled out, the module names the open rows outside them for the
+# operator's ruling.
 # A deferred row carries its revisit date as its blocker, `until <ISO UTC time> — <reason>`: `defer` refuses a row
 # without one (a defect with no agent gets it from `defer --until "until <ISO UTC time> — <reason>"`), and `blocker` leaves a deferred row its date. When the date comes, the takeover reads the row
 # DEFERRED DUE and the « Sujets différés » line puts it to the operator, relaunched or dropped.

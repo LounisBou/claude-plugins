@@ -746,6 +746,8 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
   if (fault !== undefined) die(ctx, `open: ${fault}`)
   // The spec's goals are written before the first dispatch, or done is measured against the plan alone.
   if (!isFile(ctx.goalsFile)) die(ctx, `open: no goals.md beside ${ctx.record}: write the spec's goals first, dispatch-record.sh goals ${ctx.record} init --spec <path>|none`)
+  // No row is left without an end (the operator, 2026-12-26): its sentence is written by who opens it.
+  if (done === '') die(ctx, 'open: --done is required: one sentence of what is true when the row is finished, --done "<…>"')
   const goal = last(found, '--goal').trim() === '' ? '' : goalOf(ctx, 'open', last(found, '--goal').trim())
   const unplanned = (await ctx.deps.run([...ctx.deps.goals, 'unplanned', ctx.goalsFile])).stdout.split('\n').filter(g => g !== '')
   for (const goal of unplanned) warn(ctx, `${goal} is in no phase and not ruled out: plan it or put it to the operator`)
@@ -764,7 +766,7 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
       if (from !== undefined) row['from'] = from
       if (seen !== '') row['seen'] = seen
       if (goal !== '') row['goal'] = goal
-      if (done !== '') row['done'] = done
+      row['done'] = done
       if (spend !== undefined) row['spend'] = spend
       Object.assign(row, openWait(row, ctx.deps.now().getTime()))
       return `${content}${content === '' || content.endsWith('\n') ? '' : '\n'}${JSON.stringify(row)}\n`
@@ -778,12 +780,9 @@ async function open(ctx: Context, args: readonly string[]): Promise<void> {
     warn(ctx, `row ${id} is a finding, not a ${asked}: nothing says it was seen to happen, so it calls no worker and the operator rules on it. Seen in service, at a trial or by a red test, or ordered by him: dispatch-record.sh seen ${ctx.record} ${id} "<what was seen, where, when, or his dated words>" (or open with --seen)`)
     return
   }
-  // Nothing is refused: a row with no goal counts outside the goals, one with no criterion has no stated end.
-  // A goals.md that lists no goal has none to name.
-  const unnamed = goal === '' && goalIds(ctx).length > 0
-  const lacks = [unnamed ? 'no goal of goals.md (it counts outside the goals)' : '', done === '' ? 'no end criterion' : ''].filter(Boolean)
-  if (lacks.length > 0) {
-    warn(ctx, `row ${id} names ${lacks.join(' and ')}: dispatch-record.sh finish ${ctx.record} ${id}${unnamed ? ' --goal <G>' : ''}${done === '' ? ' --done "<what is true when it is finished>"' : ''} (or open with them)`)
+  // A row with no goal is not refused: it counts outside the goals. A goals.md that lists no goal has none to name.
+  if (goal === '' && goalIds(ctx).length > 0) {
+    warn(ctx, `row ${id} names no goal of goals.md (it counts outside the goals): dispatch-record.sh finish ${ctx.record} ${id} --goal <G> (or open with it)`)
   }
   noteStep(ctx, 'open', String(id), 'implement', 'start')
 }
