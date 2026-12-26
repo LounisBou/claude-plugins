@@ -50,9 +50,10 @@ KEY = re.compile(r"[^\x00-\x1f\x7f]{1,300}")
 TTY = re.compile(r"/dev/ttys\d+")
 PANE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*:@\d+(\.%\d+)")
 PASTED = re.compile(r"\[Pasted text #\d+[^\]]*\]")  # a long paste, in the CLI's box
-BOX = "❯\xa0"  # the CLI's box; a menu's « ❯ » has a plain space
-# The box on the screen and no menu, for tmux itself to tell: a question that comes up between a look and Enter would take it.
-ASKS_NOTHING = "#{&&:#{C/r:^%s},#{?#{C/r:^ *❯ [0-9]},0,1}}" % BOX
+# The CLI's box, which a menu takes the place of: the « ❯ » of a menu, or of a message already sent, has a plain space.
+# tmux and iTerm2 tell it themselves as Enter is pressed: a question that comes up after a look would take that Enter.
+BOX = "❯\xa0"
+BOX_SHOWS = "#{C/r:^%s}" % BOX
 REFUSED = "refused"
 CONTROLS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
@@ -278,7 +279,7 @@ class Pane:
 
     def enter(self):
         """Presses Enter where the box still shows, in one command: False when it no longer did."""
-        done = self.run(["-S", self.server, "if-shell", "-F", "-t", self.pane, ASKS_NOTHING,
+        done = self.run(["-S", self.server, "if-shell", "-F", "-t", self.pane, BOX_SHOWS,
                          "send-keys -t %s Enter" % self.pane, "display-message -p " + REFUSED])
         return done is None or done.stdout.decode("utf-8", "replace").strip() != REFUSED
 
@@ -311,10 +312,10 @@ class Tab:
                         'return "done"' % applescript(text)) is not None
 
     def enter(self):
-        """The same, in one script."""
+        """The same, in one script. The signs are compared by their codes: AppleScript takes one space for another."""
         said = self.ask('set shown to (contents of s) as text\n'
-                       'if shown does not contain %s or shown contains "❯ 1." then return "%s"\n'
-                       'tell s to write text (character id 13) newline no\nreturn "done"' % (applescript(BOX), REFUSED))
+                       'if (id of shown) does not contain {%s} then return "%s"\n'
+                       'tell s to write text (character id 13) newline no\nreturn "done"' % (", ".join(str(ord(sign)) for sign in BOX), REFUSED))
         return said is None or said.strip() != REFUSED
 
 
