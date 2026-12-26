@@ -326,7 +326,7 @@ test('the tool is registered loaded, not deferred, with flat fields', async () =
   expect(registrations).toHaveLength(1)
   expect(registrations[0]?.name).toBe(TODO_TOOL)
   expect(registrations[0]?.isDeferred).toBe(false)
-  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline', 'fast', 'him'])
+  expect(Object.keys(fieldsOf(registrations[0]?.inputSchema?.['properties']) ?? {})).toEqual(['action', 'words', 'said_at', 'to', 'from', 'label', 'images', 'id', 'outcome', 'row', 'agent', 'waits_on', 'why', 'until', 'deadline', 'fast', 'him'])
   expect(registrations[0]?.inputSchema?.['required']).toEqual(['action'])
 })
 
@@ -857,6 +857,23 @@ test('the reading of a session of no role is armed at its turn end and wakes it 
   expect(keeper.prompts).toEqual([])
 })
 
+
+// Seen 2026-12-26: 85 open requests on three machines were in the lists of sessions that ran no more, read by nobody.
+test('the open requests of a session that runs no more are taken by the one that takes its work up, whatever its role', async () => {
+  const { dollar, files } = world({ me: ['none', 'TorrentMate'] })
+  files.set(`${MODULE}/store/sessions/s-me`, row('', 'TorrentMate').replace('"role":""', '"role":null'))
+  const item = (id: number, words: string, state = 'open') => JSON.stringify({ v: 1, id, opened: SAID, label: words, state, verdict: '', words, said_at: SAID, from: 'Orch: movies' })
+  files.set(`${LISTS}/Orch: movies.jsonl`, `${item(1, 'closed one', 'closed')}\n${item(2, 'sort the films')}\n`)
+  files.set(`${LISTS}/TorrentMate.jsonl`, `${item(1, 'its own')}\n`)
+  // A session that runs keeps its list.
+  files.set(`${MODULE}/store/sessions/s-orch`, row('orchestrator', 'Orch: movies'))
+  expect(await callTodo(dollar, { action: 'take', from: 'Orch: movies' }, NOW)).toEqual({ result: 'Orch: movies runs here and keeps its list: write to it.', isError: true })
+  files.delete(`${MODULE}/store/sessions/s-orch`)
+  expect(await callTodo(dollar, { action: 'take', from: 'Orch: movies [a1b2]' }, NOW)).toEqual({ result: '1 open to-do of Orch: movies taken into your list: read them with todo list.' })
+  expect(todoItems(files.get(`${LISTS}/TorrentMate.jsonl`)!).map(one => [one.id, one.words])).toEqual([[1, 'its own'], [2, 'sort the films']])
+  // Taken once; no name, its own name: refused.
+  for (const from of ['Orch: movies', '', 'TorrentMate']) expect((await callTodo(dollar, { action: 'take', from }, NOW)).isError).toBe(true)
+})
 
 /*
  * Seen 2026-12-26: a session renamed read its list as empty, its open request left under the former name. Mutation: the
