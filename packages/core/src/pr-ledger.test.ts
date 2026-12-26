@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   agentsOf, archiveOf, carriesReady, everyAgentOf, isLedgerMarked, ledgerLineOf, ledgerLines, LEDGER_EARLIER_KEPT, LEDGER_VERSION, parseLedgerLine, parsePrRef, prKey,
-  blockerFallen, defectRowsLine, findingRows, findingRowsLine, finishedBuildLine, outsideGoalRows, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
+  blockerFallen, defectRowsLine, findingRows, findingRowsLine, finishedBuildLine, outsideGoalRows, rowEnd, heldByDate, isDefectClass, prStatesOf, isFreshWait, readyRows, unstaffedDefects, readyRowsLine, statusText, subjectOf, atWord, unattended, unattendedLine, unattendedPaneLines, unattendedParts, UNATTENDED_AFTER_MS, waitsOnOperator, untilOf, withArchived, withLine, withoutEarlier, withoutLines, type LedgerLine,
 } from './pr-ledger.ts'
 
 const AT = '2026-11-14T10:00:00Z'
@@ -228,6 +228,9 @@ describe('an unattended pull request', () => {
       assert.equal(finishedBuildLine({ met: 3, total: 3, left: 0 }, []), null)
       assert.equal(finishedBuildLine({ met: 2, total: 3, left: 0 }, outside),
         "Chantier terminé : buts 2/3 atteints. Lignes hors but encore ouvertes, à faire trancher par l'opérateur en une question : rename a helper (ligne 13) ; a goal of spaces (ligne 16)")
+      // A row's end: its own sentence, else the end of its class.
+      assert.deepEqual([rowEnd({ done: ' the csv has a header ' }), rowEnd({ class: 'fix', done: '' }), rowEnd({ class: 'investigation' })],
+        ['the csv has a header', 'its pull request is merged', 'its reading is reported'])
       // Past five, the rest is counted.
       const many = outsideGoalRows({ texts: [[21, 22, 23, 24, 25, 26, 27].map(id => rowText({ id, label: `W${id}: work ${id}` })).join('')] })
       assert.match(finishedBuildLine({ met: 1, total: 1, left: 0 }, many) ?? '', /work 25 \(ligne 25\) ; et 2 autre\(s\)$/)

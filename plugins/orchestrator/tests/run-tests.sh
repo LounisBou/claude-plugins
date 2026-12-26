@@ -790,13 +790,13 @@ R="$WORK/dispatch.jsonl"
 # A build with no spec still writes its goals file, empty: `open` refuses without one.
 bash "$REC" goals "$R" init --spec none >/dev/null
 
-id1=$(bash "$REC" open "$R" --class behaviour-phase --tier standard --label "phase 1")
+id1=$(bash "$REC" open "$R" --done 'it is over' --class behaviour-phase --tier standard --label "phase 1")
 check "open prints the row id" "1" "$id1"
 # Three entries: the goals' and the open's dispatch events, and the open's step.
 check "the record's audit trail goes to the suite's journal, never to a configuration directory" "3|no" \
   "$(ls "$ORCHESTRATOR_JOURNAL_DIR" | wc -l | tr -d ' ')|$(JH="$WORK/journal-home"; JR="$WORK/journal-rec.jsonl"
     HOME="$JH" CLAUDE_CONFIG_DIR= bash "$REC" goals "$JR" init --spec none >/dev/null 2>&1
-    HOME="$JH" CLAUDE_CONFIG_DIR= bash "$REC" open "$JR" --class corrective --tier light >/dev/null 2>&1
+    HOME="$JH" CLAUDE_CONFIG_DIR= bash "$REC" open "$JR" --done 'it is over' --class corrective --tier light >/dev/null 2>&1
     [ "$(wc -l < "$JR" | tr -d ' ')" = 1 ] && [ ! -e "$JH/.claude/orchestrator/journal" ] && echo no || echo yes)"
 check "the row is one line of json" "1" "$(wc -l < "$R" | tr -d ' ')"
 check "the row carries what was asked" "behaviour-phase|standard|phase 1|0|open" \
@@ -810,7 +810,7 @@ bash "$REC" close "$R" "$id1" --verdict approved >/dev/null
 check "closing records the verdict and the state" "approved|closed" "$(jq -r 'select(.id==1)|[.verdict,.state]|join("|")' "$R")"
 check "closing does not add a row" "1" "$(wc -l < "$R" | tr -d ' ')"
 
-id2=$(bash "$REC" open "$R" --class conversion-phase --tier light)
+id2=$(bash "$REC" open "$R" --done 'it is over' --class conversion-phase --tier light)
 check "the second row gets the next id" "2" "$id2"
 bash "$REC" close "$R" "$id2" --verdict approved >/dev/null
 check "a dispatch closed without a round reads as one round" "1" "$(bash "$REC" summary "$R" | grep -c 'class=conversion-phase tier=light dispatches=1 closed=1 rounds_avg=0')"
@@ -819,7 +819,7 @@ check "a dispatch closed without a round reads as one round" "1" "$(bash "$REC" 
 # round is a drop that did not pay, and the summary says so rather than leaving it to be
 # noticed. Two dispatches of the same class, both needing two rounds.
 for i in 1 2; do
-  n=$(bash "$REC" open "$R" --class corrective --tier light)
+  n=$(bash "$REC" open "$R" --done 'it is over' --class corrective --tier light)
   bash "$REC" round "$R" "$n" >/dev/null; bash "$REC" round "$R" "$n" >/dev/null
   bash "$REC" close "$R" "$n" --verdict approved >/dev/null
 done
@@ -836,8 +836,8 @@ check "a row naming the class n-bis, its former name, reads as corrective" "1|1|
 # The open rows are work, not history: `summary` lists them, so a successor reading the
 # record sees what was deferred and never dispatched.
 RO="$WORK/open-rows.jsonl"
-bash "$REC" open "$RO" --class behaviour-phase --tier standard --label "plan after the round" >/dev/null
-bash "$REC" open "$RO" --class corrective --tier light --label "second" >/dev/null
+bash "$REC" open "$RO" --done 'it is over' --class behaviour-phase --tier standard --label "plan after the round" >/dev/null
+bash "$REC" open "$RO" --done 'it is over' --class corrective --tier light --label "second" >/dev/null
 bash "$REC" close "$RO" 2 --verdict ruled-out >/dev/null
 check "summary lists the open rows with their id and label, and only them" "open=1 label=plan after the round" \
   "$(bash "$REC" summary "$RO" | grep '^open=')"
@@ -886,7 +886,7 @@ rec_with() {  # <session id> <args...>, run from the record's directory with a r
   local sid="$1"; shift
   ( cd "$RD" && CLAUDE_CODE_SESSION_ID="$sid" ORCHESTRATOR_STATE_DIR="$RS" bash "$REC" "$@" 2>/dev/null )
 }
-rec_with s-open open dispatch.jsonl --class corrective --tier light --label l >/dev/null
+rec_with s-open open dispatch.jsonl --done 'it is over' --class corrective --tier light --label l >/dev/null
 RDREAL="$(cd "$RD" && pwd -P)"
 check "open registers the record by its absolute path" "$RDREAL/dispatch.jsonl" "$(cat "$RS/records/s-open" 2>/dev/null)"
 rec_with s-round round dispatch.jsonl 1
@@ -901,7 +901,7 @@ for sid in s-round s-review s-fixed s-ready s-escaped s-close; do
 done
 rec_with s-open summary dispatch.jsonl >/dev/null; rec_with s-open round dispatch.jsonl 1; ( cd "$RD" && CLAUDE_CODE_SESSION_ID=s-open ORCHESTRATOR_STATE_DIR="$RS" bash "$REC" summary "$RR" >/dev/null )
 check "a record is registered once, whichever way its path is spelled" "1" "$(grep -c . "$RS/records/s-open")"
-rec_with s-open open "$WORK/second.jsonl" --class corrective --tier light >/dev/null
+rec_with s-open open "$WORK/second.jsonl" --done 'it is over' --class corrective --tier light >/dev/null
 check "a second record is added on its own line" "2" "$(grep -c . "$RS/records/s-open")"
 RS2="$WORK/rec-state-none"
 ( cd "$RD" && env -u CLAUDE_CODE_SESSION_ID ORCHESTRATOR_STATE_DIR="$RS2" bash "$REC" summary dispatch.jsonl >/dev/null 2>&1 )
@@ -971,14 +971,14 @@ check "a goals file that cannot be read exits 2" "2" "$(bash "$REC" goals "$WORK
 # phase carries — the « after the build » deferral, said at every dispatch.
 GO="$WORK/goals-open/d.jsonl"; mkdir -p "$WORK/goals-open"
 check "open refuses with no goals.md and names the init line" "1|1" \
-  "$(bash "$REC" open "$GO" --class x --tier light >/dev/null 2>&1; echo $?)|$(bash "$REC" open "$GO" --class x --tier light 2>&1 | grep -c "dispatch-record.sh goals $GO init --spec <path>|none")"
+  "$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light >/dev/null 2>&1; echo $?)|$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light 2>&1 | grep -c "dispatch-record.sh goals $GO init --spec <path>|none")"
 bash "$REC" goals "$GO" init --spec none >/dev/null
-check "after init --spec none, open passes" "1" "$(bash "$REC" open "$GO" --class x --tier light 2>/dev/null)"
+check "after init --spec none, open passes" "1" "$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light 2>/dev/null)"
 bash "$REC" goals "$GO" init --spec "$GSPEC" --aim "$GAIM" --replace >/dev/null
 bash "$REC" goals "$GO" plan G1 --phase "Phase 1" >/dev/null
 for g in G2 G3 G5; do bash "$REC" goals "$GO" plan "$g" --phase "Phase 2" >/dev/null; done
 check "open warns on a goal in no phase, and prints the goals line naming it in no phase" "1|0|1" \
-  "$(bash "$REC" open "$GO" --class x --tier light 2>&1 >/dev/null | grep -c 'WARNING: G4 is in no phase and not ruled out: plan it or put it to the operator')|$(bash "$REC" open "$GO" --class x --tier light 2>&1 >/dev/null | grep -c 'G1 is in no phase')|$(bash "$REC" open "$GO" --class x --tier light 2>&1 >/dev/null | grep -c '(G4, no phase) ;')"
+  "$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light 2>&1 >/dev/null | grep -c 'WARNING: G4 is in no phase and not ruled out: plan it or put it to the operator')|$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light 2>&1 >/dev/null | grep -c 'G1 is in no phase')|$(bash "$REC" open "$GO" --done 'it is over' --class x --tier light 2>&1 >/dev/null | grep -c '(G4, no phase) ;')"
 check "status prints the aim, the table and the goals line" "aim: $GAIM|goals met=0/5 ruled_out=0 open: The unit of choice is a **pair** \`<alias>/<effort>\`: a… (G1, plan: Phase 1) ; Every dispatch's cost is **measured** and attached to its… (G2, plan: Phase 2) ; **Offline calibration**: a bench replays merged pull… (G3, plan: Phase 2) ; **Generalisation**: per-project tables fold into one global… (G4, no phase) ; **Online refinement**: the record corrects the table build… (G5, plan: Phase 2)" \
   "$(bash "$REC" goals "$GO" status | head -1)|$(bash "$REC" goals "$GO" status | tail -1)"
 
@@ -999,9 +999,9 @@ for sub in "plan G1 --phase P1" "met G1 --evidence $GSPEC" "rule-out G2 --ruling
 done
 check "reopen puts the goal back open, its ruling cleared" "yes" "$(grep -q '^| G2 | open | .* |  |  |$' "$GRD/goals.md" && echo yes || echo no)"
 
-# A record belongs to one orchestration. The first write names it in `<record>.owner`, as the
+# A record has one owner. The first write of an orchestration names it in `<record>.owner`, as the
 # host's record of the session names the orchestration (its name, no reference); a write from
-# another orchestration is refused, a read is free and registers nothing.
+# any other session is accepted and leaves it, a read is free and registers nothing.
 OW="$WORK/owner-build"; OWR="$OW/dispatch.jsonl"; OWCFG="$WORK/owner-cfg"; OWST="$WORK/owner-state"
 mkdir -p "$OW" "$OWCFG/sessions" "$OWST"
 host_session() {  # <pid> <session id> <name>
@@ -1019,35 +1019,21 @@ bash "$REC" goals "$OWR" init --spec none >/dev/null
 check "a session's read of an unowned record claims nothing" "no" \
   "$(as_session o-alpha summary "$OWR" >/dev/null 2>&1; as_session o-alpha goals "$OWR" status >/dev/null 2>&1; [ -e "$OWR.owner" ] && echo yes || echo no)"
 check "the first write names the record's owner: the orchestration's name" "1|Orch: alpha" \
-  "$(as_session o-alpha open "$OWR" --class x --tier light --label mine 2>/dev/null)|$(cat "$OWR.owner" 2>/dev/null)"
+  "$(as_session o-alpha open "$OWR" --done 'it is over' --class x --tier light --label mine 2>/dev/null)|$(cat "$OWR.owner" 2>/dev/null)"
 check "a read from another orchestration is free and registers nothing" "0|yes|no" \
   "$(as_session o-beta summary "$OWR" >/dev/null 2>&1; echo $?)|$(as_session o-beta summary "$OWR" 2>/dev/null | grep -q '^open=1 label=mine' && echo yes || echo no)|$([ -e "$OWST/records/o-beta" ] && echo yes || echo no)"
 check "goals status and check from another orchestration are free and register nothing" "0|0|no" \
   "$(as_session o-beta goals "$OWR" status >/dev/null 2>&1; echo $?)|$(as_session o-beta goals "$OWR" check >/dev/null 2>&1; echo $?)|$([ -e "$OWST/records/o-beta" ] && echo yes || echo no)"
-OWBEFORE="$(cksum < "$OWR")|$(cksum < "$OWR.owner")|$(cksum < "$OW/goals.md")"
-OWREFUSED=""
-for sub in "open $OWR --class x --tier light" "round $OWR 1" "review $OWR 1 --head abcdef1234 --norms none" \
-  "fixed $OWR 1 --head abcdef1234" "surface $OWR 1 --none" "audit $OWR 1 --head abcdef1234 --images 1" \
-  "ready $OWR 1 --head abcdef1234" "close $OWR 1 --verdict v" \
-  "defer $OWR 1 --ruling r-2026-11-03" "undefer $OWR 1" "escaped $OWR 1" "cost $OWR 1 --session x" \
-  "goals $OWR init --spec none --replace" "goals $OWR plan G1 --phase P" "goals $OWR met G1 --evidence e" \
-  "goals $OWR rule-out G1 --ruling r" "goals $OWR defer G1 --ruling r-2026-11-03" "goals $OWR reopen G1"; do
-  # shellcheck disable=SC2086
-  out=$(as_session o-beta $sub 2>&1 >/dev/null); code=$?
-  case "$out" in *"$OWR"*"Orch: alpha"*) named=named ;; *) named=unnamed ;; esac
-  OWREFUSED="$OWREFUSED ${sub%% *}:$code:$named"
-done
-check "every write from another orchestration is refused, naming the record and its owner" \
-  " open:1:named round:1:named review:1:named fixed:1:named surface:1:named audit:1:named ready:1:named close:1:named defer:1:named undefer:1:named escaped:1:named cost:1:named goals:1:named goals:1:named goals:1:named goals:1:named goals:1:named goals:1:named" \
-  "$OWREFUSED"
-check "a refused write leaves the record, its owner and its goals as they were, and registers nothing" "yes|no|Orch: alpha" \
-  "$([ "$OWBEFORE" = "$(cksum < "$OWR")|$(cksum < "$OWR.owner")|$(cksum < "$OW/goals.md")" ] && echo yes || echo no)|$([ -e "$OWST/records/o-beta" ] && echo yes || echo no)|$(cat "$OWR.owner")"
+# Any session that takes up the project's work writes its rows: another orchestration, a worker, a session
+# the host kept no record of. The owner stays the one whose gate answers for them, and nothing is registered.
+check "a write from another orchestration, or from a session of none, is accepted" "0|0|0|taken up" \
+  "$(as_session o-beta note "$OWR" 1 'first' >/dev/null 2>&1; echo $?)|$(as_session o-agent note "$OWR" 1 'second' >/dev/null 2>&1; echo $?)|$(as_session o-unknown note "$OWR" 1 'taken up' >/dev/null 2>&1; echo $?)|$(jq -r 'select(.id==1)|.note' "$OWR")"
+check "such a write leaves the record's owner as it was, and registers nothing under its writer" "Orch: alpha|no|no" \
+  "$(cat "$OWR.owner")|$([ -e "$OWST/records/o-beta" ] && echo yes || echo no)|$([ -e "$OWST/records/o-agent" ] && echo yes || echo no)"
 check "the owner's successor (same name, new session) writes" "yes" \
   "$(as_session o-alpha-next round "$OWR" 1 >/dev/null 2>&1 && jq -r 'select(.id==1)|.rounds' "$OWR" | grep -qx 1 && echo yes || echo no)"
 check "the owner's own write is accepted and the owner file is unchanged" "0|Orch: alpha" \
   "$(as_session o-alpha close "$OWR" 1 --verdict ok >/dev/null 2>&1; echo $?)|$(cat "$OWR.owner")"
-check "a session whose orchestration cannot be told is refused on an owned record" "1|1" \
-  "$(as_session o-agent round "$OWR" 1 >/dev/null 2>&1; echo $?)|$(as_session o-unknown round "$OWR" 1 >/dev/null 2>&1; echo $?)"
 check "a shell outside any session writes an owned record, as the operator's own" "0" \
   "$(env -u CLAUDE_CODE_SESSION_ID ORCHESTRATOR_STATE_DIR="$OWST" bash "$REC" escaped "$OWR" 1 >/dev/null 2>&1; echo $?)"
 check "an owner file is one line, the name alone" "1|Orch: alpha" "$(wc -l < "$OWR.owner" | tr -d ' ')|$(cat "$OWR.owner")"
@@ -1064,7 +1050,7 @@ host_session 108 o-alpha-check "Orch: alpha"
 as_session o-alpha-check goals "$OWR" check >/dev/null 2>&1
 check "a goals check by the owner registers the record alone" "$OWREAL" "$(cat "$OWST/records/o-alpha-check" 2>/dev/null)"
 OWU="$OW/unowned/dispatch.jsonl"; mkdir -p "$OW/unowned"
-bash "$REC" goals "$OWU" init --spec none >/dev/null; bash "$REC" open "$OWU" --class x --tier light >/dev/null
+bash "$REC" goals "$OWU" init --spec none >/dev/null; bash "$REC" open "$OWU" --done 'it is over' --class x --tier light >/dev/null
 as_session o-alpha-third summary "$OWU" >/dev/null 2>&1
 check "a read of a record with no owner registers nothing" "1" "$(grep -c . "$OWST/records/o-alpha-third" 2>/dev/null)"
 as_session o-beta summary "$OWR" --open >/dev/null 2>&1; as_session o-agent summary "$OWR" >/dev/null 2>&1
@@ -1074,11 +1060,11 @@ check "a read by another orchestration, or by a session that is no orchestration
 # A record with no owner yet, every existing one: reads are free, the first write claims it.
 OWL="$OW/legacy/dispatch.jsonl"; mkdir -p "$OW/legacy"
 bash "$REC" goals "$OWL" init --spec none >/dev/null
-bash "$REC" open "$OWL" --class x --tier light --label old >/dev/null
+bash "$REC" open "$OWL" --done 'it is over' --class x --tier light --label old >/dev/null
 check "a legacy record stays unowned for a read, a session with no name and a failed write" "no|no|no" \
   "$(as_session o-beta summary "$OWL" >/dev/null 2>&1; [ -e "$OWL.owner" ] && echo yes || echo no)|$(as_session o-agent round "$OWL" 1 >/dev/null 2>&1; [ -e "$OWL.owner" ] && echo yes || echo no)|$(as_session o-beta close "$OWL" 99 --verdict v >/dev/null 2>&1; [ -e "$OWL.owner" ] && echo yes || echo no)"
-check "a legacy record's first write claims it for the writer; the other is then refused" "0|Orch: beta|1" \
-  "$(as_session o-beta round "$OWL" 1 >/dev/null 2>&1; echo $?)|$(cat "$OWL.owner" 2>/dev/null)|$(as_session o-alpha round "$OWL" 1 >/dev/null 2>&1; echo $?)"
+check "a legacy record's first write claims it for the writer; the other's write is then made and leaves it" "0|Orch: beta|0|Orch: beta" \
+  "$(as_session o-beta round "$OWL" 1 >/dev/null 2>&1; echo $?)|$(cat "$OWL.owner" 2>/dev/null)|$(as_session o-alpha round "$OWL" 1 >/dev/null 2>&1; echo $?)|$(cat "$OWL.owner" 2>/dev/null)"
 OWG="$OW/goalsfirst/dispatch.jsonl"
 as_session o-alpha goals "$OWG" init --spec none >/dev/null 2>&1
 check "goals init, before any row, claims the record" "Orch: alpha" "$(cat "$OWG.owner" 2>/dev/null)"
@@ -1088,29 +1074,29 @@ as_session o-colon goals "$OWQ" init --spec none >/dev/null 2>&1
 check "an owner is written in the house shape, « Orch: <subject> », whichever way the name is spelled" "Orch: gamma" "$(cat "$OWQ.owner" 2>/dev/null)"
 # An owner file written before the change carries the former shape: the same orchestration.
 OWF="$OW/former/dispatch.jsonl"; mkdir -p "$OW/former"
-bash "$REC" goals "$OWF" init --spec none >/dev/null; bash "$REC" open "$OWF" --class x --tier light >/dev/null
+bash "$REC" goals "$OWF" init --spec none >/dev/null; bash "$REC" open "$OWF" --done 'it is over' --class x --tier light >/dev/null
 printf 'Orch : beta\n' > "$OWF.owner"
-check "an owner file reading « Orch : beta », the former shape, is the orchestration « Orch: beta »" "0|1" \
-  "$(as_session o-beta round "$OWF" 1 >/dev/null 2>&1; echo $?)|$(as_session o-alpha round "$OWF" 1 >/dev/null 2>&1; echo $?)"
+check "an owner file reading « Orch : beta », the former shape, is the orchestration « Orch: beta »: its write registers the record, another's does not" "0|1|0|0" \
+  "$(as_session o-beta round "$OWF" 1 >/dev/null 2>&1; echo $?)|$(grep -c 'former/dispatch.jsonl' "$OWST/records/o-beta" 2>/dev/null)|$(as_session o-alpha round "$OWF" 1 >/dev/null 2>&1; echo $?)|$(grep -c 'former/dispatch.jsonl' "$OWST/records/o-alpha" 2>/dev/null || true)"
 
-# Two first writers at once: the claim is made before the write, so one wins and the other is
-# refused with its write not made, never both through.
+# Two first writers at once: the claim is made before the write, so one claim stands; both
+# writes are made, the record's lock taking them one after the other.
 OWRACE=""
 for n in 1 2 3 4 5 6 7 8; do
   OWC="$OW/race$n/dispatch.jsonl"; mkdir -p "$OW/race$n"
-  bash "$REC" goals "$OWC" init --spec none >/dev/null; bash "$REC" open "$OWC" --class x --tier light >/dev/null
+  bash "$REC" goals "$OWC" init --spec none >/dev/null; bash "$REC" open "$OWC" --done 'it is over' --class x --tier light >/dev/null
   as_session o-alpha round "$OWC" 1 >/dev/null 2>&1 & pa=$!
   as_session o-beta round "$OWC" 1 >/dev/null 2>&1 & pb=$!
   wait "$pa"; ca=$?; wait "$pb"; cb=$?
-  OWRACE="$OWRACE $(( ca + cb )):$(jq -r 'select(.id==1)|.rounds' "$OWC")"
+  OWRACE="$OWRACE $(( ca + cb )):$(jq -r 'select(.id==1)|.rounds' "$OWC"):$(grep -c '^Orch: \(alpha\|beta\)$' "$OWC.owner")"
 done
-check "two first writers at once: one is refused, and only the winner's write is made" \
-  " 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1" "$OWRACE"
+check "two first writers at once: both writes are made, and one claim stands" \
+  " 0:2:1 0:2:1 0:2:1 0:2:1 0:2:1 0:2:1 0:2:1 0:2:1" "$OWRACE"
 # An empty owner file names nobody: it is read as absent and the first write claims it.
 OWE="$OW/emptyowner/dispatch.jsonl"; mkdir -p "$OW/emptyowner"
-bash "$REC" goals "$OWE" init --spec none >/dev/null; bash "$REC" open "$OWE" --class x --tier light >/dev/null
+bash "$REC" goals "$OWE" init --spec none >/dev/null; bash "$REC" open "$OWE" --done 'it is over' --class x --tier light >/dev/null
 : > "$OWE.owner"
-check "an empty owner file is read as absent: the first write claims the record" "0|Orch: beta|1" \
+check "an empty owner file is read as absent: the first write claims the record, and another's is made" "0|Orch: beta|0" \
   "$(as_session o-beta round "$OWE" 1 >/dev/null 2>&1; echo $?)|$(cat "$OWE.owner" 2>/dev/null)|$(as_session o-alpha round "$OWE" 1 >/dev/null 2>&1; echo $?)"
 
 # Two host records for one session id: the newest (`updatedAt`) names the orchestration, whichever
@@ -1133,8 +1119,8 @@ check "a reference set off by two spaces leaves no trailing space in the owner, 
 # `waiting: deferred — <n> items` once nothing else is open.
 DD="$WORK/deferred-build"; DR="$DD/dispatch.jsonl"; DG="$DD/goals.md"
 bash "$REC" goals "$DR" init --spec none --goal "first goal" --goal "second goal" --goal "third goal" >/dev/null
-d1=$(bash "$REC" open "$DR" --class investigation --tier light --label "the mini-tech row" --blocker "until 2026-11-28T08:00:00Z — on mini-tech")
-d2=$(bash "$REC" open "$DR" --class x --tier light --label "the live row")
+d1=$(bash "$REC" open "$DR" --done 'it is over' --class investigation --tier light --label "the mini-tech row" --blocker "until 2026-11-28T08:00:00Z — on mini-tech")
+d2=$(bash "$REC" open "$DR" --done 'it is over' --class x --tier light --label "the live row")
 check_status "defer a row without --ruling dies" 1 bash "$REC" defer "$DR" "$d1"
 check_status "defer a row with no revisit date dies" 1 bash "$REC" defer "$DR" "$d2" --ruling "later"
 check_status "a deferred row keeps its revisit date as its blocker" 1 bash -c "bash '$REC' defer '$DR' '$d1' --ruling later >/dev/null && bash '$REC' blocker '$DR' '$d1' none"
@@ -1165,20 +1151,20 @@ check "reopen and undefer lift a deferral" "open|null|G1|goals met=1/3 ruled_out
 # A cascade starts one tier BELOW the table's row, on classes where a failed attempt is
 # cheap to detect and cheap to throw away. Marking the row is what makes the bet payable:
 # without it, a cascade that failed looks exactly like a row that needed two rounds.
-c1=$(bash "$REC" open "$R" --class review-lens --tier light --cascade)
+c1=$(bash "$REC" open "$R" --done 'it is over' --class review-lens --tier light --cascade)
 check "a cascade row is marked" "true" "$(jq -r --argjson i "$c1" 'select(.id==$i)|.cascade' "$R")"
 bash "$REC" close "$R" "$c1" --verdict approved >/dev/null
 check "a cascade that closed in one round is reported as paid" "1" \
   "$(bash "$REC" summary "$R" | grep -c '^cascade=review-lens at light: 1 of 1 paid')"
 
-c2=$(bash "$REC" open "$R" --class review-lens --tier light --cascade)
+c2=$(bash "$REC" open "$R" --done 'it is over' --class review-lens --tier light --cascade)
 bash "$REC" round "$R" "$c2" >/dev/null
 bash "$REC" close "$R" "$c2" --verdict escalated >/dev/null
 check "a cascade that cost a round is not counted as paid" "1" \
   "$(bash "$REC" summary "$R" | grep -c '^cascade=review-lens at light: 1 of 2 paid')"
 check "a cascade below half raises the stop signal" "0" \
   "$(bash "$REC" summary "$R" | grep -c 'stop cascading')"
-c3=$(bash "$REC" open "$R" --class review-lens --tier light --cascade)
+c3=$(bash "$REC" open "$R" --done 'it is over' --class review-lens --tier light --cascade)
 bash "$REC" round "$R" "$c3" >/dev/null
 bash "$REC" close "$R" "$c3" --verdict escalated >/dev/null
 check "a cascade paying less than half says to stop" "1" \
@@ -1189,7 +1175,7 @@ check "a class with no cascade row gets no cascade line" "0" \
 # What a review MISSED is the number the published work says to watch: strong judges keep
 # false positives low and false negatives moderate to high — they let defects through. An
 # approval that a later round contradicts is the only evidence of that available here.
-e1=$(bash "$REC" open "$R" --class behaviour-phase --tier standard)
+e1=$(bash "$REC" open "$R" --done 'it is over' --class behaviour-phase --tier standard)
 bash "$REC" close "$R" "$e1" --verdict approved >/dev/null
 check "no escape, no line" "0" "$(bash "$REC" summary "$R" | grep -c '^escapes=behaviour-phase')"
 bash "$REC" escaped "$R" "$e1" >/dev/null
@@ -1201,15 +1187,15 @@ check "one escape arms the second reader" "1" "$(bash "$REC" summary "$R" | grep
 check_status "an escape on an unknown row is an error" 1 bash "$REC" escaped "$R" 99
 
 check_status "an unknown row id is an error" 1 bash "$REC" round "$R" 99
-check_status "an unknown tier is refused at open" 1 bash "$REC" open "$R" --class x --tier cheapest
-check_status "open without a class is an error" 1 bash "$REC" open "$R" --tier deep
+check_status "an unknown tier is refused at open" 1 bash "$REC" open "$R" --done 'it is over' --class x --tier cheapest
+check_status "open without a class is an error" 1 bash "$REC" open "$R" --done 'it is over' --tier deep
 check_status "a summary of nothing is not an error" 0 bash "$REC" summary "$WORK/absent.jsonl"
 
 # The record. `review` records what a round actually read, and `fixed` the correction the orchestrator
 # verified. Whether a pull request is ready at its head is the github ready gate's: `ready` reads the
 # surface and the screenshots' audit only, whatever the heads and whatever the row's reviews.
 G="$WORK/gate.jsonl"
-g1=$(bash "$REC" open "$G" --class behaviour-phase --tier standard --label "gate")
+g1=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "gate")
 check_status "ready refuses a row that does not say whether it changes a frontend surface" 1 bash "$REC" ready "$G" "$g1" --head aaa1111
 check "and names the subcommand that records it" "1" \
   "$(bash "$REC" ready "$G" "$g1" --head aaa1111 2>&1 | grep -c 'ready: row 1 does not say whether its pull request changes a frontend surface: record it with `surface`')"
@@ -1241,7 +1227,7 @@ check_status "a project shipping no norms tool still passes the gate" 0 bash "$R
 # be refused for how it was spelled. Either side may abbreviate the other, from seven
 # characters up; anything shorter identifies nothing, and no git call is made to check.
 full=0123456789abcdef0123456789abcdef01234567
-g2=$(bash "$REC" open "$G" --class behaviour-phase --tier standard --label "abbreviated")
+g2=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "abbreviated")
 bash "$REC" surface "$G" "$g2" --none >/dev/null
 bash "$REC" review "$G" "$g2" --head 0123456 --norms tool >/dev/null
 check_status "a short recorded head accepts the full head of the same commit" 0 bash "$REC" ready "$G" "$g2" --head "$full"
@@ -1257,7 +1243,7 @@ check "and says nothing of its length" "0" "$(bash "$REC" ready "$G" "$g2" 2>&1 
 # orchestrator verified. `fixed` no longer refuses a row with no review, or a second
 # correction round: it warns and records anyway, the way a project's own method may still
 # forbid either.
-g3=$(bash "$REC" open "$G" --class behaviour-phase --tier standard --label "one fix")
+g3=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "one fix")
 bash "$REC" surface "$G" "$g3" --none >/dev/null
 fout=$(bash "$REC" fixed "$G" "$g3" --head ddd4444 2>&1); fcode=$?
 check "fixed warns, it does not refuse, a row no review has touched" "0" "$fcode"
@@ -1325,7 +1311,7 @@ printf 'Adds the alert pop-up avatar.\n\n**Related PRs:** none\n' > "$SURFACE_BO
 printf 'Adds the avatar.\n\n![pop-up](https://github.com/user-attachments/assets/abc)\n' > "$SURFACE_BODIES/12"
 printf 'Adds the avatar.\n\n<img width="600" alt="pop-up" src="https://github.com/user-attachments/assets/def" />\n' > "$SURFACE_BODIES/13"
 srec() { env PATH="$SB:$PATH" bash "$REC" "$@"; }
-s1=$(srec open "$S" --class behaviour-phase --tier standard --label "ui")
+s1=$(srec open "$S" --done 'it is over' --class behaviour-phase --tier standard --label "ui")
 srec review "$S" "$s1" --head aaa1111 --norms tool >/dev/null
 srec surface "$S" "$s1" --ui acme/front#11 >/dev/null
 check "surface records the kind and the pull request" "ui|acme/front#11" \
@@ -1350,7 +1336,7 @@ check "and says the screenshots are unverified" "1" \
 srec surface "$S" "$s1" --minor "a label wording, nothing moves on screen" >/dev/null
 check "a minor ruling passes and prints its reason for the operator" "1" \
   "$(srec ready "$S" "$s1" --head bbb2222 2>/dev/null | grep -c 'frontend change ruled minor: a label wording, nothing moves on screen - tell the operator this reason with the ready')"
-s2=$(srec open "$S" --class behaviour-phase --tier standard --label "no review yet")
+s2=$(srec open "$S" --done 'it is over' --class behaviour-phase --tier standard --label "no review yet")
 srec surface "$S" "$s2" --ui acme/front#11 >/dev/null
 check_status "a row with no review does not let a frontend pull request with no image by" 1 srec ready "$S" "$s2" --head aaa1111
 check_status "surface without a kind is an error" 1 bash "$REC" surface "$S" "$s1"
@@ -1366,7 +1352,7 @@ check_status "surface on an unknown option is an error" 1 bash "$REC" surface "$
 # not held to it.
 printf 'Before and after.\n\n![before](https://github.com/user-attachments/assets/b1)\n![after](https://github.com/user-attachments/assets/a1)\n' > "$SURFACE_BODIES/14"
 A="$WORK/audit.jsonl"
-a1=$(srec open "$A" --class behaviour-phase --tier standard --label "audit")
+a1=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "audit")
 srec surface "$A" "$a1" --ui acme/front#14 >/dev/null
 srec review "$A" "$a1" --head aaa1111 --norms tool >/dev/null
 check_status "ready refuses a --ui row with no audit recorded" 1 srec ready "$A" "$a1" --head aaa1111
@@ -1407,7 +1393,7 @@ check "and names both heads" "1" \
   "$(srec ready "$A" "$a1" --head ccc3333 2>&1 | grep -c 'ready: the images on acme/front#14 were audited at bbb2222abcdef, head is ccc3333: audit them again at the head in front of you')"
 srec audit "$A" "$a1" --head ccc3333 --images 2 >/dev/null
 check_status "an audit at the new head passes" 0 srec ready "$A" "$a1" --head ccc3333
-a2=$(srec open "$A" --class behaviour-phase --tier standard --label "audit, no review")
+a2=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "audit, no review")
 srec surface "$A" "$a2" --ui acme/front#14 >/dev/null
 check_status "a row with no review does not let a --ui row with no audit by" 1 srec ready "$A" "$a2" --head ddd4444
 srec audit "$A" "$a2" --head eee5555 --images 2 >/dev/null
@@ -1416,7 +1402,7 @@ srec audit "$A" "$a2" --head ddd4444 --images 2 --defect "reset button on its ow
 check_status "with no review, a defect is still refused" 1 srec ready "$A" "$a2" --head ddd4444
 srec audit "$A" "$a2" --head ddd4444 --images 2 >/dev/null
 check_status "with no review, a clean audit at the head in front passes: the review is the gate's" 0 srec ready "$A" "$a2" --head ddd4444
-a3=$(srec open "$A" --class behaviour-phase --tier standard --label "minor")
+a3=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "minor")
 srec review "$A" "$a3" --head aaa1111 --norms tool >/dev/null
 srec surface "$A" "$a3" --minor "a label wording" >/dev/null
 check_status "a --minor row needs no audit" 0 srec ready "$A" "$a3" --head aaa1111
@@ -1434,7 +1420,7 @@ printf 'Four images.\n\n%s\n```html\n<img src=x onerror="alert(1)">\n![fake](htt
 printf 'One image.\n\n![a](https://github.com/user-attachments/assets/a)\n\nA span ``with a ` and <img src=x>`` and `<img src=y>`, then <img src="z" /> for real.\n' > "$SURFACE_BODIES/17"
 printf 'One image.\n\n![a](https://github.com/user-attachments/assets/a)\n\nAn unclosed ` backtick and <img src="z" /> for real.\n\n```\n<img src=never-closed>\n' > "$SURFACE_BODIES/18"
 C="$WORK/code.jsonl"
-c1=$(srec open "$C" --class behaviour-phase --tier standard --label "inline code")
+c1=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "inline code")
 srec surface "$C" "$c1" --ui acme/front#15 >/dev/null
 srec review "$C" "$c1" --head aaa1111 --norms tool >/dev/null
 srec audit "$C" "$c1" --head aaa1111 --images 4 >/dev/null
@@ -1455,7 +1441,7 @@ check "an unclosed backtick is literal and an unclosed fence runs to the end" "1
   "$(srec ready "$C" "$c1" --head aaa1111 2>&1 | grep -c 'ready: the audit covers 1 image(s), the description of acme/front#18 carries 2: audit every image')"
 # An escaped backtick opens no code span: the <img it escapes is an image, and it counts.
 printf 'The escaped \\`<img src=x>\\` renders as an image.\n' > "$SURFACE_BODIES/19"
-e1=$(srec open "$C" --class behaviour-phase --tier standard --label "escaped backtick")
+e1=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "escaped backtick")
 srec surface "$C" "$e1" --ui acme/front#19 >/dev/null
 srec review "$C" "$e1" --head aaa1111 --norms tool >/dev/null
 srec audit "$C" "$e1" --head aaa1111 --images 1 >/dev/null
@@ -1465,7 +1451,7 @@ check "and the ready line counts one" "1" \
 # A fence closes only on a run at least as long as its opener: a 3-backtick line does not
 # close a 4-backtick fence, and the <img inside it stays code.
 printf '````\n```\n<img src=inside>\n````\n<img src=after>\n\n```\n<img src=in2>\n```\n' > "$SURFACE_BODIES/21"
-e3=$(srec open "$C" --class behaviour-phase --tier standard --label "fence closes on its own length")
+e3=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "fence closes on its own length")
 srec surface "$C" "$e3" --ui acme/front#21 >/dev/null
 srec review "$C" "$e3" --head aaa1111 --norms tool >/dev/null
 srec audit "$C" "$e3" --head aaa1111 --images 1 >/dev/null
@@ -1474,7 +1460,7 @@ check "and the ready line counts one there" "1" \
   "$(srec ready "$C" "$e3" --head aaa1111 2>/dev/null | grep -c '1 screenshot(s) on acme/front#21')"
 # A span closes only on a run of its own length: a longer run after a single backtick is text.
 printf 'A single `<img src=x>`` is text.\nTwo ``a ` <img src=z>`` is code.\n' > "$SURFACE_BODIES/20"
-e2=$(srec open "$C" --class behaviour-phase --tier standard --label "span closes on its own length")
+e2=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "span closes on its own length")
 srec surface "$C" "$e2" --ui acme/front#20 >/dev/null
 srec review "$C" "$e2" --head aaa1111 --norms tool >/dev/null
 srec audit "$C" "$e2" --head aaa1111 --images 1 >/dev/null
@@ -1494,7 +1480,7 @@ check "a refused audit leaves the last one in place" "ccc3333|2|0" \
 # gate reads the E2E record, and the operator no longer validates each pull request without one.
 E="$WORK/e2e/dispatch.jsonl"; mkdir -p "$WORK/e2e"
 bash "$REC" goals "$E" init --spec none >/dev/null
-e1=$(bash "$REC" open "$E" --class behaviour-phase --tier standard --label "e2e")
+e1=$(bash "$REC" open "$E" --done 'it is over' --class behaviour-phase --tier standard --label "e2e")
 bash "$REC" surface "$E" "$e1" --none >/dev/null
 bash "$REC" review "$E" "$e1" --head aaa1111 --norms tool >/dev/null
 check_status "ready passes a reviewed row with no E2E line and no waiver" 0 bash "$REC" ready "$E" "$e1" --head aaa1111
@@ -1525,7 +1511,7 @@ CSTATE="$WORK/cstate"; mkdir -p "$CSTATE/routing"
 cp "$ROOT/tests/fixtures/routing/prices.json" "$CSTATE/routing/prices.json"
 crec() { ORCHESTRATOR_STATE_DIR="$CSTATE" ORCHESTRATOR_PROJECTS_DIR="$ROOT/tests/fixtures/routing/projects" bash "$REC" "$@"; }
 PR="$WORK/pairs.jsonl"
-p1=$(crec open "$PR" --class behaviour-phase --model a-model --effort medium --label "p1")
+p1=$(crec open "$PR" --done 'it is over' --class behaviour-phase --model a-model --effort medium --label "p1")
 check "a pair row carries model and effort" "a-model|medium|false|0" \
   "$(jq -r 'select(.id==1)|[.model,.effort,.explore,.cost_usd]|map(tostring)|join("|")' "$PR")"
 crec cost "$PR" "$p1" --session s-1 >/dev/null
@@ -1537,13 +1523,13 @@ crec close "$PR" "$p1" --verdict approved >/dev/null
 check "summary prints the pair and its average cost" "1" \
   "$(crec summary "$PR" | grep -c '^class=behaviour-phase pair=a-model/medium dispatches=1 closed=1 rounds_avg=0 cost_avg=0.1701$')"
 # A pair row with no effort ran on the host's default: it says so rather than print a pair cut short.
-crec open "$WORK/pair-noeffort.jsonl" --class corrective --model b-model >/dev/null
+crec open "$WORK/pair-noeffort.jsonl" --done 'it is over' --class corrective --model b-model >/dev/null
 check "a pair row without an effort groups as the host's default" "1" \
   "$(crec summary "$WORK/pair-noeffort.jsonl" | grep -c '^class=corrective pair=b-model/default dispatches=1 closed=0 rounds_avg=0$')"
-check_status "open refuses an unknown effort" 1 crec open "$PR" --class x --model a-model --effort huge
-check_status "open wants a tier or a model" 1 crec open "$PR" --class x
-check_status "an effort without a model is refused" 1 crec open "$PR" --class x --tier light --effort low
-check_status "an exploration without a model is refused" 1 crec open "$PR" --class x --tier light --explore
+check_status "open refuses an unknown effort" 1 crec open "$PR" --done 'it is over' --class x --model a-model --effort huge
+check_status "open wants a tier or a model" 1 crec open "$PR" --done 'it is over' --class x
+check_status "an effort without a model is refused" 1 crec open "$PR" --done 'it is over' --class x --tier light --effort low
+check_status "an exploration without a model is refused" 1 crec open "$PR" --done 'it is over' --class x --tier light --explore
 check_status "cost wants a session" 1 crec cost "$PR" "$p1"
 check_status "cost of a session with no transcript is an error" 1 crec cost "$PR" "$p1" --session s-404
 # A transcript with no assistant usage is a refusal, and the row is left as it was.
@@ -1555,7 +1541,7 @@ check "and the row's sessions are unchanged" "$sessions_before" \
 # whose cost is whole: a partial figure would rank a pair cheaper than it is.
 # The incomplete row carries a positive partial cost (s-2 priced, s-3 not): the average
 # must drop it on cost_incomplete, not because its cost happens to be zero.
-p2=$(crec open "$PR" --class behaviour-phase --model a-model --effort medium)
+p2=$(crec open "$PR" --done 'it is over' --class behaviour-phase --model a-model --effort medium)
 crec cost "$PR" "$p2" --session s-2 >/dev/null
 crec cost "$PR" "$p2" --session s-3 >/dev/null 2>&1
 check "an unpriced session marks the row cost_incomplete, its priced one still counted" "true|s-2,s-3|0.028" \
@@ -1594,12 +1580,12 @@ crec close "$PR" "$p2" --verdict approved >/dev/null
 check "an incomplete cost stays out of the average" "1" \
   "$(crec summary "$PR" | grep -c '^class=behaviour-phase pair=a-model/medium dispatches=2 closed=2 rounds_avg=0 cost_avg=0.1701$')"
 # Exploration: a failed one freezes the class; three that close in one round promote the pair.
-e1=$(crec open "$PR" --class conversion-phase --model a-model --effort low --explore)
+e1=$(crec open "$PR" --done 'it is over' --class conversion-phase --model a-model --effort low --explore)
 crec round "$PR" "$e1" >/dev/null; crec round "$PR" "$e1" >/dev/null; crec close "$PR" "$e1" --verdict approved >/dev/null
 check "an exploration that cost a corrective round freezes its class" "1" "$(crec summary "$PR" | grep -c '^frozen=conversion-phase$')"
-for i in 1 2 3; do e=$(crec open "$PR" --class corrective --model a-model --effort low --explore); crec round "$PR" "$e" >/dev/null; crec close "$PR" "$e" --verdict approved >/dev/null; done
+for i in 1 2 3; do e=$(crec open "$PR" --done 'it is over' --class corrective --model a-model --effort low --explore); crec round "$PR" "$e" >/dev/null; crec close "$PR" "$e" --verdict approved >/dev/null; done
 check "three explorations closed in one round promote the pair" "1" "$(crec summary "$PR" | grep -c '^promote=corrective a-model/low$')"
-for i in 1 2 3; do e=$(crec open "$WORK/pair-noeffort.jsonl" --class corrective --model b-model --explore); crec round "$WORK/pair-noeffort.jsonl" "$e" >/dev/null; crec close "$WORK/pair-noeffort.jsonl" "$e" --verdict approved >/dev/null; done
+for i in 1 2 3; do e=$(crec open "$WORK/pair-noeffort.jsonl" --done 'it is over' --class corrective --model b-model --explore); crec round "$WORK/pair-noeffort.jsonl" "$e" >/dev/null; crec close "$WORK/pair-noeffort.jsonl" "$e" --verdict approved >/dev/null; done
 check "three explorations of a pair with no effort promote it as the host's default" "1" \
   "$(crec summary "$WORK/pair-noeffort.jsonl" | grep -c '^promote=corrective b-model/default$')"
 check "an escaped defect on an exploration freezes its class too" "1|0" \
@@ -17151,18 +17137,18 @@ bash "$REC" goals "$LR" init --spec none >/dev/null
 export SURFACE_BODIES="$WORK/surface-bodies"
 # The `Ready` label is the github ready gate's: `ready` prints no command for it, on a row that
 # names its pull request, on one that names none, or on one the review and its correction read.
-lr1=$(srec open "$LR" --class behaviour-phase --tier standard --label "ui")
+lr1=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "ui")
 srec review "$LR" "$lr1" --head aaa1111 --norms tool >/dev/null
 srec surface "$LR" "$lr1" --ui acme/front#12 >/dev/null
 srec audit "$LR" "$lr1" --head aaa1111 --images 1 >/dev/null
-lr2=$(srec open "$LR" --class behaviour-phase --tier standard --label "none")
+lr2=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
 srec review "$LR" "$lr2" --head bbb2222 --norms tool >/dev/null
 srec surface "$LR" "$lr2" --none >/dev/null
-lr3=$(srec open "$LR" --class behaviour-phase --tier standard --label "none")
+lr3=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
 srec review "$LR" "$lr3" --head ddd4444 --norms tool >/dev/null
 srec fixed "$LR" "$lr3" --head eee5555 >/dev/null
 srec surface "$LR" "$lr3" --none >/dev/null
-lr4=$(srec open "$LR" --class behaviour-phase --tier standard --label "none")
+lr4=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
 srec surface "$LR" "$lr4" --none >/dev/null
 check "ready prints no label command, whatever the row" "0|0|0|0|0" \
   "$(srec ready "$LR" "$lr1" --head aaa1111 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr2" --head bbb2222 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr3" --head eee5555 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr4" --head fff6666 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr2" --head ccc3333 2>&1 | grep -c 'pr-readiness')"

@@ -29,6 +29,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { rowEnd } from '../../../core/pr-ledger.ts'
 import { readText } from '../../../core/store.ts'
 import type { Env } from '../../../core/paths.ts'
 import { openTodos, todoItems, todoPath, type TodoItem } from '../../../hooks/todo-format.ts'
@@ -225,10 +226,10 @@ export function hisWordsOn(text: string | undefined, row: string): string {
   return `## His words, which outrank everything below\n\n${words}\n\n## The orchestrator's additions\n\n`
 }
 
-/** The row's definition of done as its opening wrote it: the goal it serves and what is true when it is finished. */
+/** The row's definition of done: the goal it serves when it names one, and what is true when it is finished (core's `rowEnd`). */
 export function finishOf(row: Row): string {
-  const said = (key: string): string => (typeof row[key] === 'string' ? (row[key] as string).trim() : '')
-  return `${said('goal') === '' ? '' : ` — goal: ${said('goal')}`}${said('done') === '' ? '' : ` — finished when: ${said('done')}`}`
+  const goal = typeof row['goal'] === 'string' ? row['goal'].trim() : ''
+  return `${goal === '' ? '' : ` — goal: ${goal}`} — finished when: ${rowEnd(row)}`
 }
 
 function phaseValues(f: Fields, deps: Deps): Values {
