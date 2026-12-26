@@ -15,7 +15,7 @@ import { updateOver } from '../core/store-io.ts'
 import { currentSessionName, orchForm } from '../core/names.ts'
 import { dataDir, logLine, storeIo } from './module-io.ts'
 import { messageOf, type Host } from './host.ts'
-import { askedAsEntry, parseAsked, readAsked, type Asked } from './question.ts'
+import { askedAsEntry, parseAsked, readAsked, settleWindow, type Asked } from './question.ts'
 import { ALREADY_ANSWERED, ANSWER_RESEND_MS, ANSWER_SENDS, closesItself, coordinatorReadsHere, readSessions, refreshLeftRow, selfOf, sessionKey, tellSettled } from './supervision.ts'
 import { parseQ, parseQAck, qAckLine, qReplyLine, SSH_ADDRESS, type QAck, type QReply } from './remote-round.ts'
 import { readInboxLines, sendOverSsh, TODO_INBOX_DIR } from './remote-pull.ts'
@@ -336,6 +336,7 @@ export async function receiveReply($: Held, id: string, reply: QReply): Promise<
     return { consumed: again ? 'orchestrator: a remote reply received already' : 'orchestrator: a remote reply to a question settled here first' }
   }
   await logLine($, 'question', `${id} ${done.status} on the coordinator's machine by ${reply.settler}`)
+  await settleWindow($, done.sender.session)
   const text = settledMessage(done, { session: '', name: reply.settler, role: 'coordinator' })
   const own = await $.session.id()
   if (done.sender.session !== '' && done.sender.session === own) return { readable: text }

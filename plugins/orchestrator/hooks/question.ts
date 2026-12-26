@@ -28,9 +28,10 @@ import { machineLabel } from './remote-row.ts'
 import type { RoundEntry } from './round.ts'
 import { askedKey } from './asked-key.ts'
 import { callTodo, holderSelf, NO_ROLE, whoAmI } from './todo.ts'
-import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, readSessions, refreshDeck, sessionKey, sessionRole, storeOf, tellSettled } from './supervision.ts'
+import { setSessionWindow, closesItself, coordinatorRuns, forgetRelayed, isRoundAnswer, parseRoundEntry, parseSessionRow, readSessions, refreshDeck, sessionKey, sessionRole, storeOf, tellSettled } from './supervision.ts'
 import { OUTCOMES, SETTLE_TOOL, parseSettle, planAsked, planClaimed, planPane, planRelayed, planWithdrawal, settledMessage, type Me, type Plan, type SettleRequest } from './settle.ts'
 import { CHILD_CWD, configDir, dataDir, logLine, storeIo, writeAtomic } from './module-io.ts'
+import { hostRecordOf } from './session-name.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { armInboxDue, awaitAnswer, readInbox, sendReply } from './remote-asked.ts'
 
@@ -344,9 +345,15 @@ async function changeAsked($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process'
   return changed
 }
 
-// A session whose last open question closed leaves its window at rest: the ✋ belongs to the questions, not to the turn.
-async function settleWindow($: Host<'env' | 'fs' | 'plugin' | 'process'>, session: string): Promise<void> {
-  if (!(await readAsked($)).some(entry => entry.status === 'open' && entry.sender.session === session)) await setSessionWindow($, session, 'idle')
+/**
+ * A session whose last open question closed, wherever it was answered, loses its ✋, which belongs to the questions and
+ * not to the turn: its window shows its turn when one runs, else rest.
+ */
+export async function settleWindow($: Host<'env' | 'fs' | 'plugin' | 'process'>, session: string): Promise<void> {
+  if ((await readAsked($)).some(entry => entry.status === 'open' && entry.sender.session === session)) return
+  const pid = parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(session)}`).catch(() => '')))?.pid
+  const host = pid ? hostRecordOf(String(await $.fs.read(`${await configDir($)}/sessions/${pid}.json`).catch(() => ''))) : null
+  await setSessionWindow($, session, host?.status === 'busy' ? 'busy' : 'idle')
 }
 
 /** Its session ended, or handed over with no successor: its open questions are withdrawn by it, with why. Answers the objects withdrawn. */

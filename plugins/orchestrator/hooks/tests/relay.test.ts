@@ -11,6 +11,7 @@ import { hostsOf, keptText, settledText, successorText, parseSessionRow, paneRow
 import { register } from '../register.ts'
 import { answerAskedFromPane, askTurnStarted, callAsk, clearFailed, moveAsked, settle, withdrawAsked } from '../question.ts'
 import { callTodo } from '../todo.ts'
+import { sentToCoordinator } from '../resting.ts'
 import { armInboxDue, forgetInboxTimer, INBOX_EVERY_MS, TODO_INBOX_EVERY_MS, readInbox, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_CAP_MS, PULL_COMMAND, PULL_EVERY_MS, pullRemoteAsked, readInboxLines, REMOTE_SHELL, TAKEN_BOUND_MS } from '../remote-pull.ts'
 import { DECLARATIONS } from '../wait.ts'
@@ -2201,6 +2202,55 @@ test('a to-do for a session known nowhere on its machine is left for the pull, w
 const COORD_LIST = `${ORCH_ROOT}/todo/Coord: ops.jsonl`
 const coordListOf = (fx: ReturnType<typeof fake>) => (fx.files.get(COORD_LIST) ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
 const leftLines = (fx: ReturnType<typeof fake>) => [...fx.files.keys()].filter(p => p.startsWith(LEFT_LINES))
+
+/*
+ * Seen 2026-12-26: a question answered on the coordinator's machine left ✋ on its asker's window until its turn ended,
+ * seven minutes later. Mutation: the settleWindow call removed from receiveReply: the last write is `asks`.
+ */
+test('an answer given on the coordinator\'s machine takes the ✋ off its asker\'s window, which shows its running turn', async () => {
+  for (const [status, shown] of [['busy', 'busy'], ['idle', 'idle']] as const) {
+    const { sender, coordinator, id } = await askedAcross()
+    const row = JSON.parse(sender.files.get(ROW)!) as Record<string, unknown>
+    sender.files.set(ROW, JSON.stringify({ ...row, pid: '4242', tmux: 'home:@1.%7', chain_owner: 'tmux:/tmp/orch.sock:%7' }))
+    sender.files.set(`${HOME}/.claude/sessions/4242.json`, JSON.stringify({ pid: 4242, sessionId: 's-me', name: 'Orch: belt', status }))
+    const states: string[] = []
+    const run = sender.dollar.process.run
+    sender.dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => {
+      if (argv.includes('set-option')) states.push(String(argv.at(-1)))
+      return run(argv, init)
+    }
+    await pullRemoteAsked(coordinator.dollar)
+    await answerAskedFromPane(coordinator.dollar, id, 'B : acme/app#2 first')
+    await readInbox(sender.dollar)
+    expect(states).toEqual([shown])
+  }
+})
+
+/*
+ * Seen 2026-12-26: an orchestrator wrote to the coordinator of another machine, the host answered that nobody of that
+ * name is reachable, and the message was lost. Mutation: the parseMessageLine branch removed from takeLines.
+ */
+test('a message the host refuses to carry to the coordinator of another machine is left for its pull, and given to it once', async () => {
+  const { sender, coordinator } = acrossAccounts()
+  const prompted = promptsOf(coordinator)
+  const refused = { result: { success: false, message: OTHER_ACCOUNT } }
+  expect(await sentToCoordinator(sender.dollar, 'Coord: ops [abc]', 'the key file is missing', refused)).toContain('your message is left for it')
+  const [path] = leftLines(sender)
+  const text = sender.files.get(path!)!
+  await pullRemoteAsked(coordinator.dollar)
+  // Its removal did not reach the remote: read again, it is not given again.
+  sender.files.set(path!, text)
+  await pullRemoteAsked(coordinator.dollar, Date.now() + PULL_EVERY_MS)
+  expect(prompted).toEqual([expect.stringMatching(/^\[module\] Orch: belt on iznoserver writes to you:\nthe key file is missing$/)])
+  expect(leftLines(sender)).toEqual([])
+  expect(coordListOf(coordinator)).toEqual([])
+  // A send delivered, one a guard refused, one to another session, and one from the coordinator's own machine: left as they came.
+  expect(await sentToCoordinator(sender.dollar, 'Coord: ops [abc]', 'x', { result: { success: true } })).toBeNull()
+  expect(await sentToCoordinator(sender.dollar, 'Coord: ops [abc]', 'x', { result: { success: false, message: 'refused by a guard' } })).toBeNull()
+  expect(await sentToCoordinator(sender.dollar, 'Orch: other', 'x', refused)).toBeNull()
+  expect(await sentToCoordinator(coordinator.dollar, 'Coord: elsewhere', 'x', refused)).toBeNull()
+  expect(leftLines(sender)).toEqual([])
+})
 
 test('a to-do from an orchestrator on another account to its coordinator, every send refused, lands in the coordinator\'s list at the next pull', async () => {
   const { sender, coordinator, ssh } = acrossAccounts()

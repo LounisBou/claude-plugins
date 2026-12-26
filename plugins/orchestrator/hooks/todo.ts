@@ -23,7 +23,7 @@ import { todoOpen, type DeclaredWait } from './stop-gate.ts'
 import { coordinatorAddress, machineOf, parseSessionRow, publishShown, sessionKey, sessionNameOf, sessionRole, storeOf, walkedName } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { parseRemoteRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, ROW_MARKER, type RemoteRow } from './remote-row.ts'
-import { inboxFilesDir, leaveLine, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
+import { inboxFilesDir, leaveLine, machinesOf, rootOver, ROW_ROOT, TODO_INBOX_DIR, writeOver, type InboxFile } from './remote-pull.ts'
 import { CHILD_CWD, dataDir, logLine, storeIo } from './module-io.ts'
 import { standingDown } from './succession-standing.ts'
 import { fieldsOf, messageOf, type Host, type On, type Timer } from './host.ts'
@@ -294,6 +294,46 @@ type Carried = { to: string; set: TodoAdd }
 export function todoLine(to: string, set: TodoAdd): string {
   const { owner, ...fields } = set
   return TODO_LINE + JSON.stringify({ to, ...fields, ...(owner ?? {}) })
+}
+
+// The line a message a session sent to the coordinator of another machine travels as (leaveMessage).
+const MESSAGE_LINE = '[module-message] '
+
+type Message = { to: string; from: string; text: string }
+
+/**
+ * A message the host could not deliver to a coordinator that is not on this machine, left as a request for it is, for
+ * the pull of its machine: null once left, why it could not be, or undefined when `to` is no such coordinator. A
+ * machine that maps others is the coordinator's own, which nobody pulls: nothing is left there.
+ */
+export async function leaveMessage($: Held, to: string, text: string, now: Date = new Date()): Promise<string | null | undefined> {
+  if (text.trim() === '' || roleOf(to) !== 'coordinator' || (await machinesOf($)).size > 0 || await remoteOf($, to) === null) return undefined
+  const me = await whoAmI($)
+  if (me === null) return undefined
+  const line: Message = { to, from: holderOf(me.name), text }
+  return leaveLine($, to, MESSAGE_LINE + JSON.stringify(line), `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}`)
+}
+
+/** A message left on another machine, or null for any other line. */
+export function parseMessageLine(line: string): Message | null {
+  if (!line.startsWith(MESSAGE_LINE)) return null
+  try {
+    const { to, from, text } = JSON.parse(line.slice(MESSAGE_LINE.length)) as Record<string, unknown>
+    return typeof to === 'string' && typeof from === 'string' && typeof text === 'string' ? { to, from, text } : null
+  } catch {
+    return null
+  }
+}
+
+/** A message left for this session, given to it: false for another's, left there. */
+export async function takeMessage($: Listing & Host<'prompt'>, message: Message, machine: string): Promise<boolean> {
+  const me = await whoAmI($)
+  if (me === null || holderOf(me.name) !== holderOf(message.to)) return false
+  if (await standingDown($, await $.session.id(), async () => me.name)) return false
+  // Not awaited: the host holds a prompt submitted over a running turn until that turn ends, and the pull would wait with it.
+  void Promise.resolve($.prompt.submit({ text: `[module] ${message.from} on ${machine} writes to you:\n${message.text}` }))
+    .catch((err: unknown) => logLine($, 'todo', `a message of ${message.from} on ${machine} not submitted: ${messageOf(err)}`))
+  return true
 }
 
 /** A request read from the inbox, checked as an item of a list is (parseTodoItem); null for any other line. */

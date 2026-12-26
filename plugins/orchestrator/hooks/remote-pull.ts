@@ -26,7 +26,7 @@ import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE
 import { keepRemoteSessions, parseSessionLine, SESSION_LINE, SESSIONS_READ, SHOWN_LINE as SESSION_SHOWN_LINE, WAIT_LINE as SESSION_WAIT_LINE, type RemoteSession, type SessionAsks } from './remote-session.ts'
 import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, parseShown, parseWaitRecord, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
-import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
+import { carryWaiting, parseMessageLine, parseTodoLine, rowHere, takeMessage, takeTodoLine } from './todo.ts'
 
 // The address of an owner's machine reached over ssh (SSH_ADDRESS, remote-round.ts), from its label.
 export const sshAddress = (machine: string): string => `ssh:${machine.toLowerCase()}`
@@ -256,7 +256,7 @@ export function forgetPulls(): void {
 
 type Pulling = Host<'plugin' | 'env' | 'fs' | 'process' | 'clock' | 'session' | 'ui' | 'prompt'>
 
-async function machinesOf($: Host<'env' | 'fs'>): Promise<ReadonlyMap<string, string>> {
+export async function machinesOf($: Host<'env' | 'fs'>): Promise<ReadonlyMap<string, string>> {
   const text = await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`).then(String, () => null)
   const machines = text === null ? 'none' : parseMachines(text)
   return typeof machines === 'string' ? new Map() : machines
@@ -488,6 +488,20 @@ async function takeLines($: Pulling, machine: string, dest: string, lines: reado
   const taken: string[] = []
   for (const { root, name, text } of lines) {
     if (signal?.aborted) return
+    const message = parseMessageLine(text)
+    if (message !== null) {
+      // Given once, though its removal there failed and it is read again.
+      const key = `${machine}:given:${root}/${name}`
+      if (!pulls.said.has(key)) {
+        if (!await takeMessage($, message, machine)) {
+          await sayOnce($, `${machine}:left:${root}/${name}`, `a message left on ${machine} for ${message.to} (${name}) is not taken by this session: left there`)
+          continue
+        }
+        pulls.said.add(key)
+      }
+      taken.push(`${root}/${LINES_LEFT_DIR}/${name}`)
+      continue
+    }
     const request = parseTodoLine(text)
     if (request === null) await sayOnce($, `${machine}:line:${name}`, `a line left on ${machine} is no request (${text.slice(0, 80)}): removed`)
     else if (!await takeTodoLine($, request) && !await handedHere($, request.to, name, text)) {
