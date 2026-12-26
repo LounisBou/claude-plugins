@@ -124,6 +124,7 @@ skills/coordinator/scripts/box.ts, skills/coordinator/scripts/box.spec.ts  the r
 skills/coordinator/scripts/machine-add.sh  a remote machine's ssh destination given at run time, checked by its host name, written in the machine file
 skills/coordinator/scripts/view-reopen.sh  a remote view the operator closed, forgotten from the closed views file so that the coordinator opens it again
 skills/coordinator/scripts/view-show.sh  the terminal of the tab that shows a remote orchestrator, opened first where there is none, for a program outside the sessions (the Stream Deck)
+skills/coordinator/scripts/desk.sh, desk.py  the operator's words from a program outside the sessions (the Stream Deck) to a session: `listen` records on this Mac, `send` types a text once in an empty prompt (specs/2026-12-26-desk-design.md)
 skills/coordinator/scripts/view-show.ts, skills/coordinator/scripts/view-show.spec.ts  view-show.sh's command and its node tests
 skills/coordinator/scripts/node-host.ts, skills/coordinator/scripts/node-host.spec.ts  the host's API the module's files take, over a script's own process, and its node tests
 skills/coordinator/scripts/machines.ts, skills/coordinator/scripts/machines.spec.ts  machine-add.sh's and view-reopen.sh's command and its node tests
@@ -257,6 +258,7 @@ tests/restart-probe.py               the machine stood in for by the cases of `r
 tests/order-probe.py                 the app stood in for by the cases of the tabs' order
 tests/view-relay-probe.py            the terminal stood in for by the cases of a view's relay: answers on time, late, twice, keys, a paste
 tests/voice_view_test.py             that relay's rules and one view from end to end, with stand-ins: no microphone, no host CLI, no ssh
+tests/desk_test.py                   the desk: who a request goes to, a recording told line by line, a text handed over once and only to an empty prompt, with stand-ins for the engine, the session and iTerm2
 tests/e2e-data-root.sh              the two roots end to end under scratch directories: dispatch, brief, dry-run spawn, launch script, round entry and log, with files planted in the data root
 tests/e2e-host.sh                    the live host the pane's test starts
 tests/deck-e2e.ts                    the deck built once from this machine's real state, read-only
@@ -280,7 +282,9 @@ docs/design.md                       this document
 docs/state.md                        the machine-wide state files, their writers and how each is written
 docs/specs/2026-10-01-stop-gate-design.md  the stop gate's approved spec
 docs/specs/2026-10-07-hooks-module-design.md  the hooks module's approved spec
+docs/specs/2026-12-26-desk-design.md  the desk's approved design: the operator's words from the Stream Deck to a session
 docs/plans/2026-10-07-hooks-module-plan.md     the hooks module's implementation plan
+docs/plans/2026-12-26-desk-step-1-plan.md  the desk's first step: voice on a session's key
 docs/agent-dispatches.md             the standing dispatch choices, each with its reason and evidence
 evals/README.md                      how the behaviour suite is staged, run and read
 evals/SELECTION.md                   the cases chosen, and the criteria that chose them

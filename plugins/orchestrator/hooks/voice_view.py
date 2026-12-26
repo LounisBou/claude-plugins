@@ -397,12 +397,17 @@ class Engine:
         return [self.config["cli"], "--safe-mode", "--strict-mcp-config",
                 "--settings", json.dumps(settings)]
 
+    def start(self, session):
+        """Runs the tmux command that makes the engine's server, which then holds this process's
+        right to the microphone."""
+        self.tmux(*session)
+
     def ensure(self, stop):
         """Whether the engine shows its input box, started if it is not running."""
         if self.tmux("has-session", "-t", "engine").returncode != 0:
             os.makedirs(self.home, exist_ok=True)
-            line = " ".join(shlex.quote(word) for word in self.command())
-            self.tmux("new-session", "-d", "-s", "engine", "-x", "500", "-y", "30", "-c", self.home, line)
+            self.start(["new-session", "-d", "-s", "engine", "-x", "500", "-y", "30", "-c", self.home,
+                        " ".join(shlex.quote(word) for word in self.command())])
             self.tmux("set-option", "-t", "engine", "window-size", "manual")
         end = time.monotonic() + READY_MAX
         while time.monotonic() < end and not stop.is_set():
