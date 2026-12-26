@@ -1435,21 +1435,24 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
  * What the host's records of the session carry (`<config>/sessions/<pid>.json`, found by its id), read from files alone,
  * no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not written
  * yet. Its name, null when no record names it, and the pids of the records that carry the id, each the name of its
- * file: a host that was killed leaves its record behind, and a session resumed runs in another process.
+ * file: a host that was killed leaves its record behind, and a session resumed runs in another process. `entry`: what
+ * it was started from (a terminal, the desktop application, a program), null when unsaid.
  */
-export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[] }> {
+export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[]; entry: string | null }> {
   const dir = `${await configDir($)}/sessions`
   let name: string | null = null
+  let entry: string | null = null
   const pids: string[] = []
-  for (const entry of await $.fs.list(dir).catch((): FsEntry[] => [])) {
-    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
-    const record = hostRecordOf(String(await $.fs.read(`${dir}/${entry.name}`).catch(() => '')))
+  for (const file of await $.fs.list(dir).catch((): FsEntry[] => [])) {
+    if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
+    const record = hostRecordOf(String(await $.fs.read(`${dir}/${file.name}`).catch(() => '')))
     if (record?.sessionId !== sessionId) continue
     name ??= record.name
-    const pid = entry.name.slice(0, -'.json'.length)
+    entry ??= record.entry ?? null
+    const pid = file.name.slice(0, -'.json'.length)
     if (/^\d+$/.test(pid)) pids.push(pid)
   }
-  return { name, pids }
+  return { name, pids, entry }
 }
 
 /*
@@ -1465,13 +1468,23 @@ async function soleLivePid($: Host<'env' | 'process'>, pids: readonly string[]):
   return live.length === 1 ? live[0]! : null
 }
 
+/**
+ * A session of the desktop application, on no terminal, as the host's record holds it, or null for any other: a run a
+ * program or an agent's shell started has a record too, and is named by nobody.
+ */
+export async function desktopSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[] } | null> {
+  const recorded = await recordedSelf($, sessionId)
+  return recorded.entry === 'claude-desktop' ? recorded : null
+}
+
 /** The name of that record alone. */
 export async function recordedName($: Host<'env' | 'fs'>, sessionId: string): Promise<string | null> {
   return (await recordedSelf($, sessionId)).name
 }
 
 // The session's own row: its identity, read by a walk (a walk that did not finish leaves the name,
-// role, pid and tty as they were, a row holding no name or no pid taking the host record's), its window, configuration directory, chain owner and repository,
+// role, pid and tty as they were, a row holding no name or no pid taking the host record's; a session
+// on no terminal, the desktop application's, is named by that record at each measure), its window, configuration directory, chain owner and repository,
 // and, when a reading is given, its figures. Written at each measure, and at the first turn's start
 // of a session with no row yet (turnStartRow), so a session shows in the pane from its first turn.
 // Returns the walk, which the measure reads on.
@@ -1481,8 +1494,8 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   const walked = await walkWithinBound($, sessionId)
   const held = !walked.late ? null : parseSessionRow(String(await $.fs.read(`${await storeOf($)}/${sessionKey(sessionId)}`).catch(() => '')))
   // The record is read for what the row lacks: with neither pid nor tty, no reading of the rests lists its session.
-  const recorded = !walked.late || (held?.name && held.pid) ? null : await recordedSelf($, sessionId)
-  const named = held?.name ? null : recorded?.name ?? null
+  const recorded = walked.known || (walked.late && held?.name && held.pid) ? null : walked.late ? await recordedSelf($, sessionId) : await desktopSelf($, sessionId)
+  const named = walked.late && held?.name ? null : recorded?.name ?? null
   const hostPid = walked.pid || held?.pid || !recorded ? null : await soleLivePid($, recorded.pids)
   const first = await writeSession($, sessionId, {
     ...(walked.known ? { role: roleOf(walked.name), name: walked.name } : named !== null ? { role: roleOf(named), name: named } : {}),
@@ -1506,7 +1519,8 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // A row written where none stood is the session's first, or one a read of the store removed, judging dead a session
   // that lives: the questions that read withdrew are open again.
   if (first) await reopenOwnAsked($, sessionId)
-  if (walked.known && walked.name) await followRename($, sessionId, walked.name)
+  const name = walked.known ? walked.name : named
+  if (name) await followRename($, sessionId, name)
   return walked
 }
 

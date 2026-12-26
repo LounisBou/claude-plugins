@@ -1170,6 +1170,16 @@ test("a run launched from the agent's shell writes no row and reports no gate in
   expect(agent.sent).toEqual([{ to: ORCH, text: `[module] ${AGENT} context 400,000 (40%) — at the gate` }])
 })
 
+// Seen 2026-12-26: the pane drew a session of the desktop application « unnamed ». Mutation: `desktopSelf` answers null.
+test('a session of the desktop application, on no terminal, is named in its row by the host\'s record', async () => {
+  const chains = mounted()
+  const run = fake({ walk: 'underneath' })
+  run.files.set(`${HOME}/.claude/sessions/900.json`, JSON.stringify({ pid: 900, sessionId: 's-one', name: 'D3vDeck installation', entrypoint: 'claude-desktop' }))
+  await drive(chains, 'session.measure', run.dollar, MEASURED)
+  const row = JSON.parse(run.files.get(ROW)!)
+  expect([row.role, row.name, row.tty]).toEqual([null, 'D3vDeck installation', undefined])
+})
+
 // --- the turn's text held to the verdict limit -----------------------------------------------
 
 const REPORT_FILE = '/tmp/h/briefs/belt/report-p3.md'

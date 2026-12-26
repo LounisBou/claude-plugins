@@ -2155,6 +2155,28 @@ test("a question put to the operator in prose holds an orchestrator's, a coordin
   expect((await endTurn(handlers, dollar, over)).block).toBe(proseQuestionLeft([question]))
 })
 
+/*
+ * Seen 2026-12-26: a session of the desktop application, on no terminal, ended its turn on « Tu pars sur A, … ou plutôt
+ * sur B ? »; the gate let it pass, and the pane showed it « unnamed ». Mutation: the `!tty` branch returned at once.
+ */
+test('a session on no terminal, the desktop application\'s, is held once on a question in prose; one a program drives, or an agent, never', async () => {
+  const question = 'Tu pars sur A, ou plutôt sur B ?'
+  const over = { background_tasks: [], session_crons: [], last_assistant_message: `Deux façons de faire.\n\n${question}` }
+  const ends = async (record: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const { dollar } = fakeDollar({ hostRecord: JSON.stringify({ pid: 77, sessionId: 'a1b2c3', status: 'busy', ...record }) })
+    const run = dollar.process.run
+    dollar.process.run = async (argv: readonly string[], init?: ProcessRunInit) => (argv[0] === 'sh' && String(argv[2]).startsWith('ps -o ppid=') ? { exitCode: 0, stdout: '1 ??\n', stderr: '' } : run(argv, init))
+    return (await endTurn(mounted().handlers, dollar, { ...over, ...more })).block
+  }
+  const desktop = { name: 'D3vDeck installation', entrypoint: 'claude-desktop' }
+  expect(await ends(desktop)).toBe(proseQuestionLeft([question]))
+  expect(await ends(desktop, { last_assistant_message: 'Les deux sont prêtes.' })).toBeUndefined()
+  expect(await ends({ name: 'distil', entrypoint: 'sdk-cli' })).toBeUndefined()
+  expect(await ends({ name: 'Work: deck', entrypoint: 'claude-desktop' })).toBeUndefined()
+  // One he has not named yet asks him all the same.
+  expect(await ends({ entrypoint: 'claude-desktop' })).toBe(proseQuestionLeft([question]))
+})
+
 test('a session of no role is held once on a question in prose too, and on nothing else of the gate', async () => {
   const prose = 'Le réveil est prêt.\n\nVoulez-vous autoriser ce réveil unique ?'
   const question = 'Voulez-vous autoriser ce réveil unique ?'

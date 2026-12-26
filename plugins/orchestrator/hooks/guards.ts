@@ -36,7 +36,7 @@ import {
 import { launcherOf, recordsRegistryPath } from '../core/orchestration.ts'
 import { chainPath, parseChain } from '../core/chain-entries.ts'
 import { agentsOf, ledgerLines } from '../core/pr-ledger.ts'
-import { atRestPastCache, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
+import { atRestPastCache, desktopSelf, parseSessionRow, parseWaitRecord, readIds, refreshRowAndDeck, refusedKey, sessionKey, sessionNameOf, showPrStates, storeOf, takeBack, wokenKey } from './supervision.ts'
 import { runsHold } from './succession-hold.ts'
 import { standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
@@ -626,7 +626,20 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       // The handler's deadline, the name walk included: its reads are bounded. A worker's light CI check below opens its own.
       const until = Date.now() + await stopDeadline($)
       const { tty, name, pid } = await readName($, transcript, sessionId, until)
+      // A question or a need put to the operator in prose, not asked with `ask`, holds the turn's end once.
+      const heldOnProse = async (): Promise<Awaited<ReturnType<typeof next>> | null> => {
+        const prose = refired ? [] : await quietly($, () => proseQuestionsOf($, sessionId, String(e.last_assistant_message ?? '')), until, [])
+        if (prose.length === 0) return null
+        refused = sessionId
+        const below = await next(e)
+        const theirs = fieldsOf(below)?.['block']
+        const line = proseQuestionLeft(prose)
+        return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
+      }
       if (!tty) {
+        // A session of the desktop application is on no terminal, and he reads it like any other (seen 2026-12-26).
+        const desktop = await quietly($, () => desktopSelf($, sessionId), until, null)
+        if (desktop !== null && roleOf(desktop.name) !== 'worker') return await heldOnProse() ?? next(e)
         await logLine($, 'guards', "stop gate: the session's own tty cannot be read")
         return next(e)
       }
@@ -667,17 +680,9 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
         }
       }
-      // A question or a need put to the operator in prose, not asked with `ask`, holds the turn's end once, whatever else would let it pass.
-      if (!refired) {
-        const prose = await quietly($, () => proseQuestionsOf($, sessionId, String(e.last_assistant_message ?? '')), until, [])
-        if (prose.length > 0) {
-          refused = sessionId
-          const below = await next(e)
-          const theirs = fieldsOf(below)?.['block']
-          const line = proseQuestionLeft(prose)
-          return { ...fieldsOf(below), block: theirs ? `${theirs}\n\n${line}` : line }
-        }
-      }
+      // Whatever else would let it pass.
+      const asks = await heldOnProse()
+      if (asks !== null) return asks
       // A session of no role is held on that alone: nothing else of the gate is its.
       if (!role) return next(e)
       // The successor of a succession he holds rests: no refusal, no tick, nothing swept.
