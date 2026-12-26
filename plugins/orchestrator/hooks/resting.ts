@@ -29,6 +29,7 @@ import { readingOfAgent } from './review-close.ts'
 import { hostRecordOf } from './session-name.ts'
 import { hostTasks, orchestrationOf, waitDeadline } from './stop-gate.ts'
 import { standingDown } from './succession-standing.ts'
+import { leaveMessage } from './todo.ts'
 import { isStale, livePids, livePidsArgv, parseSessionRow, parseWaitRecord, REFERENCED, sessionKey, sessionNameOf, sessionRole, storeOf, waitKey, type ProcessTable, type SessionRow, type WaitRecord } from './supervision.ts'
 import { entriesOf, listedText, presentText, readOr, wholeRecords } from './unattended.ts'
 
@@ -478,6 +479,20 @@ export async function sentToEnded($: Host<'plugin' | 'env' | 'fs' | 'process' | 
   return endedAnswer(one, now, held)
 }
 
+/**
+ * What completes a send the host refused because nobody of that name is reachable, to a coordinator on another machine:
+ * the message is left for it (todo.ts leaveMessage), or why it could not be. Null for any other answer.
+ */
+export async function sentToCoordinator($: Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'tool'>, to: string, message: unknown, out: unknown): Promise<string | null> {
+  const result = typeof out === 'object' && out !== null ? (out as { result?: { success?: unknown; message?: unknown } }).result : undefined
+  if (result?.success !== false || !String(result.message).startsWith('No agent named') || typeof message !== 'string') return null
+  const left = await leaveMessage($, to, message)
+  if (left === undefined) return null
+  if (left !== null) return `[module] ${to} is on another machine, and ${left}.`
+  await logLine($, 'resting', `a message for ${to}, on another machine, left for the pull of its machine`)
+  return `[module] ${to} is on another machine: your message is left for it, and its machine takes it at its next reading, within a minute while it runs. Do not send it again.`
+}
+
 /** The one timer armed, and the session it was armed for. */
 type Arming = { armed: { sessionId: string; timer: unknown } | null }
 
@@ -566,10 +581,11 @@ export function register(on: On<Beating & Host<'state'>>, now: () => number = Da
     const out = await next(e)
     if (e.agentId) return out
     try {
-      const said = await sentToEnded($, String(e['to'] ?? ''), out, now())
+      const to = String(e['to'] ?? '')
+      const said = await sentToEnded($, to, out, now()) ?? await sentToCoordinator($, to, e['message'], out)
       if (said !== null && typeof out === 'object' && out !== null) return { ...out, context: [...contextOf(out), said] }
     } catch (err) {
-      await logLine($, 'resting', `a send to a session ended at rest not completed: ${messageOf(err)}`)
+      await logLine($, 'resting', `a send refused by the host not completed: ${messageOf(err)}`)
     }
     return out
   }).catch(async ($, e, next) => {
