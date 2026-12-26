@@ -70,6 +70,7 @@ import { currentRole, currentSessionName, orchForm } from '../core/names.ts'
 import { planOfConfig } from '../core/quota.ts'
 import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
+import { followRename } from './held-name.ts'
 import type { DeclaredWait } from './stop-gate.ts'
 
 // The host's nouns this file calls.
@@ -1505,6 +1506,7 @@ async function writeOwnRow($: Held, sessionId: string, reading: NonNullable<Retu
   // A row written where none stood is the session's first, or one a read of the store removed, judging dead a session
   // that lives: the questions that read withdrew are open again.
   if (first) await reopenOwnAsked($, sessionId)
+  if (walked.known && walked.name) await followRename($, sessionId, walked.name)
   return walked
 }
 

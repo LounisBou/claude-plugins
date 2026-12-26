@@ -216,6 +216,7 @@ hooks/unattended.ts                  the pull requests of the orchestration's ow
 hooks/ledger.ts                      the ledger line of a pull request written where it is created, and the tick's wake on the orchestration's pull requests (`prWake`)
 hooks/row-owner.ts                   who owns an open row, pure, read by succession.ts and ledger.ts
 hooks/settle.ts                      the `settle` tool's pure half: the call's fields checked and what a closure writes
+hooks/held-name.ts                   a session renamed: its to-do list and the records it owns follow it, by its id
 hooks/todo-format.ts                 the to-do list's format, owned here and in no core
 hooks/todo.ts                        the `todo` tool: a request of the operator that outlasts the turn, recorded in the holder's own list; a session of no role keeps one too, and is woken at rest for the items it holds itself
 hooks/asked-key.ts                   what makes two questions one, pure: the key a question asked with `ask` is stored under
