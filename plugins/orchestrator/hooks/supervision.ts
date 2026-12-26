@@ -50,7 +50,7 @@ import { planWithdrawal } from './settle.ts'
 import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRound, deliverHeldAnswers, moveAsked, nameMovedAsked, reopenAsked, takeBackAsked, withdrawAsked, withdrawAskedIds, askedGroups, askedLines, askedLook, parseAsked, readAsked, type Asked } from './question.ts'
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
-  remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
+  accountOf, remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
   remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   seenKey, ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
@@ -67,7 +67,6 @@ import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '.
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
 import { currentRole, currentSessionName, orchForm } from '../core/names.ts'
-import { planOfConfig } from '../core/quota.ts'
 import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { followRename } from './held-name.ts'
@@ -1147,9 +1146,6 @@ export async function chainAgents($: Host<'env' | 'fs' | 'process'>, tty: string
   return views
 }
 
-// The accounts by the launcher's `--plan` numbers, over core's naming of a configuration directory.
-const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'plan 1', plan2: 'plan 2' }
-
 // A session's account and live agent count, read from its own facts at this drawing (the pane and the sender of
 // a remote row alike). A remote row carries what its sender read. A local row reads its configuration directory
 // (its row's, else the one its process was started with: envConfigOf), its tty (its row's, else its pid's on the
@@ -1161,7 +1157,7 @@ const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'plan 1', plan2: 'pl
 async function fleetOf($: Host<'env' | 'fs' | 'plugin' | 'process'>, row: SessionRow, home: string, table: ProcessTable | null | undefined, seen: Set<string>): Promise<Fleet & { views?: readonly FoldAgent[] }> {
   if (row.machine) return gapsLogged($, row, { account: row.account ?? null, agents: row.agents ?? null }, seen)
   const config = row.config || await envConfigOf($, row, home)
-  const account = config ? ACCOUNTS[planOfConfig(config, home)] ?? null : null
+  const account = config ? accountOf(config, home) : null
   const tty = row.tty || (row.pid && table ? table.get(String(row.pid))?.tty ?? null : null)
   let agents: number | null = null
   let views: readonly FoldAgent[] | undefined
@@ -1209,7 +1205,7 @@ async function chainOwnersOf($: Host<'env' | 'fs'>, tty: string): Promise<Set<st
   return new Set(chainEntries(chain).map(entry => entry.owner))
 }
 
-// The figures a fleet reads, `plan 2 · 3 workers`: each one read, joined; none when neither is.
+// The figures a fleet reads, `compte 2 · 3 workers`: each one read, joined; none when neither is.
 function fleetText(fleet: Fleet): string {
   const count = fleet.agents === null || fleet.agents === 0 ? null : `${fleet.agents} worker${fleet.agents === 1 ? '' : 's'}`
   return [fleet.account, count].filter((part): part is string => part !== null).join(' · ')

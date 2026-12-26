@@ -8,6 +8,7 @@
 // reads in here.
 import { roleOf } from './session-name.ts'
 import { watchNumberOf } from '../core/orchestration.ts'
+import { planOfConfig } from '../core/quota.ts'
 import type { AgentView, Awaits, ProseQuestion, SessionRow, Shown } from './supervision.ts'
 import { confirmsTakeover, type HeldQuestion, type WaitKind } from './relay.ts'
 
@@ -53,9 +54,17 @@ export const PRS_CAP = 20
 // (`owner/name#<n>`): the receiver's shape, which the sender also checks before it sends.
 const REPO_SHAPE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 const PR_SHAPE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]{0,8}$/
-// An account as the pane names it (`plan 2`), cut to its cap.
+// An account as the pane names it (`compte 2`), cut to its cap.
 const ACCOUNT_CAP = 40
 const ACCOUNT_SHAPE = /^[A-Za-z0-9 _.-]+$/
+
+// The accounts as the pane and the status bar name them, by core's naming of a configuration directory.
+const ACCOUNTS: Readonly<Record<string, string>> = { plan1: 'compte 1', plan2: 'compte 2' }
+
+/** The account of a configuration directory under the home `home`, as the pane names it; null for any other directory. */
+export function accountOf(config: string, home: string): string | null {
+  return ACCOUNTS[planOfConfig(config, home)] ?? null
+}
 
 // A home server's socket name as the launcher makes it (iterm_agent.py home_socket): what a row
 // carries so that the coordinator's machine can open a view of it (remote-view.ts), and the one
@@ -93,7 +102,7 @@ export type RemoteRow = {
   // The home server its orchestrator runs in (HOME_SHAPE), carried only when it runs in one: a row
   // without it is the fifteen fields a receiver that knows no home still reads.
   home?: string
-  // The session's account (its plan, as the pane names it) and its live agent count, read by its sender from its
+  // The session's account (as the pane names it, accountOf) and its live agent count, read by its sender from its
   // own facts (supervision.ts fleetOf): null for a value the sender could not read, and for a sender of an older release.
   account: string | null
   agents: number | null

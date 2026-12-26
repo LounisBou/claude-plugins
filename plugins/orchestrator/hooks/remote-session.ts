@@ -7,7 +7,7 @@
 // the two files it keeps beside its row (supervision.ts WaitRecord, Shown).
 import type { Host } from './host.ts'
 import { moduleDir, writeAtomic } from './module-io.ts'
-import { HOME_SHAPE, machineLabel } from './remote-row.ts'
+import { HOME_SHAPE, accountOf, machineLabel } from './remote-row.ts'
 import type { SessionRow } from './supervision.ts'
 
 export type RemoteSession = {
@@ -19,6 +19,8 @@ export type RemoteSession = {
   context_tokens: number
   window: number
   updated_at: string
+  // The account it runs on, as the pane names it: null when its row names no directory of one.
+  account: string | null
   // The home server it runs in and its window there, `<session>:@N.%N`: null for a plain tab, which no view shows.
   home: string | null
   tmux: string | null
@@ -58,16 +60,18 @@ export function parseSessionLine(line: string, machine: string): RemoteSession |
   let row: unknown
   try { row = JSON.parse(text.join(' ')) } catch { return null }
   if (!ID.test(id) || !isRecord(row) || row['role'] !== null) return null
-  const { name, repo, context_percent, context_tokens, window, updated_at, tmux, chain_owner } = row
+  const { name, repo, context_percent, context_tokens, window, updated_at, config, tmux, chain_owner } = row
   if (typeof name !== 'string' || name === '' || name.length > NAME_CAP || /[\u0000-\u001f]/.test(name)) return null
   if (!figure(context_percent) || !figure(context_tokens) || !figure(window)) return null
   if (typeof updated_at !== 'string' || !Number.isFinite(Date.parse(updated_at))) return null
   // The owner its launcher writes names the server's socket: `tmux:<path>/<home server>:%N`.
   const socket = typeof chain_owner === 'string' ? /\/([^/:]+):%\d+$/.exec(chain_owner)?.[1] ?? '' : ''
   const homed = HOME_SHAPE.test(socket) && typeof tmux === 'string' && TMUX_WINDOW.test(tmux)
+  // That machine's home is not known here: a directory of an account lies in it, so it is the one that holds it.
+  const account = typeof config === 'string' ? accountOf(config, config.replace(/\/+[^/]*\/*$/, '')) : null
   return {
     id, name, machine: machineLabel(machine), repo: typeof repo === 'string' && REPO.test(repo) ? repo : null,
-    context_percent, context_tokens, window, updated_at, home: homed ? socket : null, tmux: homed ? tmux : null,
+    context_percent, context_tokens, window, updated_at, account, home: homed ? socket : null, tmux: homed ? tmux : null,
   }
 }
 
@@ -75,7 +79,7 @@ export function parseSessionLine(line: string, machine: string): RemoteSession |
 export function withRemoteSessions(rows: Record<string, SessionRow>, sessions: readonly RemoteSession[]): Record<string, SessionRow> {
   return { ...rows, ...Object.fromEntries(sessions.map((one): [string, SessionRow] => [`remote/${one.machine}/${one.id}`, {
     role: null, name: one.name, repo: one.repo, context_percent: one.context_percent, context_tokens: one.context_tokens, window: one.window,
-    model: '', busy: false, updated_at: one.updated_at, machine: one.machine,
+    model: '', busy: false, updated_at: one.updated_at, machine: one.machine, account: one.account ?? null,
     waiting: one.waiting ?? null, blocks: one.blocks ?? null, waiting_since: one.waiting_since ?? null, prose: one.prose ?? [],
   }])) }
 }
