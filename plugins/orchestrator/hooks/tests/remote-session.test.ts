@@ -3,9 +3,9 @@
 // kept one file a machine, and listed in the deck with the machine they run on.
 import { expect, test } from 'claude-code/testing'
 import { deckOf } from '../deck.ts'
-import { keepRemoteSessions, parseSessionLine, readRemoteSessions, SESSION_LINE, SESSIONS_STALE_AFTER_MS, withRemoteSessions, type RemoteSession } from '../remote-session.ts'
+import { keepRemoteSessions, parseSessionLine, readRemoteSessions, SESSION_LINE, SESSIONS_STALE_AFTER_MS, SHOWN_LINE, WAIT_LINE, withRemoteSessions, type RemoteSession } from '../remote-session.ts'
 import { parseDeck } from '../../core/deck.ts'
-import { pulledObjects } from '../remote-pull.ts'
+import { pulledObjects, remoteSessionsOf } from '../remote-pull.ts'
 import { paneRows } from '../supervision.ts'
 import type { Host } from '../../core/host.ts'
 
@@ -34,6 +34,25 @@ test('a session in a plain tab has no home, and a repository of another shape is
 test('a line that is no session of no role is refused', () => {
   const refused = [lineOf({ role: 'worker' }), lineOf({ name: '' }), lineOf({ name: 'a\u0007' }), lineOf({ window: 'x' }), lineOf({ updated_at: 'x' }), lineOf({}, 'a/b'), `${SESSION_LINE}s-1 {"role":nu`]
   for (const line of refused) expect(parseSessionLine(line, 'server')).toBeNull()
+})
+
+const DIALOG = { waiting: 'operator', blocks: 'permission dialog: Bash make deploy', waiting_since: AT, name: 'Photos', pid: '194' }
+const ASKED = { prose: [{ at: AT, text: 'Je fusionne ?' }] }
+const WAITING: RemoteSession = { ...SESSION, waiting: 'operator', blocks: DIALOG.blocks, waiting_since: AT, prose: ASKED.prose }
+
+test('what a session waits on the operator for comes with it, from the lines of its two files', () => {
+  const lines = [lineOf(), `${WAIT_LINE}s-1 ${JSON.stringify(DIALOG)}`, `${SHOWN_LINE}s-1 ${JSON.stringify(ASKED)}`, lineOf({ name: 'Albums' }, 's-10')]
+  expect(pulledObjects(`@root /r\n${lines.join('\n')}\n`).sessions).toEqual(lines)
+  expect(remoteSessionsOf(lines, 'server')).toEqual([WAITING, { ...SESSION, id: 's-10', name: 'Albums' }])
+})
+
+test('a wait that ended, a file cut mid-write and a question with no date or no words give nothing, and a long one is cut', () => {
+  const over = (wait: string, shown: string) => remoteSessionsOf([lineOf(), `${WAIT_LINE}s-1 ${wait}`, `${SHOWN_LINE}s-1 ${shown}`], 'server')
+  expect(over(JSON.stringify({ ...DIALOG, waiting: null }), '{"prose":[{"at"')).toEqual([SESSION])
+  expect(over('{', JSON.stringify({ prose: [{ at: 'x', text: 'Quand ?' }, { at: AT, text: ' \n ' }] }))).toEqual([SESSION])
+  const [cut] = over(JSON.stringify({ ...DIALOG, blocks: null, waiting_since: 'x' }), JSON.stringify({ prose: [{ at: AT, text: `a\u0007${'b'.repeat(400)}` }] }))
+  expect(cut).toMatchObject({ waiting: 'operator', blocks: null, waiting_since: null })
+  expect(cut?.prose?.[0]?.text).toBe(`a ${'b'.repeat(298)}`)
 })
 
 function hostOver(files: Map<string, string>): Host<'clock' | 'env' | 'fs' | 'process'> {
@@ -79,6 +98,13 @@ test('the deck lists it among the unattached agents, its machine named, in a fil
     context: { percent: 37, tokens: 374428, window: 1000000, past_gate: true }, waiting: null, updated_at: AT, usage: null,
   }])
   expect(parseDeck(JSON.stringify(deck))).toEqual(deck)
+})
+
+test('the deck and the rows of the pane say what it waits on the operator for', () => {
+  const deck = deckOf({ machine: 'mbp', now: NOW, local: {}, remote: [], sessions: [WAITING], round: [], chains: [], prs: new Map(), sleepingText: '' })
+  expect(deck.unattached_agents[0]?.waiting).toEqual({ kind: 'operator', blocks: DIALOG.blocks, since: AT, urgent: false })
+  expect(parseDeck(JSON.stringify(deck))).toEqual(deck)
+  expect(withRemoteSessions({}, [WAITING])['remote/server/s-1']).toMatchObject({ machine: 'server', waiting: 'operator', blocks: DIALOG.blocks, waiting_since: AT, prose: ASKED.prose })
 })
 
 test('the pane draws it from the same rows as the deck, with its machine', () => {

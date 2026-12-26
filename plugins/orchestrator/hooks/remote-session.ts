@@ -2,7 +2,9 @@
 // The sessions of no role on another machine: the ones the operator talks to himself there. An
 // orchestrator leaves its row for the pull (remote-row.ts); such a session leaves none, so the deck
 // never listed it. The pull (remote-pull.ts) prints each live one from its machine's own store, the
-// coordinator's machine keeps them, one file a machine, and the deck lists them with that machine.
+// coordinator's machine keeps them, one file a machine, and the deck lists them with that machine. What
+// each waits on the operator for (its open dialog, the questions it wrote in its tab) comes with it, from
+// the two files it keeps beside its row (supervision.ts WaitRecord, Shown).
 import type { Host } from './host.ts'
 import { moduleDir, writeAtomic } from './module-io.ts'
 import { HOME_SHAPE, machineLabel } from './remote-row.ts'
@@ -20,13 +22,20 @@ export type RemoteSession = {
   // The home server it runs in and its window there, `<session>:@N.%N`: null for a plain tab, which no view shows.
   home: string | null
   tmux: string | null
-}
+} & SessionAsks
+
+/** What a session waits on the operator for, each absent when it waits on nothing: the fields its row has on its own machine. */
+export type SessionAsks = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'prose'>
 
 // The head of a line holding a session's store row, followed by the session's id.
 export const SESSION_LINE = '@session '
+// Those of the lines holding what it keeps beside that row, by the store's directory they come from.
+export const WAIT_LINE = '@session-waits '
+export const SHOWN_LINE = '@session-shown '
 
-// The part of the read run on the machine, its data root `$p`: each row of no role whose process lives.
-export const SESSIONS_READ = `for f in "$p"/store/sessions/*; do [ -f "$f" ] && grep -q '"role":null' "$f" || continue; i=$(sed -n 's/.*"pid":"\\([0-9][0-9]*\\)".*/\\1/p' "$f"); [ -n "$i" ] && kill -0 "$i" 2>/dev/null && { printf '${SESSION_LINE}%s ' "\${f##*/}"; tr -d '\\n' < "$f"; echo; }; done;`
+// The part of the read run on the machine, its data root `$p`: each row of no role whose process lives,
+// then its wait and its shown file when it has them.
+export const SESSIONS_READ = `for f in "$p"/store/sessions/*; do [ -f "$f" ] && grep -q '"role":null' "$f" || continue; i=$(sed -n 's/.*"pid":"\\([0-9][0-9]*\\)".*/\\1/p' "$f"); [ -n "$i" ] && kill -0 "$i" 2>/dev/null && { printf '${SESSION_LINE}%s ' "\${f##*/}"; tr -d '\\n' < "$f"; echo; for k in waits shown; do g="$p/store/$k/\${f##*/}"; [ -f "$g" ] && { printf '@session-%s %s ' "$k" "\${f##*/}"; tr -d '\\n' < "$g"; echo; }; done; }; done;`
 
 /** The directory of the store they are kept in, one file a machine. */
 export const REMOTE_SESSIONS_DIR = 'remote-sessions'
@@ -67,6 +76,7 @@ export function withRemoteSessions(rows: Record<string, SessionRow>, sessions: r
   return { ...rows, ...Object.fromEntries(sessions.map((one): [string, SessionRow] => [`remote/${one.machine}/${one.id}`, {
     role: null, name: one.name, repo: one.repo, context_percent: one.context_percent, context_tokens: one.context_tokens, window: one.window,
     model: '', busy: false, updated_at: one.updated_at, machine: one.machine,
+    waiting: one.waiting ?? null, blocks: one.blocks ?? null, waiting_since: one.waiting_since ?? null, prose: one.prose ?? [],
   }])) }
 }
 

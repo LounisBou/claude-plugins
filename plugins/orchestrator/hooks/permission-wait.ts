@@ -11,8 +11,9 @@
 // holds the dialog. Only the operator answers a dialog: they are pushed on their phone (the host's
 // PushNotification) for an agent's and for an orchestrator's, and an orchestrator's row waits on them
 // (supervision.ts), on the coordinator's pane, until the dialog is forgotten; so does an agent's, on its
-// orchestrator's pane and the coordinator's. An auditor's or a coordinator's row waits too, with no
-// push and no line, for the « Décisions » tab (for-you-pane.ts); a session of no role is the operator's own tab. The module's
+// orchestrator's pane and the coordinator's. An auditor's, a coordinator's or a named session's of no role
+// waits too, with no push and no line, for the « Décisions » tab (for-you-pane.ts): the last is the operator's own
+// tab, which they may have left, or left on another machine (remote-session.ts). The module's
 // one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
@@ -182,8 +183,8 @@ function endWaits($: Relay, memory: DialogMemory): void {
 /*
  * The line sent to the agent's orchestrator within the bound, nothing sent once it passed. An agent's
  * dialog pushes the operator as it appears, orchestrator found or not, and is given its reminder at
- * the busy bound as soon as its session is known to be an agent's, whatever becomes of the first line. An orchestrator's goes to the operator (alert); an auditor's
- * or a coordinator's holds its row alone. No other session's sends or arms anything; a failure is one log line.
+ * the busy bound as soon as its session is known to be an agent's, whatever becomes of the first line. An orchestrator's goes to the operator (alert); an auditor's,
+ * a coordinator's or a named session's of no role holds its row alone. No other session's sends or arms anything; a failure is one log line.
  */
 async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: number, reminder: boolean): Promise<void> {
   let who = 'this session'
@@ -195,7 +196,8 @@ async function tell($: Relay, memory: DialogMemory, dialog: Dialog, bound: numbe
       return
     }
     const role = self.name ? roleOf(self.name) : null
-    if (self.name && (role === 'auditor' || role === 'coordinator')) {
+    // A named session of no role is the operator's own, maybe on another machine: its row says it waits on them.
+    if (self.name && (role === null || role === 'auditor' || role === 'coordinator')) {
       who = self.name
       if (!signal.aborted) await hold($, memory, dialog, self.name, self.pid)
       return
