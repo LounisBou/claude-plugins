@@ -9,6 +9,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -403,7 +404,8 @@ class Delivery(Folder):
         told = []
         for _ in range(2):
             out = io.StringIO()
-            with redirect_stdout(out), \
+            # A terminal is named otherwise where this runs on another system than the desk's.
+            with redirect_stdout(out), mock.patch.object(desk, "TTY", re.compile(re.escape(target.tty))), \
                     mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO("allô\x1b[201~\r".encode()))):
                 told.append((desk.main(["send", "--id", "request-1", "--deck", path, "--session", KEY]), json.loads(out.getvalue())))
         self.assertEqual(told, [(0, {"outcome": "delivered", "reason": None})] * 2)
