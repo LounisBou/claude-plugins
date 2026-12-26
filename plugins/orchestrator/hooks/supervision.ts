@@ -324,6 +324,7 @@ const WORDS = {
   choose: 'Choose',
   recommended: 'recommended',
   prose: 'Not asked with ask — answer in the tab of',
+  dialog: 'Asked in a dialog — answer in the tab of',
   nobodyWorks: 'Nobody works — waiting on:',
   notDelivered: 'not delivered',
   clearNotDelivered: 'clear « not delivered »',
@@ -653,6 +654,12 @@ export async function writeWait($: Host<'clock' | 'env' | 'fs' | 'process'>, id:
 
 // How a wait held for a permission dialog starts: what tells it from a declared one.
 export const DIALOG_BLOCKS = 'permission dialog: '
+
+/** The question a wait's `blocks` says is asked in a dialog of the session's tab, '' when it names none; null for any other wait. */
+export function askedInDialog(blocks: string | null | undefined): string | null {
+  const found = blocks?.startsWith(DIALOG_BLOCKS) ? /^AskUserQuestion(?: (.*))?$/.exec(blocks.slice(DIALOG_BLOCKS.length)) : null
+  return found ? found[1] ?? '' : null
+}
 
 // An orchestrator parked on a permission dialog waits on the operator (permission-wait.ts): its wait
 // says so, read by the pane on this machine and left with its row for a coordinator elsewhere.
@@ -1052,9 +1059,17 @@ export function standstillLines(own: SessionRow | null, agents: readonly Pick<Ag
   return lines.length > 0 ? lines : [`no session said what would wake it, since ${localMinute(own.awaits.since)}`]
 }
 
-// The questions the listed sessions wrote in prose, the oldest first, each under a head saying where to answer it.
+// The questions the listed sessions wrote in prose or ask in a dialog of their tab, the oldest first, each under a head
+// saying where to answer it.
 export function proseNotices(rows: readonly (SessionRow | null)[]): { head: string; text: string }[] {
-  return rows.flatMap(row => (row?.prose ?? []).map(one => ({ at: one.at, head: `${WORDS.prose} ${row?.name ?? 'unnamed'}${row?.machine ? ` on ${row.machine}` : ''} (${localMinute(one.at)})`, text: one.text })))
+  return rows.flatMap(row => {
+    const dialog = row?.waiting === 'operator' ? askedInDialog(row.blocks) : null
+    const asked = [
+      ...(row?.prose ?? []).map(one => ({ ...one, says: WORDS.prose })),
+      ...(dialog !== null ? [{ at: row?.waiting_since ?? '', text: dialog, says: WORDS.dialog }] : []),
+    ]
+    return asked.map(one => ({ at: one.at, head: `${one.says} ${row?.name ?? 'unnamed'}${row?.machine ? ` on ${row.machine}` : ''}${one.at ? ` (${localMinute(one.at)})` : ''}`, text: one.text }))
+  })
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     .map(({ head, text }) => ({ head, text }))
 }
@@ -3271,7 +3286,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           ],
         })
       }
-      // A question written in prose: its head, then the sentence under it. A standstill: its head, then its lines.
+      // A question written in prose or asked in a dialog: its head, then the sentence under it. A standstill: its head, then its lines.
       const proseBox = (one: { head: string; text: string }, say: (words: string) => unknown): unknown => el.Box({
         flexDirection: 'column',
         children: [el.Text({ color: 'warning', children: one.head }), el.Box({ paddingLeft: 2, children: [say(one.text)] })],
@@ -3387,7 +3402,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       // the operator is left without.
       const askedHere = new Set(asked.map(entry => sessionKey(entry.sender.session)))
       // A worker is drawn only while it waits on the operator (a permission dialog): it is one of those who wait for him.
-      const waits = blocks.filter(row => (row.role === 'orchestrator' || row.role === 'worker') && row.waiting === 'operator' && !askedHere.has(row.key))
+      const waits = blocks.filter(row => (row.role === 'orchestrator' || row.role === 'worker') && row.waiting === 'operator' && !askedHere.has(row.key) && askedInDialog(row.blocked) === null)
       const waiting = waits.length
       const noun = waits.every(row => row.role === 'orchestrator') ? 'orchestrator' : 'session'
       const waitsFor = `${waiting} ${noun}${waiting === 1 ? ' waits' : 's wait'} for you: ask the coordinator`

@@ -127,24 +127,24 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   const screen = await drawn(dollar)
   const questions = drawScreen(await drawCards(dollar, { requestId: ASKED_PANE }, ASKED_PANE, Number(await dollar.clock.now())) as Parameters<typeof drawScreen>[0], 120).join('\n')
   for (const said of [
-    'Autorisations (2)', 'Bash rm -r build', '38 min', 'onglet Agent: parser', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2',
+    'Autorisations (1)', 'Bash rm -r build', '38 min', 'onglet Agent: parser',
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
     'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
     'Constats à trancher (1)', 'a path that would lose a file (ligne 61)',
     'Chantiers (2)', 'En cours : buts 2/3 atteints · 4 ligne(s) hors but', 'Chantier terminé : buts 3/3 atteints · 2 ligne(s) hors but à trancher', 'onglet Orch: export',
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'des autres machines non montrés ici : box-2',
   ]) expect(screen).toContain(said)
-  for (const said of ['Questions à trancher (3)', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
+  for (const said of ['Questions à trancher (4)', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
   for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
 
   // The counts' own clock, started with the bar, reads them again with no draw.
   await dollar.ui.open({ id: PANE_ID, title: '' })
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 7 })
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 4, [FOR_YOU_PANE]: 6 })
   files.delete(`${ROOT}/round/q-open.json`)
   written.delete(`${ROOT}/round/q-open.json`)
   ticks[0]!()
-  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 3; i++) await new Promise(done => setTimeout(done, 5))
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 2, [FOR_YOU_PANE]: 7 })
+  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 4; i++) await new Promise(done => setTimeout(done, 5))
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 6 })
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 
@@ -161,7 +161,9 @@ test('a question dialog is titled « question posée dans l’onglet », with th
     [`${ROOT}/store/sessions/s-work`, row('Agent: parser', 'worker')],
     [`${ROOT}/store/waits/s-work`, wait('Agent: parser', '')],
   ])
-  const screen = await drawn(world(files, '').dollar)
+  const { dollar } = world(files, '')
+  const screen = drawScreen(await drawCards(dollar, { requestId: ASKED_PANE }, ASKED_PANE, Number(await dollar.clock.now())) as Parameters<typeof drawScreen>[0], 120).join('\n')
+  expect(await drawn(dollar)).not.toContain('question posée')
   expect(screen.split('question posée dans l’onglet').length).toBe(3)
   expect(screen).toContain('Which export format?')
   expect(screen).not.toContain('AskUserQuestion')
