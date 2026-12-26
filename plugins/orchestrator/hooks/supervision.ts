@@ -1436,7 +1436,7 @@ Promise<{ tty: string | null; name: string | null; pid: string | null; known: bo
  * no process: what a walk that did not finish on a loaded machine could not say, and a session whose row is not written
  * yet. Its name, null when no record names it, and the pids of the records that carry the id, each the name of its
  * file: a host that was killed leaves its record behind, and a session resumed runs in another process. `entry`: what
- * it was started from (`cli`, `claude-desktop`, `sdk-cli`), null when unsaid.
+ * it was started from (a terminal, the desktop application, a program), null when unsaid.
  */
 export async function recordedSelf($: Host<'env' | 'fs'>, sessionId: string): Promise<{ name: string | null; pids: string[]; entry: string | null }> {
   const dir = `${await configDir($)}/sessions`
