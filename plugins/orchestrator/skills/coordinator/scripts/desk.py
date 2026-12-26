@@ -50,6 +50,10 @@ KEY = re.compile(r"[^\x00-\x1f\x7f]{1,300}")
 TTY = re.compile(r"/dev/ttys\d+")
 PANE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*:@\d+(\.%\d+)")
 PASTED = re.compile(r"\[Pasted text #\d+[^\]]*\]")  # a long paste, in the CLI's box
+BOX = "❯\xa0"  # the CLI's box; a menu's « ❯ » has a plain space
+# The box on the screen and no menu, for tmux itself to tell: a question that comes up between a look and Enter would take it.
+ASKS_NOTHING = "#{&&:#{C/r:^%s},#{?#{C/r:^ *❯ [0-9]},0,1}}" % BOX
+REFUSED = "refused"
 CONTROLS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 Target = collections.namedtuple("Target", "kind key tty pane waiting")
@@ -273,7 +277,10 @@ class Pane:
         return False
 
     def enter(self):
-        self.run(["-S", self.server, "send-keys", "-t", self.pane, "Enter"])
+        """Presses Enter where the box still shows, in one command: False when it no longer did."""
+        done = self.run(["-S", self.server, "if-shell", "-F", "-t", self.pane, ASKS_NOTHING,
+                         "send-keys -t %s Enter" % self.pane, "display-message -p " + REFUSED])
+        return done is None or done.stdout.decode("utf-8", "replace").strip() != REFUSED
 
 
 class Tab:
@@ -304,7 +311,11 @@ class Tab:
                         'return "done"' % applescript(text)) is not None
 
     def enter(self):
-        self.ask('tell s to write text (character id 13) newline no\nreturn "done"')
+        """The same, in one script."""
+        said = self.ask('set shown to (contents of s) as text\n'
+                       'if shown does not contain %s or shown contains "❯ 1." then return "%s"\n'
+                       'tell s to write text (character id 13) newline no\nreturn "done"' % (applescript(BOX), REFUSED))
+        return said is None or said.strip() != REFUSED
 
 
 class Far(Pane):
@@ -316,8 +327,8 @@ class Far(Pane):
         self.argv, self.pane, self.server = argv, pane, "remote"
 
     def run(self, args, text=None):
-        # The words are this file's own and a pane's id: none needs a quote. The server is the ssh's, not a local socket.
-        command = self.argv[-1].replace("{}", " ".join(args[2:]))
+        # The words are this file's own and a pane's id, none with a sign the outer double quotes would read. The server is the ssh's, not a local socket.
+        command = self.argv[-1].replace("{}", " ".join(shlex.quote(word) for word in args[2:]))
         try:
             return subprocess.run(self.argv[:-1] + [command], input=text or b"", capture_output=True, check=False, timeout=2 * RUN_MAX)
         except (OSError, subprocess.SubprocessError):
@@ -398,7 +409,8 @@ def deliver(target, text):
     if not until(place, lambda now: now and now != held and alone(now, text), max(PROMPT_MAX, place.wait)):
         now = prompt(place.screen())
         return kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
-    place.enter()
+    if not place.enter():
+        return kept("clipboard", "no-prompt")
     left = until(place, lambda now: now is not None and not alone(now, text), max(SENT_MAX, place.wait))
     return Outcome("delivered", None) if left else kept("clipboard", "unsure")
 

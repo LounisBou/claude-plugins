@@ -295,6 +295,11 @@ class Delivery(Folder):
         self.assertEqual(self.give(self.session(), text), ("delivered", None))
         self.assertEqual((self.sent(), self.clipboard), ([text], []))
 
+    def test_a_text_is_sent_whatever_letter_ends_its_lines(self):
+        for text in ("et voilà", "voilà\nla suite à", "1. un", "❯ 1. Yes"):
+            self.assertEqual(self.give(self.session(), text), ("delivered", None), text)
+        self.assertEqual(self.clipboard, [])
+
     def test_a_text_already_typed_is_never_written_over(self):
         target = self.session("brouillon")
         self.assertEqual(self.give(target), ("clipboard", "typed"))
@@ -350,6 +355,22 @@ class Delivery(Folder):
     def test_a_question_that_comes_up_after_the_paste_receives_no_enter(self):
         self.assertEqual(self.give(self.session(mode="asks")), ("clipboard", "no-prompt"))
         self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_question_that_comes_up_as_enter_is_pressed_receives_no_enter(self):
+        target = self.session(mode="asks")
+        place = desk.place_of(target)
+        place.paste("bonjour")
+        self.assertTrue(desk.until(place, lambda now: now is None, 5))
+        self.assertFalse(place.enter())
+        self.assertEqual(self.sent(), [])
+        with mock.patch.object(desk.Pane, "enter", return_value=False):
+            self.assertEqual(self.give(self.session()), ("clipboard", "no-prompt"))
+        self.assertEqual(self.clipboard, ["bonjour"])
+
+    def test_a_tab_is_asked_whether_it_still_shows_its_box_as_enter_is_pressed(self):
+        for said, pressed in (("refused\n", False), ("done\n", True), (None, True)):
+            with mock.patch.object(desk, "osascript", return_value=said):
+                self.assertEqual(desk.Tab("/dev/ttys009").enter(), pressed)
 
     def test_a_draft_begun_just_before_the_paste_is_not_sent(self):
         target, paste = self.session(), desk.Pane.paste
