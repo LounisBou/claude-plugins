@@ -8,6 +8,7 @@ import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
 import { trialLines } from './lib/yield.ts'
+import { todoPath } from '../../../hooks/todo-format.ts'
 
 let dir = ''
 // The real path: the script resolves its record's, and macOS's temporary directory is a link.
@@ -1245,4 +1246,16 @@ test('a defect nobody saw happen is opened as a finding, which calls no worker; 
   assert.deepEqual([rows()[0]?.['class'], rows()[0]?.['seen']], ['defect', 'operator, 2026-12-25: « corrige-le »'])
   await cli(['close', r, '1', '--verdict', 'pass', '--from', 'none'])
   assert.match(await cli(['seen', r, '1', 'again']), /^1\|\|ERROR: seen: row 1 is not open/)
+})
+
+test('the open rows read by another session name the requests kept in the list of the record\'s owner', async () => {
+  await withGoals()
+  await cli(['open', rec(), '--class', 'defect', '--tier', 'light'])
+  writeFileSync(`${rec()}.owner`, 'Orch: movies\n')
+  const list = todoPath(stateRoot(deps().env), 'Orch: movies')
+  mkdirSync(dirname(list), { recursive: true })
+  const item = (id: number, state: string): string => JSON.stringify({ v: 1, id, opened: '2026-12-01T00:00:00Z', label: 'l', state, verdict: '', words: 'w', said_at: '2026-12-01', from: 'Orch: movies' })
+  writeFileSync(list, `${item(1, 'closed')}\n${item(2, 'open')}\n`)
+  assert.match(await cli(['summary', rec(), '--open']), /WARNING: 1 open request\(s\) of the operator are in the list of Orch: movies: .*`todo` take with from "Orch: movies"\n$/)
+  assert.doesNotMatch(await cli(['summary', rec()]), /open request/)
 })
