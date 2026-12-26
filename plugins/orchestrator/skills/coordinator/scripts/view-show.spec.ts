@@ -12,7 +12,7 @@ const NAME = 'Orch: far'
 const SOCKET = 'orch-0a0b0c0d'
 
 // A state directory holding the remote row `over` changes, its machine mapped, and a process table that shows `table`.
-async function show(args: readonly string[], options: { selects?: boolean; over?: Record<string, unknown>; table?: string; session?: Record<string, unknown>; ran?: string[] } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
+async function show(args: readonly string[], options: { over?: Record<string, unknown>; table?: string; session?: Record<string, unknown>; ran?: string[] } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'view-show-'))
   const row = {
     name: NAME, role: 'orchestrator', context_tokens: 1, context_percent: 1, window: 100, waiting: null, blocks: null, waiting_since: null,
@@ -30,7 +30,7 @@ async function show(args: readonly string[], options: { selects?: boolean; over?
   const $ = {
     ...host,
     clock: { ...host.clock, sleep: () => Promise.resolve() },
-    process: { run: (argv: readonly string[]) => (argv[0]?.endsWith('ssh') && options.ran?.push(argv.join(' ')), Promise.resolve(argv[0]?.endsWith('ssh') && options.selects ? { exitCode: 0, stdout: '', stderr: '' } : argv[0] === 'ps' && table !== '' ? { exitCode: 0, stdout: table, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'none' })) },
+    process: { run: (argv: readonly string[]) => (argv[0]?.endsWith('ssh') && options.ran?.push(argv.join(' ')), Promise.resolve(argv[0] === 'ps' && table !== '' ? { exitCode: 0, stdout: table, stderr: '' } : { exitCode: 1, stdout: '', stderr: 'none' })) },
   }
   const out: string[] = []
   const err: string[] = []
@@ -63,24 +63,24 @@ describe('view-show', () => {
     assert.deepEqual((await show(['Photos'], { table, session: { ...session, home: null, tmux: null } })).err, ['view-show: Photos runs in no home server of mini: it has no view'])
   })
 
-  it('shows by its key the very session, in its own window, whatever others are named', async () => {
-    const table = `600 ttys018 1 /bin/sh <root>/views/mini-${SOCKET}.sh\n`
+  it('tells by its key where the very session types, whatever others are named, and shows nothing', async () => {
     const session = { id: 's-1', name: NAME, machine: 'mini', repo: null, context_percent: 1, context_tokens: 1, window: 100, updated_at: new Date().toISOString(), home: SOCKET, tmux: 'home:@7.%9' }
-    for (const [key, window] of [[`remote/${NAME}`, '0'], ['remote/mini/s-1', '@7']] as const) {
+    for (const [key, pane] of [[`remote/${NAME}`, 'home:0'], ['remote/mini/s-1', '%9']] as const) {
       const ran: string[] = []
-      assert.deepEqual(await show(['--key', key], { table, session, ran, selects: true }), { code: 0, out: ['/dev/ttys018'], err: [] })
-      assert.match(ran[0] ?? '', new RegExp(`select-window -t home:${window}"$`))
+      const { code, out } = await show(['--pane', key], { session, ran })
+      const told = JSON.parse(out[0] ?? '') as { argv: string[]; pane: string }
+      assert.deepEqual([code, told.pane, told.argv[0], told.argv.at(-2), told.argv.at(-1), ran], [0, pane, '/usr/bin/ssh', 'me@mini', `zsh -lc "tmux -L ${SOCKET} {}"`, []])
     }
   })
 
-  it('shows nothing by a key whose window cannot be selected, or that no session has', async () => {
-    const table = `600 ttys018 1 /bin/sh <root>/views/mini-${SOCKET}.sh\n`
-    assert.deepEqual(await show(['--key', `remote/${NAME}`], { table }), { code: 1, out: [], err: [`view-show: the window of ${NAME} could not be shown on mini`] })
-    assert.deepEqual((await show(['--key', 'remote/mini/s-2'], { table })).err, ['view-show: no remote session is named mini/s-2'])
-    assert.equal((await show(['--key', 'sessions/s-1'], { table })).code, 1)
+  it('tells nothing by a key that no session has, or whose pane is not known', async () => {
+    const session = { id: 's-1', name: 'Photos', machine: 'mini', repo: null, context_percent: 1, context_tokens: 1, window: 100, updated_at: new Date().toISOString(), home: SOCKET, tmux: null }
+    assert.deepEqual((await show(['--pane', 'remote/mini/s-2'], { session })).err, ['view-show: no remote session is named mini/s-2'])
+    assert.deepEqual((await show(['--pane', 'remote/mini/s-1'], { session })).err, ['view-show: where Photos types on mini is not known'])
+    assert.equal((await show(['--pane', 'sessions/s-1'], { session })).code, 1)
   })
 
   it('refuses any other call than one name', async () => {
-    for (const args of [[], [NAME, 'more'], ['--key']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote session's name> | --key <its key in deck.json>"])
+    for (const args of [[], [NAME, 'more'], ['--pane']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote session's name> | --pane <its key in deck.json>"])
   })
 })

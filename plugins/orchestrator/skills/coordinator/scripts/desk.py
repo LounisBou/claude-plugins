@@ -41,7 +41,7 @@ PROMPT_MAX = 3.0  # a session's box after a paste
 SENT_MAX = 10.0  # the same after Enter, on a loaded Mac
 LOOK = 0.1
 RUN_MAX = 10
-VIEW_MAX = 60  # an ssh, then iTerm2
+VIEW_MAX = 20  # the plugin's own files
 KEPT = 24 * 3600  # an answered id
 TEXT_MAX = 20000
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
@@ -231,6 +231,7 @@ class Pane:
     """A session in a pane of tmux, which says what is dimmed."""
 
     dims = True
+    wait = 0.0
 
     def __init__(self, tty, pane):
         self.tmux, self.pane = program("tmux"), pane
@@ -279,6 +280,7 @@ class Tab:
     """A session in a tab of iTerm2, whose text comes without its dimming: a hint reads as typed text."""
 
     dims = False
+    wait = 0.0
 
     def __init__(self, tty):
         self.tty = tty
@@ -305,19 +307,41 @@ class Tab:
         self.ask('tell s to write text (character id 13) newline no\nreturn "done"')
 
 
-def view_of(key):
-    """The tab that shows a remote session here, in its own window, opened first where there is none; None when it cannot be."""
+class Far(Pane):
+    """The pane of a session on another machine, by its id: the window its server shows to all may change at any time."""
+
+    wait = 15.0  # at least, for a box to change: an ssh and a login shell a look
+
+    def __init__(self, argv, pane):
+        self.argv, self.pane, self.server = argv, pane, "remote"
+
+    def run(self, args, text=None):
+        # The words are this file's own and a pane's id: none needs a quote. The server is the ssh's, not a local socket.
+        command = self.argv[-1].replace("{}", " ".join(args[2:]))
+        try:
+            return subprocess.run(self.argv[:-1] + [command], input=text or b"", capture_output=True, check=False, timeout=2 * RUN_MAX)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def there(self):
+        done = self.run(["-S", self.server, "list-panes", "-t", self.pane])
+        return done is not None and done.returncode == 0
+
+
+def far(key):
+    """Where a session of another machine types; None when it is not known or does not answer."""
     try:
-        done = subprocess.run([os.path.join(HERE, "view-show.sh"), "--key", key], capture_output=True, check=False, timeout=VIEW_MAX)
-    except (OSError, subprocess.SubprocessError):
+        done = subprocess.run([os.path.join(HERE, "view-show.sh"), "--pane", key], capture_output=True, check=False, timeout=VIEW_MAX)
+        told = json.loads(done.stdout)
+        place = Far(told["argv"], told["pane"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return None
-    tty = done.stdout.decode("utf-8", "replace").strip()
-    return Tab(tty) if done.returncode == 0 and TTY.fullmatch(tty) else None
+    return place if place.there() else None
 
 
 def place_of(target):
     if target.kind == "remote":
-        return view_of(target.key)
+        return far(target.key)
     if taken(target):
         return None
     place = Pane(target.tty, target.pane) if target.kind == "tmux" else Tab(target.tty)
@@ -366,15 +390,16 @@ def deliver(target, text):
     held = prompt(place.screen())
     if held is None:
         return kept("clipboard", "no-prompt")
-    if held and place.dims:
+    # Where a hint reads as typed text, a box that already looks as it would after the paste cannot tell the paste came.
+    if held and (place.dims or alone(held, text)):
         return kept("clipboard", "typed")
     if not place.paste(text):
         return kept("failed", "gone")
-    if not until(place, lambda now: now and alone(now, text), PROMPT_MAX):
+    if not until(place, lambda now: now and now != held and alone(now, text), max(PROMPT_MAX, place.wait)):
         now = prompt(place.screen())
         return kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
     place.enter()
-    left = until(place, lambda now: now is not None and not alone(now, text), SENT_MAX)
+    left = until(place, lambda now: now is not None and not alone(now, text), max(SENT_MAX, place.wait))
     return Outcome("delivered", None) if left else kept("clipboard", "unsure")
 
 

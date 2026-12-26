@@ -79,7 +79,7 @@
 |---|---|---|
 | Sous tmux | `capture-pane -p -e`, puis `input_line` : saisie vide | `load-buffer`, `paste-buffer -p -d`, puis Entrée |
 | Onglet simple | contenu de l'onglet : saisie vide | collage encadré par AppleScript, puis Entrée |
-| Distante | sa vue ouverte par `view-show.sh`, puis comme un onglet simple | la même |
+| Distante | son volet tmux, par ssh, sous son identifiant (`view-show.sh --pane`), quelle que soit la fenêtre affichée | la même |
 
 - [ ] Tests : saisie vide, `delivered` ; texte déjà saisi, `clipboard` et rien d'écrit ; aucune saisie visible (un menu, une question), `clipboard` ; session en attente d'une décision, `clipboard` ; session disparue, `failed` et texte dans le presse-papiers.
 - [ ] Test : un texte avec guillemets, accents, `$(date)` et un saut de ligne arrive à l’identique, en un seul message.

@@ -428,11 +428,56 @@ class Delivery(Folder):
         with mock.patch.object(desk, "osascript", iterm):
             self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("delivered", None))
             self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys008", None, False)), ("failed", "gone"))
-            for printed, outcome in (("/dev/ttys009\n", "delivered"), ("", "failed")):
-                done = subprocess.CompletedProcess([], 0 if printed else 1, printed.encode(), b"")
-                with mock.patch.object(desk.subprocess, "run", return_value=done) as ran:
-                    self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)).outcome, outcome)
-                self.assertEqual(ran.call_args.args[0][1:], ["--key", KEY])
+
+    def far(self, pane, told=None):
+        """The program that tells where a session of another machine types: here, in this machine's own tmux."""
+        run = subprocess.run
+
+        def ran(argv, **options):
+            if not argv[0].endswith("view-show.sh"):
+                return run(argv, **options)
+            self.assertEqual(argv[1:], ["--pane", KEY])
+            answer = json.dumps({"argv": ["/bin/sh", "-c", "tmux -L one {}"], "pane": pane}) if told is None else told
+            return subprocess.CompletedProcess(argv, 0, answer.encode(), b"")
+
+        return mock.patch.object(desk.subprocess, "run", ran)
+
+    def test_a_session_of_another_machine_has_the_text_whatever_window_is_shown(self):
+        pane = self.session().pane
+        self.tmux("new-window")
+        text = "C'est « prêt » : $(date) \"Zoé\""
+        with self.far(pane):
+            self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False), text), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), ([text], []))
+
+    def test_a_draft_on_another_machine_is_never_written_over(self):
+        with self.far(self.session("brouillon").pane):
+            self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("clipboard", "typed"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_session_of_another_machine_out_of_reach_leaves_the_text_in_the_clipboard(self):
+        self.session()
+        for pane, told in (("%99", None), ("%0", ""), ("%0", "[]")):
+            with self.far(pane, told):
+                self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("failed", "gone"))
+        self.assertEqual(desk.Far(["/nowhere/ssh", "{}"], "%0").there(), False)
+
+    def test_a_draft_is_not_sent_by_a_tab_that_shows_the_paste_late(self):
+        for draft, reason in (("[Pasted text #1 +30 lines]", "typed"), ("bonjour", "typed"), ("brouillon", "added")):
+            shown = {"box": draft, "late": 0, "entered": 0}
+
+            def iterm(script, shown=shown, draft=draft):
+                if "[200~" in script:
+                    shown.update(box=draft + "bonjour", late=3)
+                elif "character id 13" in script:
+                    shown["entered"] += 1
+                shown["late"] -= 1
+                box = draft if shown["late"] > 0 else shown["box"]
+                return RULE + "\n❯\u00a0" + box + "\n" + RULE + "\n"
+
+            with mock.patch.object(desk, "osascript", iterm):
+                self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("clipboard", reason))
+            self.assertEqual(shown["entered"], 0)
 
 
 class Requests(Folder):

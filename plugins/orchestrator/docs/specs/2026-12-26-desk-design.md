@@ -32,7 +32,8 @@ free. The coordinator would have to run, and every request would fill its contex
   there the text is pasted all the same. In both, Enter is pressed only once the prompt holds the text
   alone: after a draft it stays added to the draft, unsent.
 - **The right session.** The deck may be a minute old and a terminal is used again: one where the host's
-  records name another session gets nothing. A remote session is found by its key, its own window shown first.
+  records name another session gets nothing. A remote session is found by its key and typed to in its own
+  tmux pane, over ssh, whatever window its server shows.
 
 ## Next, each usable alone
 
