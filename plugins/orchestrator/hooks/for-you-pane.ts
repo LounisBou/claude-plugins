@@ -4,11 +4,11 @@
 // button when one is cut; his questions are cards of « Questions »
 // (a coordinator's draws them with their controls, supervision.ts), the rest of « Décisions ».
 // Read from what the module already keeps:
-// the sessions' rows (a permission dialog, a question written in prose, the pull requests waiting on
+// the sessions' rows (a permission dialog, a question asked in one or written in prose, the pull requests waiting on
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
 // answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
-import { DIALOG_BLOCKS, hostsOf, readOpenSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
+import { askedInDialog, DIALOG_BLOCKS, hostsOf, readOpenSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { askedAsEntry, askedGroups, readAsked, type Asked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
@@ -110,10 +110,10 @@ export async function readWaiting($: Held, known?: { open: OpenSessions; asked: 
       const at = { tab: row.name ?? 'sans nom', machine: row.machine ?? null }
       if (row.machine) machines.set(row.machine.toLowerCase(), row.machine)
       const dialog = row.waiting === 'operator' && row.blocks?.startsWith(DIALOG_BLOCKS) ? row.blocks.slice(DIALOG_BLOCKS.length) : null
-      // A question dialog names its question, not a call (permission-wait.ts): titled as what it is, never by its tool.
-      const question = /^AskUserQuestion(?: (.*))?$/.exec(dialog ?? '')
-      const title = question ? { what: 'question posée dans l’onglet', ...(question[1] ? { detail: question[1] } : {}) } : { what: dialog ?? '' }
-      if (dialog !== null) entries.push({ kind: 'dialog', ...title, blocks: null, since: row.waiting_since ?? null, ...at })
+      // A question dialog names its question, not a call (permission-wait.ts): a question, titled as what it is, never by its tool.
+      const question = dialog === null ? null : askedInDialog(row.blocks)
+      if (question !== null) entries.push({ kind: 'question', what: 'question posée dans l’onglet', ...(question ? { detail: question } : {}), blocks: null, since: row.waiting_since ?? null, ...at })
+      else if (dialog !== null) entries.push({ kind: 'dialog', what: dialog, blocks: null, since: row.waiting_since ?? null, ...at })
       for (const one of row.prose ?? []) entries.push({ kind: 'question', what: one.text, blocks: null, since: one.at, ...at })
       // The wait he declared on, when it is neither a dialog nor the module's own listing of the pull requests.
       const declared = row.waiting === 'operator' && dialog === null && !row.blocks?.startsWith(WAITS_HEAD) ? row.blocks ?? '' : ''

@@ -17,7 +17,7 @@
 // one hook on `tool.check` is here, so an agent's removal ask is refused (removal-refusal.ts)
 // before it is noted: a refused call shows no dialog.
 import { NOTICE_TTL_MS, isDegradedPass, withDeadline } from './stop-gate.ts'
-import { DIALOG_BLOCKS, endDialogWait, holdDialogWait, orchestratorOn, selfOf } from './supervision.ts'
+import { DIALOG_BLOCKS, endDialogWait, holdDialogWait, orchestratorOn, refreshDeck, selfOf } from './supervision.ts'
 import { roleOf } from './session-name.ts'
 import { logLine } from './module-io.ts'
 import { askOfDialog, stableJson } from '../core/permission-ask.ts'
@@ -142,7 +142,7 @@ export function dialogLine(agent: string, dialog: Dialog, tty: string | null, re
   return `[module] ${agent} waits on a permission dialog: ${what}${reason}; the operator answers it in its tab${tab}`
 }
 
-type Relay = Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool'>
+type Relay = Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'tool' | 'ui' | 'prompt'>
 
 // The operator told on their phone: the host's own notification, which says when it sends none.
 async function push($: Relay, memory: DialogMemory, dialog: Dialog, text: string, again = false): Promise<void> {
@@ -156,14 +156,16 @@ async function push($: Relay, memory: DialogMemory, dialog: Dialog, text: string
   if (!again) await logLine($, 'supervision', `permission: no push: ${String(answer?.['deny'] ?? result?.['disabledReason'] ?? answer?.['text'] ?? 'no answer')}`)
 }
 
-// A session's dialog still open: its row waits on the operator, until the dialog is no longer open.
+// A session's dialog still open: its row waits on the operator, until the dialog is no longer open. The deck is written
+// at both, as the pane reads the row itself: a deck left to its beat shows a question a minute after its answer.
 async function hold($: Relay, memory: DialogMemory, dialog: Dialog, name: string, pid: string | null): Promise<void> {
   const sessionId = await $.session.id()
   if (!memory.open.includes(dialog)) return
   const blocks = `${DIALOG_BLOCKS}${dialogWhat(dialog)}`
   const held = holdDialogWait($, sessionId, name, pid, blocks).catch(err => logLine($, 'supervision', `permission: the row was not held: ${messageOf(err)}`))
-  memory.held.set(dialog, () => held.then(() => endDialogWait($, sessionId, blocks)))
+  memory.held.set(dialog, () => held.then(() => endDialogWait($, sessionId, blocks)).then(() => refreshDeck($)))
   await held
+  void refreshDeck($)
 }
 
 // An orchestrator's dialog still open: its row waits on the operator, and the operator is pushed.

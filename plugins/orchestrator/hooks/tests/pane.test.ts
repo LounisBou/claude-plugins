@@ -4922,6 +4922,20 @@ test('a coordinator\'s pane draws an auditor\'s prose question, and what an orch
   expect(drawn).toContain('Agent: s-1 · Run the whole suite · no end announced')
 })
 
+test('a coordinator\'s « Questions » tab lists the question a session asks in a dialog of its tab, once, and no other dialog', async () => {
+  const pane = fleet({ a: fleetRow('Orch: a'), u: orch('Audit: a', { role: 'auditor' }) }, {})
+  const waits = SESSIONS.replace('/sessions', '/waits')
+  const wait = (name: string, call: string) => JSON.stringify({ name, pid: null, waiting: 'operator', blocks: `permission dialog: ${call}`, waiting_since: '2026-12-02T15:26:00.000Z' })
+  pane.fx.files.set(`${waits}/a`, wait('Orch: a', 'AskUserQuestion Which page goes first?'))
+  pane.fx.files.set(`${waits}/u`, wait('Audit: a', 'Bash ls'))
+  await pane.open()
+  const asked = shown(await pane.drawAsked()).join('\n')
+  expect(asked).toContain('Asked in a dialog — answer in the tab of Orch: a')
+  expect(asked).toContain('Which page goes first?')
+  expect(asked).not.toContain('waits for you')
+  expect(asked).not.toContain('Bash ls')
+})
+
 // Row 722: after row 704 a remote orchestrator's own prose and wait reached the pane, its workers' did not.
 test('a coordinator\'s pane draws the workers of an orchestrator on another machine: the one on a permission dialog, its question in prose and what it waits on', async () => {
   const pane = fleet({}, {})

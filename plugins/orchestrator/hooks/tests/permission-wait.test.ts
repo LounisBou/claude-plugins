@@ -409,6 +409,27 @@ test("a worker's dialog holds its row waiting on the operator, with its command,
   expect(waiting()).toMatchObject({ waiting: null })
 })
 
+test("a dialog is on the deck as it opens, and off it as its call ends, with no wait for the deck's beat", async () => {
+  const name = 'scratch notes'
+  const d = disk(new Map([[`${STATE}/store/sessions/s-one`, JSON.stringify({ role: null, name, pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: new Date().toISOString() })]]))
+  const f = fake({ name, role: null })
+  f.parts = {
+    ...f.parts,
+    session: { id: async () => 's-one' },
+    fs: { ...d.fs, list: async (dir: string) => [...d.files.keys()].filter(p => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes('/')).map(p => ({ name: p.slice(dir.length + 1), kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })) },
+    process: { run: async (argv: readonly string[]) => (logLineOf(argv) !== null ? { exitCode: 0, stdout: '', stderr: '' } : lockRun(argv, d.files) ?? d.process.run(argv)) },
+    clock: { ...f.parts.clock, ...d.clock },
+  }
+  const deck = () => JSON.parse([...d.files].find(([path]) => path.endsWith('/deck.json'))?.[1] ?? 'null')
+  const hooks = mounted()
+  await hooks.request(f, { ...REQUEST, tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which page goes first?' }] } })
+  await later(100, null)
+  expect(deck()?.for_you).toMatchObject([{ kind: 'question', detail: 'Which page goes first?', tab: name }])
+  await hooks.call(f, { tool: 'AskUserQuestion', tool_use_id: 'toolu_2' } as Events['tool.call'])
+  await later(100, null)
+  expect(deck()?.for_you).toEqual([])
+})
+
 test('a dialog still open past the busy bound is reminded once; one answered before its bound is reminded nothing', async () => {
   const hooks = mounted()
   const f = fake()
