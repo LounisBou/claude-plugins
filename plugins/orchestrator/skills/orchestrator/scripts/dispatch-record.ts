@@ -297,6 +297,8 @@ interface Context {
   readonly ownerFile: string
   writing: boolean
   claimed: boolean
+  /** The write is of a session that is not the record's owner: accepted, registered under nobody. */
+  foreign: boolean
   registerAbsent: boolean
   /** The row the write touched, once known: the dispatch event names it. */
   row: string | null
@@ -438,23 +440,21 @@ function sameCommit(ctx: Context, a: string, b: string): boolean {
 }
 
 /**
- * A write is refused when the record belongs to another orchestration: rows and goals are read
- * back by the stop gate as the session's own, and a session made to answer for another's work
- * ends on a question that is not its own. Outside any session (the operator's own shell) a write
- * is accepted; inside one, only the owner's.
+ * A record's owner is the orchestration whose stop gate and pane answer for its rows: the first
+ * orchestration to write it, until a takeover passes it on. It refuses no write: any session that
+ * takes up the project's work, of another orchestration or of none, writes its rows (the operator,
+ * 2026-12-26: « le travail doit pouvoir être repris par n'importe quel agent avec ou sans rôle »).
+ * Such a write leaves the owner as it is, and registers nothing under the writer.
  */
 function guardOwner(ctx: Context): void {
   if (setting(ctx.deps.env, 'CLAUDE_CODE_SESSION_ID') !== undefined) {
     const me = sessionOrchestration(ctx.deps.env)
-    // No owner yet, or an empty file: claim now, before the write, so of two first writers one
-    // claim stands and the other reads the winner back and is refused.
+    // No owner yet, or an empty file: claim now, before the write, so of two first writers one claim stands.
     const { owner, claimed } = me !== '' && isDir(dirname(ctx.record))
       ? claimOwner(ctx.ownerFile, me, orchForm)
       : { owner: orchForm(firstLineOf(ctx.ownerFile)), claimed: false }
     if (claimed) ctx.claimed = true
-    if (owner !== '' && me !== owner) {
-      die(ctx, `${ctx.cmd}: ${ctx.record} belongs to ${owner}, and this session is ${me || 'no orchestration it can tell'}: a record belongs to one orchestration, so open your own beside your briefs and hand ${owner} the work by message`)
-    }
+    ctx.foreign = owner !== '' && me !== owner
   }
   ctx.writing = true
 }
@@ -474,7 +474,7 @@ const recordThere = (ctx: Context): boolean => isFile(ctx.record) || (ctx.regist
  * makes a session answer for rows it did not write. Never fails the command.
  */
 function registerRecord(ctx: Context): void {
-  if (!ctx.writing && !readsOwnRecord(ctx)) return
+  if (ctx.foreign || (!ctx.writing && !readsOwnRecord(ctx))) return
   const session = setting(ctx.deps.env, 'CLAUDE_CODE_SESSION_ID')
   if (session === undefined || !recordThere(ctx)) return
   try {
@@ -1470,7 +1470,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
     cmd, record, deps,
     goalsFile: goalsFileOf(record),
     ownerFile: ownerFileOf(record),
-    writing: false, claimed: false, registerAbsent: false, row: null, unchanged: false,
+    writing: false, claimed: false, foreign: false, registerAbsent: false, row: null, unchanged: false,
   }
   let code = 0
   try {

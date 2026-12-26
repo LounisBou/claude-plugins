@@ -684,7 +684,7 @@ test('goals: handed to goals.ts, the record registered from its first write', as
   assert.equal(readFileSync(join(dir, 'state', 'records', 's1'), 'utf8'), `${join(dir, 'p', 'r.jsonl')}\n`)
 })
 
-test('the owner: claimed by the first write, refused to another orchestration, given back on a failed write', async () => {
+test('the owner: claimed by the first write, given back on a failed write, and refusing no session that takes up the rows', async () => {
   await withGoals()
   const sessions = join(dir, 'cfg', 'sessions')
   mkdirSync(sessions, { recursive: true })
@@ -697,9 +697,12 @@ test('the owner: claimed by the first write, refused to another orchestration, g
   assert.equal(existsSync(`${r}.owner`), false)
   assert.equal(await cli(['open', r, '--class', 'c', '--tier', 'deep'], s1()), `0|1\n|${noEnd(1)}`)
   assert.equal(readFileSync(`${r}.owner`, 'utf8'), 'Orch: build\n')
-  assert.equal(await cli(['round', r, '1'], deps({ CLAUDE_CODE_SESSION_ID: 's2' })),
-    `1||ERROR: round: ${r} belongs to Orch: build, and this session is Orch: other: a record belongs to one orchestration, so open your own beside your briefs and hand Orch: build the work by message\n`)
-  assert.match(await cli(['round', r, '1'], deps({ CLAUDE_CODE_SESSION_ID: 's3' })), /this session is no orchestration it can tell/)
+  // Another orchestration, and a session of none, write the rows: the owner stays, nothing is registered under them.
+  assert.equal(await cli(['round', r, '1'], deps({ CLAUDE_CODE_SESSION_ID: 's2' })), '0||')
+  assert.equal(await cli(['note', r, '1', 'taken up'], deps({ CLAUDE_CODE_SESSION_ID: 's3' })), '0||')
+  assert.deepEqual([rows()[0]?.['rounds'], rows()[0]?.['note']], [1, 'taken up'])
+  assert.equal(readFileSync(`${r}.owner`, 'utf8'), 'Orch: build\n')
+  assert.equal(existsSync(join(dir, 'state', 'records', 's3')), false)
   // Outside any session, the operator's shell writes.
   assert.equal(await cli(['round', r, '1']), '0||')
   // A read by another claims and registers nothing; a read by the owner registers.

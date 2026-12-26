@@ -157,13 +157,13 @@
 #
 # The record belongs to the PROJECT being built, not to this plugin: the default table
 # ships here, a project's corrections belong with that project's state. Inside it a record
-# belongs to ONE orchestration: the first write names it in `<record>.owner` (the orchestration's
-# name as the host spells it, without its reference) and a write from any other is refused, naming
-# the record's path and its owner. A record with no owner file, every one written before this, is
-# claimed by its first write. A read (`summary`, `goals status|check`) claims nothing, and registers
-# the record only for its owner.
+# has ONE owner, the orchestration whose stop gate and pane answer for its rows: the first write of an
+# orchestration names it in `<record>.owner` (its name as the host spells it, without its reference), and a
+# takeover passes it on. The owner refuses no write: any session that takes up the project's work, of
+# another orchestration or of none, writes its rows; such a write leaves the owner as it is and registers
+# nothing. A read (`summary`, `goals status|check`) claims nothing, and registers the record only for its owner.
 #
-# Every write, and every read by the owner, also registers the record's absolute path under the host session that ran
+# Every write by the owner or on a record with none, and every read by the owner, also registers the record's absolute path under the host session that ran
 # it, in `<state dir>/records/<CLAUDE_CODE_SESSION_ID>` (one path per line, no duplicate). An
 # order noted « to plan after the round » in prose alone was lost once: nothing read it back.
 # A row opened for it is read back by `declare_wait` (hooks/wait.ts), which refuses a done
