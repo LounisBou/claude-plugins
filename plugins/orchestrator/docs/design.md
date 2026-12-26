@@ -124,7 +124,7 @@ skills/coordinator/scripts/box.ts, skills/coordinator/scripts/box.spec.ts  the r
 skills/coordinator/scripts/machine-add.sh  a remote machine's ssh destination given at run time, checked by its host name, written in the machine file
 skills/coordinator/scripts/view-reopen.sh  a remote view the operator closed, forgotten from the closed views file so that the coordinator opens it again
 skills/coordinator/scripts/view-show.sh  the terminal of the tab that shows a remote orchestrator, opened first where there is none, for a program outside the sessions (the Stream Deck)
-skills/coordinator/scripts/desk.sh, desk.py  the operator's words from a program outside the sessions (the Stream Deck) to a session: `listen` records on this Mac, `send` types a text once in an empty prompt (specs/2026-12-26-desk-design.md)
+skills/coordinator/scripts/desk.sh, skills/coordinator/scripts/desk.py  the operator's words from a program outside the sessions (the Stream Deck) to a session: `listen` records on this Mac, `send` types a text once in an empty prompt (specs/2026-12-26-desk-design.md)
 skills/coordinator/scripts/view-show.ts, skills/coordinator/scripts/view-show.spec.ts  view-show.sh's command and its node tests
 skills/coordinator/scripts/node-host.ts, skills/coordinator/scripts/node-host.spec.ts  the host's API the module's files take, over a script's own process, and its node tests
 skills/coordinator/scripts/machines.ts, skills/coordinator/scripts/machines.spec.ts  machine-add.sh's and view-reopen.sh's command and its node tests

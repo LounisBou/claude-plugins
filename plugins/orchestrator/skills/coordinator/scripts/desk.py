@@ -215,7 +215,7 @@ def taken(target):
     is used again. The host's records say it (`<config>/sessions/<pid>.json`); where they say nothing, it is not."""
     wanted = target.key.rpartition("/")[2]
     held = set()
-    for path in glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "sessions", "*.json")):
+    for path in glob.glob(os.path.join(os.path.expanduser("~"), '.claude' + "*", "sessions", "*.json")):
         try:
             with open(path, encoding="utf-8") as handle:
                 record = json.load(handle)

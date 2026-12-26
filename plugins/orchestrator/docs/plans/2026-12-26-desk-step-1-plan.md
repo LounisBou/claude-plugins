@@ -27,7 +27,7 @@
 - Ni le son ni le texte dicté n'entrent dans un journal.
 - Le texte passe par l'entrée standard, jamais par la ligne de commande.
 - Seuil de l'appui long : 400 ms. Relecture abandonnée après 60 s.
-- claude-plugins : une PR, aucune version relevée, aucun token de prompt ajouté, contrat décrit dans `docs/contracts.md`.
+- claude-plugins : une PR, aucune version relevée, aucun token de prompt ajouté, contrat décrit dans le `contracts.md` du dépôt.
 - D3vDeck : `make check`, couverture à 100 %, textes en français et en anglais, captures bureau et mobile.
 
 ## À surveiller
@@ -44,7 +44,7 @@
 
 ### Tâche 1 : le contrat et l'aiguillage
 
-**Fichiers :** créer `skills/iterm-agents/scripts/desk.py`, `desk.sh`, `tests/desk_test.py`, `docs/specs/desk-design.md` et `docs/plans/desk-step-1.md` ; modifier `docs/contracts.md` et `tests/run-tests.sh`.
+**Fichiers :** créer `skills/coordinator/scripts/desk.py`, `desk.sh` et `tests/desk_test.py` ; modifier le `contracts.md` du dépôt et `tests/run-tests.sh`.
 
 **Produit :**
 - `desk.sh listen` : une ligne JSON par événement, `{"event":"listening"}`, `{"event":"words","text":…}`, puis une seule fin, `{"event":"text","text":…}` ou `{"event":"failed","reason":"busy"|"no-engine"|"no-voice"|"error"}`. Lit `stop` ou `cancel` sur son entrée. Une entrée fermée vaut `cancel`.
@@ -86,47 +86,3 @@
 - [ ] Test : deux `send` du même `--id` ne remettent qu'une fois, et le second répète le résultat du premier. Seuls l'identifiant et le résultat sont gardés, un jour, jamais le texte.
 - [ ] Essai réel sur une session jetable sous tmux, puis dans un onglet simple.
 - [ ] Commit, PR, CI verte, fusion : `feat(orchestrator): hand a desk request to its session`.
-
-## Partie B : D3vDeck
-
-### Tâche 4 : l'appui long
-
-**Fichiers :** modifier `KeyAction.ts`, `PluginController.ts`, `DeviceScreen.ts`, `ScreenInterface.ts`, `simulator/web/app.js`, `src/simulator/Protocol.ts`, `SimulatorSession.ts`, et leurs tests.
-
-**Produit :** `Item.hold?: Effect`, `PluginController.keyDown(id)` et `keyUp(id)`, `HOLD_MS = 400`.
-
-- [ ] Tests : une touche sans `hold` agit dès l'appui, comme aujourd'hui ; une touche avec `hold` agit au relâchement avant 400 ms ; à 400 ms, elle lance `hold` et le relâchement ne fait plus l'appui court ; une touche qui disparaît pendant l'appui annule.
-- [ ] Le simulateur envoie `down` et `up` à la souris, au doigt et au clavier.
-- [ ] Commit : `feat(keys): tell a long press from a short one`.
-
-### Tâche 5 : dicter, relire, envoyer
-
-**Fichiers :** créer `application/port/DeskInterface.ts`, `application/desk/Dictation.ts`, `infrastructure/desk/OrchestratorDesk.ts` et `infrastructure/process/ProcessStreamInterface.ts` ; modifier `SessionsScreen.ts`, `Board.ts`, `Effect.ts`, `EffectRunner.ts`, `Container.ts`, les textes `en.json` et `fr.json`, et leurs tests.
-
-**Produit :**
-- `DeskInterface.listen(on: (event: DeskEvent) => void): DeskRecording`, avec `DeskRecording.stop()` et `cancel()`.
-- `DeskInterface.send(id: string, session: string, text: string): Promise<DeskOutcome>`.
-- `EffectKind.Speak`, avec la clé et le nom de la session.
-
-- [ ] Tests de `Dictation` : la bande passe de « J'écoute » aux mots entendus, puis au texte entier avec « Envoyer », « Recommencer » et « Annuler » ; 60 s sans réponse l'abandonnent ; rien n'est remis avant « Envoyer » ; relâcher avant `listening` annule et dit « Maintiens et parle » ; un texte vide dit « Rien entendu ».
-- [ ] Tests de `SessionsScreen` : `hold` présent sur une session, absent sur une session qui attend une décision.
-- [ ] Tests du résultat : `delivered` dit « Envoyé » ; `clipboard` ouvre l'onglet et dit « Copié : à coller » ; `failed` dit la raison. La touche reprend ensuite son état habituel, qui montre déjà le travail en cours et la question posée.
-- [ ] Un plugin `orchestrator` sans `desk.sh` : aucune touche n'a d'appui long.
-- [ ] Commit : `feat(sessions): speak to a session from its key`.
-
-### Tâche 6 : le simulateur, la documentation, la livraison
-
-- [ ] Quatre scénarios : dictée réussie, micro occupé, texte copié, session qui attend une décision. Aucun n'ouvre le micro.
-- [ ] Un parcours Playwright : maintenir, relire, envoyer, bureau et mobile.
-- [ ] `docs/architecture.md`, `docs/reference/ergonomics.md`, `README.md`, et la ligne de `requests.md`.
-- [ ] `make check` et `npm run e2e`, captures, PR, CI verte, fusion.
-
-### Tâche 7 : l'essai avec ta voix
-
-- [ ] Sur le vrai deck, une phrase à une session locale, une à une session distante, et une à une session où du texte est déjà saisi.
-- [ ] Mesurer le temps entre le relâchement et le texte affiché. Au-delà de 3 s, le signaler avant de passer à l'étape 2.
-
-## Écarts avec la conception
-
-- **Suivi sur la touche** : la touche d'une session montre déjà son état. L'étape 1 y ajoute seulement « Envoyé », « Copié » ou l'échec. Le suivi complet arrive à l'étape 2, quand le guichet ouvre des sessions.
-- **Coordinateur informé** : reporté à l'étape 2. Parler à une session déjà ouverte ne crée pas de collision.

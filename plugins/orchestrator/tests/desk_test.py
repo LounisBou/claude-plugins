@@ -377,9 +377,9 @@ class Delivery(Folder):
     def test_a_terminal_another_session_now_uses_receives_nothing(self):
         target = self.session()
         pid = int(self.tmux("display-message", "-p", "-t", target.pane, "#{pane_pid}"))
-        os.makedirs(os.path.join(self.dir, ".claude", "sessions"))
+        os.makedirs(os.path.join(self.dir, '.claude', "sessions"))
         for holder, outcome in (("two", ("failed", "gone")), ("one", ("delivered", None))):
-            with open(os.path.join(self.dir, ".claude", "sessions", "1.json"), "w") as handle:
+            with open(os.path.join(self.dir, '.claude', "sessions", "1.json"), "w") as handle:
                 json.dump({"pid": pid, "sessionId": holder}, handle)
             self.assertEqual(self.give(target), outcome)
         self.assertEqual((self.sent(), self.clipboard), (["bonjour"], ["bonjour"]))

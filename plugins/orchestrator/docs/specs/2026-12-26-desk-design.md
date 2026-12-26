@@ -22,7 +22,7 @@ free. The coordinator would have to run, and every request would fill its contex
 
 ## Step 1, built: speak to a session
 
-`desk.sh listen` records, `desk.sh send` hands the text over (`docs/contracts.md`, « Desk »).
+`desk.sh listen` records, `desk.sh send` hands the text over (the repository's `contracts.md`, « Desk »).
 
 - **The microphone.** macOS gives it to the application a process was born of, and the Stream Deck's is
   signed without that right. The recorder is therefore started by iTerm2, in a tmux server of its own
