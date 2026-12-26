@@ -12,7 +12,7 @@ import type { Host } from '../../core/host.ts'
 const NOW = Date.parse('2026-10-28T14:00:00Z')
 const AT = new Date(NOW - 30_000).toISOString()
 const ROW = {
-  role: null, name: 'Photos', repo: 'acme/photos', context_percent: 37, context_tokens: 374428, window: 1000000, model: 'm', busy: false, updated_at: AT, config: '/Users/b/.claude-bis',
+  role: null, name: 'Photos', repo: 'acme/photos', context_percent: 37, context_tokens: 374428, window: 1000000, model: 'm', busy: false, updated_at: AT, config: '/h/b/.claude-bis',
   pid: '194', tty: '/dev/ttys000', tmux: 'home:@7.%9', chain_owner: 'tmux:/private/tmp/tmux-501/orch-0a0b0c0d:%9',
 }
 const lineOf = (over: Record<string, unknown> = {}, id = 's-1') => `${SESSION_LINE}${id} ${JSON.stringify({ ...ROW, ...over })}`
@@ -33,7 +33,7 @@ test('a session in a plain tab has no home, and a repository of another shape is
 
 test('the account is the one of the directory its row names, whatever that machine\'s home, and none for any other', () => {
   const accountOn = (config: unknown) => parseSessionLine(lineOf({ config }), 'server')?.account
-  expect(['/home/c/.claude', '/home/c/.claude/', '/Users/b/.claude-bis', '/Users/b/.claude-perso', null, undefined].map(accountOn)).toEqual(['compte 1', 'compte 1', 'compte 2', null, null, null])
+  expect(['/h/c/.claude', '/h/c/.claude/', '/h/b/.claude-bis', '/h/b/.claude-perso', null, undefined].map(accountOn)).toEqual(['compte 1', 'compte 1', 'compte 2', null, null, null])
   expect(withRemoteSessions({}, [SESSION])['remote/server/s-1']?.account).toBe('compte 2')
 })
 
