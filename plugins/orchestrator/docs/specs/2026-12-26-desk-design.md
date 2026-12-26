@@ -29,8 +29,10 @@ free. The coordinator would have to run, and every request would fill its contex
   that outlives the recording: 0.3 s to start when it runs, 0.7 s more when it does not.
 - **One recording at a time.** The desk shares the lock of the remote views' dictation.
 - **An empty prompt.** tmux tells a hint, which is dimmed, from typed text. A tab of iTerm2 does not:
-  there the text is pasted, and sent only if the prompt then holds it alone. After a draft it stays
-  added to the draft, unsent.
+  there the text is pasted all the same. In both, Enter is pressed only once the prompt holds the text
+  alone: after a draft it stays added to the draft, unsent.
+- **The right session.** The deck may be a minute old and a terminal is used again: one where the host's
+  records name another session gets nothing. A remote session is found by its key, its own window shown first.
 
 ## Next, each usable alone
 

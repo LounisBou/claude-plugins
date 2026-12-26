@@ -12,7 +12,7 @@ One recording at a time on the Mac, the views' included: they share one lock.
 
 `send` types the text in the session as a paste, then Enter, only where its prompt is empty; anywhere
 else the text goes to the clipboard. Where a hint cannot be told from typed text (a tab of iTerm2 without
-tmux), the text is pasted and Enter pressed only if the prompt then holds it alone. An id is handed over once: the same one again gets the first answer.
+tmux), the text is pasted all the same. Enter is pressed only once the prompt holds the text alone. An id is handed over once: the same one again gets the first answer.
 
 No text is ever written to a file, a log or a command line."""
 import argparse
@@ -37,7 +37,8 @@ import voice_view as vv  # noqa: E402
 DECK_VERSION = 3  # core's deck.ts
 SOCKET = "desk-voice"
 BORN_MAX = 10.0  # iTerm2's tab, its shell and tmux
-PROMPT_MAX = 3.0  # a session's box after a paste, then after Enter
+PROMPT_MAX = 3.0  # a session's box after a paste
+SENT_MAX = 10.0  # the same after Enter, on a loaded Mac
 LOOK = 0.1
 RUN_MAX = 10
 VIEW_MAX = 60  # an ssh, then iTerm2
@@ -51,7 +52,7 @@ PANE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*:@\d+(\.%\d+)")
 PASTED = re.compile(r"\[Pasted text #\d+[^\]]*\]")  # a long paste, in the CLI's box
 CONTROLS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
-Target = collections.namedtuple("Target", "kind name tty pane waiting")
+Target = collections.namedtuple("Target", "kind key tty pane waiting")
 Outcome = collections.namedtuple("Outcome", "outcome reason")
 
 
@@ -149,8 +150,12 @@ def listen(config, orders, tell, engine=ITermEngine):
         tell({"event": "failed", "reason": "no-voice"})
         return 1
     os.makedirs(config["dir"], exist_ok=True)
-    events = queue.Queue()
+    events, cancelled = queue.Queue(), threading.Event()
     dictation = vv.Dictation(engine(config), 0, lambda kind, _number, value=None: events.put((kind, value)))
+
+    def cancel():
+        cancelled.set()
+        dictation.end(True)
 
     def obey():
         stopped = False
@@ -159,10 +164,10 @@ def listen(config, orders, tell, engine=ITermEngine):
                 stopped = True
                 dictation.end(False)
             elif order.strip() == "cancel":
-                dictation.end(True)
+                cancel()
                 return
         if not stopped:
-            dictation.end(True)
+            cancel()
 
     threading.Thread(target=obey, daemon=True).start()
     while True:
@@ -177,6 +182,8 @@ def listen(config, orders, tell, engine=ITermEngine):
             if value is not None:
                 tell({"event": "text", "text": value})
             return 0
+        elif kind == "failed" and cancelled.is_set():
+            return 0
         elif kind == "failed":
             tell({"event": "failed", "reason": REASONS.get(value, "error")})
             return 1
@@ -188,18 +195,36 @@ def target_of(deck, key):
     """The session of deck.json (core's deck.ts) under a key, or None: unknown, another version, no way to it."""
     if not isinstance(deck, dict) or deck.get("version") != DECK_VERSION:
         return None
-    lists = [[deck.get("coordinator")], deck.get("orchestrators"), deck.get("unattached_agents")]
+    led = deck.get("orchestrators") if isinstance(deck.get("orchestrators"), list) else []
+    lists = [[deck.get("coordinator")], led, deck.get("unattached_agents")] + [one.get("agents") for one in led if isinstance(one, dict)]
     for row in (row for rows in lists if isinstance(rows, list) for row in rows):
-        if not isinstance(row, dict) or row.get("key") != key or not isinstance(row.get("name"), str):
+        if not isinstance(row, dict) or row.get("key") != key:
             continue
         wait = row.get("waiting")
         waiting = isinstance(wait, dict) and wait.get("kind") == "operator"
         tty, tmux = row.get("tty"), row.get("tmux")
         if isinstance(tty, str) and TTY.fullmatch(tty):
             pane = PANE.fullmatch(tmux) if isinstance(tmux, str) else None
-            return Target("tmux" if pane else "tab", row["name"], tty, pane.group(1)[1:] if pane else None, waiting)
-        return Target("remote", row["name"], None, None, waiting) if row.get("machine") else None
+            return Target("tmux" if pane else "tab", key, tty, pane.group(1)[1:] if pane else None, waiting)
+        return Target("remote", key, None, None, waiting) if row.get("machine") else None
     return None
+
+
+def taken(target):
+    """Whether another session than the target now runs on its terminal: the deck may be a minute old, and a terminal
+    is used again. The host's records say it (`<config>/sessions/<pid>.json`); where they say nothing, it is not."""
+    wanted = target.key.rpartition("/")[2]
+    held = set()
+    for path in glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "sessions", "*.json")):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                record = json.load(handle)
+            shown = subprocess.run(["/bin/ps", "-o", "tty=", "-p", str(int(record["pid"]))], capture_output=True, check=False, timeout=RUN_MAX)
+            if "/dev/" + shown.stdout.decode().strip() == target.tty:
+                held.add(record["sessionId"])
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            continue
+    return bool(held) and wanted not in held
 
 
 class Pane:
@@ -238,8 +263,13 @@ class Pane:
         loaded = self.run(["-S", self.server, "load-buffer", "-b", name, "-"], text.encode())
         if not loaded or loaded.returncode != 0:
             return False
+        # Its scrolled-back view would take the paste and swallow Enter. Not in it, this says no and changes nothing.
+        self.run(["-S", self.server, "send-keys", "-t", self.pane, "-X", "cancel"])
         done = self.run(["-S", self.server, "paste-buffer", "-p", "-r", "-d", "-b", name, "-t", self.pane])
-        return bool(done) and done.returncode == 0
+        if done and done.returncode == 0:
+            return True
+        self.run(["-S", self.server, "delete-buffer", "-b", name])
+        return False
 
     def enter(self):
         self.run(["-S", self.server, "send-keys", "-t", self.pane, "Enter"])
@@ -275,10 +305,10 @@ class Tab:
         self.ask('tell s to write text (character id 13) newline no\nreturn "done"')
 
 
-def view_of(name):
-    """The tab that shows a remote session here, opened first where there is none; None when it cannot be."""
+def view_of(key):
+    """The tab that shows a remote session here, in its own window, opened first where there is none; None when it cannot be."""
     try:
-        done = subprocess.run([os.path.join(HERE, "view-show.sh"), name], capture_output=True, check=False, timeout=VIEW_MAX)
+        done = subprocess.run([os.path.join(HERE, "view-show.sh"), "--key", key], capture_output=True, check=False, timeout=VIEW_MAX)
     except (OSError, subprocess.SubprocessError):
         return None
     tty = done.stdout.decode("utf-8", "replace").strip()
@@ -287,7 +317,9 @@ def view_of(name):
 
 def place_of(target):
     if target.kind == "remote":
-        return view_of(target.name)
+        return view_of(target.key)
+    if taken(target):
+        return None
     place = Pane(target.tty, target.pane) if target.kind == "tmux" else Tab(target.tty)
     return place if place.there() else None
 
@@ -305,8 +337,8 @@ def copy(text):
         return False
 
 
-def until(place, wanted):
-    end = time.monotonic() + PROMPT_MAX
+def until(place, wanted, most):
+    end = time.monotonic() + most
     while time.monotonic() < end:
         if wanted(prompt(place.screen())):
             return True
@@ -338,13 +370,12 @@ def deliver(target, text):
         return kept("clipboard", "typed")
     if not place.paste(text):
         return kept("failed", "gone")
-    if not until(place, lambda now: now and now != held):
-        return kept("clipboard", "not-sent")
-    pasted = prompt(place.screen())
-    if held and not alone(pasted or "", text):
-        return kept("clipboard", "added")
+    if not until(place, lambda now: now and alone(now, text), PROMPT_MAX):
+        now = prompt(place.screen())
+        return kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
     place.enter()
-    return Outcome("delivered", None) if until(place, lambda now: now is not None and now != pasted) else kept("clipboard", "not-sent")
+    left = until(place, lambda now: now is not None and not alone(now, text), SENT_MAX)
+    return Outcome("delivered", None) if left else kept("clipboard", "unsure")
 
 
 def clean(text):

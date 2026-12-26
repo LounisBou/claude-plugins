@@ -730,17 +730,19 @@ export async function showView($: ViewHost, row: ViewHome, options: Pick<ViewsOp
 }
 
 /**
- * The window of a session of no role made its home server's current one, so that the view shows it: the
- * view attaches to the server's own session, which shows one window to all. A window that cannot be
- * shown leaves the view as it is, in one log line.
+ * A window of a home server (its tmux target, or a number) made its current one, so that the view shows
+ * it: the view attaches to the server's own session, which shows one window to all. A window that cannot
+ * be shown leaves the view as it is, in one log line. Whether it was.
  */
-export async function showWindow($: ViewHost, home: ViewHome, tmux: string): Promise<void> {
-  const window = TMUX_WINDOW.exec(tmux)?.[1]
+export async function showWindow($: ViewHost, home: ViewHome, tmux: string): Promise<boolean> {
+  const window = /^\d+$/.test(tmux) ? tmux : TMUX_WINDOW.exec(tmux)?.[1]
   const machines = parseMachines(await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`).then(String, () => ''))
   const dest = typeof machines === 'string' ? undefined : machines.get(home.machine.toLowerCase())
-  if (window === undefined || dest === undefined || home.home === undefined || !HOME_SHAPE.test(home.home)) return
+  if (window === undefined || dest === undefined || home.home === undefined || !HOME_SHAPE.test(home.home)) return false
   const run = await $.process.run(readArgv(dest, `tmux -L ${home.home} select-window -t ${VIEW_SESSION}:${window}`), { timeoutMs: CHECK_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => null)
-  if (run?.exitCode !== 0) await logLine($, 'views', `the window ${window} of ${home.name} on ${home.machine} was not selected (${run ? `exit ${run.exitCode}` : 'no answer'})`)
+  if (run?.exitCode === 0) return true
+  await logLine($, 'views', `the window ${window} of ${home.name} on ${home.machine} was not selected (${run ? `exit ${run.exitCode}` : 'no answer'})`)
+  return false
 }
 
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file

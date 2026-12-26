@@ -28,7 +28,7 @@ KEY = "sessions/one"
 
 # A session's program: a prompt box as the CLI draws it; what Enter sends is logged, one JSON string a line.
 SESSION = r'''
-import json, os, sys, tty
+import json, os, sys, time, tty
 tty.setraw(0)
 log, text, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 data = b""
@@ -47,8 +47,11 @@ while True:
                 break
             pasted, data = data[6:].split(b"\x1b[201~", 1)
             text += pasted.decode()
+            mode = "menu" if mode == "asks" else mode
         elif data[:1] == b"\r":
             data = data[1:]
+            if mode == "slow":
+                time.sleep(1)
             if mode != "stuck":
                 open(log, "a").write(json.dumps(text) + "\n")
                 text = ""
@@ -68,13 +71,14 @@ def deck(*alone, **fields):
 
 class TargetOf(unittest.TestCase):
     def test_a_session_is_reached_by_its_pane_its_tab_or_its_view(self):
-        self.assertEqual(desk.target_of(deck(row(tmux="home:@6.%7")), KEY), ("tmux", "One", "/dev/ttys001", "%7", False))
-        self.assertEqual(desk.target_of(deck(row()), KEY), ("tab", "One", "/dev/ttys001", None, False))
-        self.assertEqual(desk.target_of(deck(row(tty=None, machine="mini")), KEY), ("remote", "One", None, None, False))
+        self.assertEqual(desk.target_of(deck(row(tmux="home:@6.%7")), KEY), ("tmux", KEY, "/dev/ttys001", "%7", False))
+        self.assertEqual(desk.target_of(deck(row()), KEY), ("tab", KEY, "/dev/ttys001", None, False))
+        self.assertEqual(desk.target_of(deck(row(tty=None, machine="mini")), KEY), ("remote", KEY, None, None, False))
 
     def test_the_coordinator_and_the_orchestrators_are_found_too(self):
-        self.assertEqual(desk.target_of(deck(coordinator=row()), KEY).name, "One")
-        self.assertEqual(desk.target_of(deck(orchestrators=[row("sessions/two"), row()]), KEY).name, "One")
+        self.assertEqual(desk.target_of(deck(coordinator=row()), KEY).key, KEY)
+        self.assertEqual(desk.target_of(deck(orchestrators=[row("sessions/two"), row()]), KEY).key, KEY)
+        self.assertEqual(desk.target_of(deck(orchestrators=[row("sessions/two", agents=[row()])]), KEY).key, KEY)
 
     def test_a_session_waiting_for_a_decision_is_said_so(self):
         self.assertTrue(desk.target_of(deck(row(waiting={"kind": "operator"})), KEY).waiting)
@@ -167,6 +171,15 @@ class Listening(Folder):
             code, told = self.heard(*orders)
             self.assertEqual((code, [event["event"] for event in told]), (0, ["listening", "words"]))
 
+    def test_a_cancelled_recording_that_fails_tells_no_end(self):
+        class Late(FakeEngine):
+            def dictate(self, stop, cancel, post):
+                post("words", "bonjour")
+                cancel.wait(5)
+                raise RuntimeError("no engine")
+
+        self.assertEqual(self.heard("cancel\n", engine=Late), (0, [{"event": "words", "text": "bonjour"}]))
+
     def test_a_recording_past_its_limit_ends_with_what_it_heard(self):
         said = Orders()
         said.__class__ = type("Silent", (Orders,), {"__iter__": lambda self: iter(lambda: time.sleep(5) or "", 0)})
@@ -247,9 +260,13 @@ class Delivery(Folder):
         with open(self.program, "w", encoding="utf-8") as handle:
             handle.write(SESSION)
         self.addCleanup(self.tmux, "kill-server")
-        patch = mock.patch.object(desk, "PROMPT_MAX", 1.5)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for name in ("PROMPT_MAX", "SENT_MAX"):
+            patch = mock.patch.object(desk, name, 1.5)
+            patch.start()
+            self.addCleanup(patch.stop)
+        home = mock.patch.dict(os.environ, {"HOME": self.dir})
+        home.start()
+        self.addCleanup(home.stop)
 
     def tmux(self, *args):
         return subprocess.run(["tmux", "-L", "one", "-f", "/dev/null", *args], capture_output=True, text=True, check=False).stdout.strip()
@@ -257,7 +274,7 @@ class Delivery(Folder):
     def session(self, text="", mode="plain", waiting=False):
         tty, pane = self.tmux("new-session", "-d", "-P", "-F", "#{pane_tty} #{pane_id}", "-x", "120", "-y", "30",
                               sys.executable, self.program, self.log, text, mode).split()
-        target = desk.Target("tmux", "One", tty, pane, waiting)
+        target = desk.Target("tmux", KEY, tty, pane, waiting)
         end = time.time() + 5
         while time.time() < end and not desk.place_of(target).screen().strip():
             time.sleep(0.05)
@@ -319,11 +336,53 @@ class Delivery(Folder):
         self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
 
     def test_a_text_the_session_does_not_take_is_kept(self):
-        for mode in ("deaf", "stuck"):
+        for mode, reason in (("deaf", "not-sent"), ("stuck", "unsure")):
             self.clipboard.clear()
-            self.assertEqual(self.give(self.session(mode=mode)), ("clipboard", "not-sent"))
+            self.assertEqual(self.give(self.session(mode=mode)), ("clipboard", reason))
             self.assertEqual(self.clipboard, ["bonjour"])
             self.tmux("kill-server")
+
+    def test_a_session_slow_to_take_the_text_has_it(self):
+        self.assertEqual(self.give(self.session(mode="slow")), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), (["bonjour"], []))
+
+    def test_a_question_that_comes_up_after_the_paste_receives_no_enter(self):
+        self.assertEqual(self.give(self.session(mode="asks")), ("clipboard", "no-prompt"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_draft_begun_just_before_the_paste_is_not_sent(self):
+        target, paste = self.session(), desk.Pane.paste
+
+        def typed_first(place, text):
+            self.tmux("send-keys", "-t", target.pane, "-l", "brouillon ")
+            return paste(place, text)
+
+        with mock.patch.object(desk.Pane, "paste", typed_first):
+            self.assertEqual(self.give(target), ("clipboard", "added"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_session_scrolled_back_receives_the_text(self):
+        target = self.session()
+        self.tmux("copy-mode", "-t", target.pane)
+        self.assertEqual(self.give(target), ("delivered", None))
+        self.assertEqual(self.sent(), ["bonjour"])
+
+    def test_a_paste_refused_leaves_no_text_in_the_server(self):
+        target = self.session()
+        place = desk.Pane(target.tty, target.pane)
+        place.pane = "%99"
+        self.assertFalse(place.paste("bonjour"))
+        self.assertEqual(self.tmux("list-buffers"), "")
+
+    def test_a_terminal_another_session_now_uses_receives_nothing(self):
+        target = self.session()
+        pid = int(self.tmux("display-message", "-p", "-t", target.pane, "#{pane_pid}"))
+        os.makedirs(os.path.join(self.dir, ".claude", "sessions"))
+        for holder, outcome in (("two", ("failed", "gone")), ("one", ("delivered", None))):
+            with open(os.path.join(self.dir, ".claude", "sessions", "1.json"), "w") as handle:
+                json.dump({"pid": pid, "sessionId": holder}, handle)
+            self.assertEqual(self.give(target), outcome)
+        self.assertEqual((self.sent(), self.clipboard), (["bonjour"], ["bonjour"]))
 
     def test_a_session_gone_leaves_the_text_in_the_clipboard(self):
         target = self.session()
@@ -365,12 +424,13 @@ class Delivery(Folder):
             return RULE + "\n❯\u00a0" + shown["text"] + "\n" + RULE + "\n"
 
         with mock.patch.object(desk, "osascript", iterm):
-            self.assertEqual(self.give(desk.Target("tab", "One", "/dev/ttys009", None, False)), ("delivered", None))
-            self.assertEqual(self.give(desk.Target("tab", "One", "/dev/ttys008", None, False)), ("failed", "gone"))
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("delivered", None))
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys008", None, False)), ("failed", "gone"))
             for printed, outcome in (("/dev/ttys009\n", "delivered"), ("", "failed")):
                 done = subprocess.CompletedProcess([], 0 if printed else 1, printed.encode(), b"")
-                with mock.patch.object(desk.subprocess, "run", return_value=done):
-                    self.assertEqual(self.give(desk.Target("remote", "One", None, None, False)).outcome, outcome)
+                with mock.patch.object(desk.subprocess, "run", return_value=done) as ran:
+                    self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)).outcome, outcome)
+                self.assertEqual(ran.call_args.args[0][1:], ["--key", KEY])
 
 
 class Requests(Folder):
