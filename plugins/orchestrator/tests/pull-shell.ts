@@ -95,6 +95,14 @@ put(MOVED_LINE, `[module-todo] ${JSON.stringify({ to: 'Coord: ops', words: 'the 
 put(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'sessions', 's-coord'), `${JSON.stringify({
   role: 'coordinator', name: 'Coord: ops', pid: '501', repo: null, context_percent: 20, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
 })}\n`)
+// A live session of no role of the far machine (its process this script's), its dialog open and a question written in its tab.
+const FREE = 's-free'
+const FREE_AT = '2026-12-02T15:26:00.000Z'
+put(join(shared, 'store', 'sessions', FREE), `${JSON.stringify({
+  role: null, name: 'Photos', pid: String(process.pid), repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'a-model', busy: false, updated_at: new Date().toISOString(),
+})}\n`)
+put(join(shared, 'store', 'waits', FREE), `${JSON.stringify({ name: 'Photos', pid: null, waiting: 'operator', blocks: 'permission dialog: Bash echo "$HOME"', waiting_since: FREE_AT })}\n`)
+put(join(shared, 'store', 'shown', FREE), `${JSON.stringify({ prose: [{ at: FREE_AT, text: "J'y vais \\ ou pas ?" }] })}\n`)
 const told: string[] = []
 
 // ssh to `far-dest` as its server runs it: the words after the destination joined by spaces, handed
@@ -170,6 +178,16 @@ try {
   const second = replicaAt(ID_MOVED)
   check(`${shell}: the pull reads a question under a root two config directories share`, (first?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { first, logged })
   check(`${shell}: the pull reads a question under a data root elsewhere`, (second?.['origin'] as { address?: string } | undefined)?.address === 'ssh:far', { second, logged })
+  const kept = (() => {
+    try {
+      return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'remote-sessions', 'far.json'), 'utf8')) as { sessions: Record<string, unknown>[] }
+    } catch {
+      return null
+    }
+  })()
+  const free = kept?.sessions.find(one => one['id'] === FREE)
+  check(`${shell}: the pull keeps a live session of no role with its open dialog and the question written in its tab`,
+    free?.['blocks'] === 'permission dialog: Bash echo "$HOME"' && JSON.stringify(free['prose']) === JSON.stringify([{ at: FREE_AT, text: "J'y vais \\ ou pas ?" }]), { kept, logged })
   const row = (() => {
     try {
       return JSON.parse(readFileSync(join(coordHome, '.claude', 'claude-orchestrator', 'store', 'remote-rows', 'Orch__far'), 'utf8')) as Record<string, unknown>

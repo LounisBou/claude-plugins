@@ -170,11 +170,11 @@ hooks/guards.ts                      the guards (context gate, kill guard, turn 
 hooks/supervision.ts                 the shared store (one row per live session) and the supervision pane, opened on the operator's words and by nothing else
 hooks/agents-fold.ts                 an orchestrator's workers, unfolded under its block in the coordinator's pane
 hooks/relay.ts                       an orchestrator's turn end, pure: its declared wait read into the row and reported to a coordinator
-hooks/permission-wait.ts             an agent's permission dialog, told to its orchestrator as it appears, and reminded once past the busy bound; an orchestrator's, pushed to the operator's phone and shown on its row
+hooks/permission-wait.ts             an agent's permission dialog, told to its orchestrator as it appears, and reminded once past the busy bound; an orchestrator's, pushed to the operator's phone and shown on its row; a named session's of no role, shown on its row alone
 hooks/removal-refusal.ts             an agent's call the host would ask for as a dangerous removal, refused before any dialog
 hooks/round.ts                       the coordinator's round on this machine, pure: the entry a wait becomes, the round's order
 hooks/remote-row.ts                  an orchestrator's row for a coordinator on another machine, pure: the fields that travel, the news rule, the receiver's checks
-hooks/remote-session.ts              the sessions of no role on another machine: read by the pull, kept, listed in the pane and the deck
+hooks/remote-session.ts              the sessions of no role on another machine: read by the pull with what they wait on the operator for, kept, listed in the pane and the deck
 hooks/remote-view.ts                 the coordinator's view of each remote home server: opened, reused, opened again and never doubled
 hooks/view-relay.ts                  the program a remote view runs between its ssh and its tmux client: passes an answer of the terminal only while tmux's query is open, a bracketed paste whole, and shows a dictation's line on its own client
 hooks/voice_view.py                  this Mac's relay in front of a view's ssh: the images a paste names copied to the remote, dictation recorded here for a Space typed on an empty remote prompt, its sign and words said on the view's bottom line

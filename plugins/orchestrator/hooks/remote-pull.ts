@@ -23,8 +23,8 @@ import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.t
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR, WORKERS_LEFT_DIR } from './remote-row.ts'
-import { keepRemoteSessions, parseSessionLine, SESSION_LINE, SESSIONS_READ, type RemoteSession } from './remote-session.ts'
-import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, storeOf, withdrawTakenBack } from './supervision.ts'
+import { keepRemoteSessions, parseSessionLine, SESSION_LINE, SESSIONS_READ, SHOWN_LINE as SESSION_SHOWN_LINE, WAIT_LINE as SESSION_WAIT_LINE, type RemoteSession, type SessionAsks } from './remote-session.ts'
+import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, parseShown, parseWaitRecord, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
 import { carryWaiting, parseTodoLine, rowHere, takeTodoLine } from './todo.ts'
 
@@ -116,7 +116,7 @@ export function watchScript(sig: string): string {
  * one, then a line `@root <path>`, each round object on a line of its own, and each row left there
  * on a line headed ROW_LINE, each entry left there on a line headed ENTRY_LINE, and each line left
  * there headed LINE_LINE and its file's name, each live session of no role of its store headed
- * SESSION_LINE and its id, and the latest lines of its questions store headed
+ * SESSION_LINE and its id with what it waits on the operator for, and the latest lines of its questions store headed
  * OPQ_LINE, last: an output the host cuts loses them before a round object.
  */
 export const PULL_COMMAND = [
@@ -187,7 +187,7 @@ export function pulledObjects(stdout: string): Pulled {
       pulled.opq?.push(line.slice(OPQ_LINE.length))
       continue
     }
-    if (line.startsWith(SESSION_LINE)) {
+    if ([SESSION_LINE, SESSION_WAIT_LINE, SESSION_SHOWN_LINE].some(head => line.startsWith(head))) {
       pulled.sessions.push(line)
       continue
     }
@@ -374,7 +374,7 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
   if (pulled.opq !== null) await keepQuestions($, machine, now, null, pulled.opq)
   await keepRows($, machine, pulled.rows, pulled.shown, pulled.workers, now, pulled.unreadable === 0)
   // A line that is no session, one cut mid-write, is left out until the next read.
-  const sessions = pulled.sessions.map(line => parseSessionLine(line, machine)).filter((one): one is RemoteSession => one !== null)
+  const sessions = remoteSessionsOf(pulled.sessions, machine)
   await keepRemoteSessions($, machine, sessions, now).catch((err: unknown) => logLine($, 'supervision', `the sessions of ${machine} were not kept: ${messageOf(err)}`))
   await takeLines($, machine, dest, pulled.lines, signal)
   if (pulled.unreadable > 0) await sayOnChange($, `${machine}:unreadable`, String(pulled.unreadable), `${pulled.unreadable} line(s) of the round of ${machine} are no object: left until written whole`)
@@ -411,6 +411,33 @@ async function pullMachine($: Pulling, machine: string, dest: string, now: numbe
     const left = new Set(pulled.entries.map(({ object }) => String(object['id'])))
     await withdrawTakenBack($, machine, left).catch((err: unknown) => logLine($, 'supervision', `the entries taken back on ${machine} were not withdrawn: ${messageOf(err)}`))
   }
+}
+
+// What is kept of a session's questions and of the call its dialog names, as another machine wrote them.
+const ASKS_KEPT = 3
+const ASK_CAP = 300
+const askText = (text: string): string => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, ASK_CAP)
+const isInstant = (at: string | null | undefined): at is string => typeof at === 'string' && Number.isFinite(Date.parse(at))
+
+// What the lines of one session say it waits on the operator for: its own declared wait or its open dialog, and
+// the questions it wrote in its tab.
+function asksOf(wait: string, shown: string): SessionAsks {
+  const { waiting, blocks, waiting_since } = parseWaitRecord(wait) ?? {}
+  const prose = (parseShown(shown).prose ?? []).filter(one => isInstant(one.at))
+    .map(one => ({ at: one.at, text: askText(one.text) })).filter(one => one.text !== '').slice(-ASKS_KEPT)
+  return {
+    ...(waiting === 'operator' || waiting === 'done' ? { waiting, blocks: blocks ? askText(blocks) : null, waiting_since: isInstant(waiting_since) ? waiting_since : null } : {}),
+    ...(prose.length > 0 ? { prose } : {}),
+  }
+}
+
+/** The sessions of no role a read of `machine` printed, each with what it waits on the operator for; a line that is none is left out. */
+export function remoteSessionsOf(lines: readonly string[], machine: string): RemoteSession[] {
+  const beside = (head: string, id: string): string => lines.find(line => line.startsWith(`${head}${id} `))?.slice(head.length + id.length + 1) ?? ''
+  return lines.filter(line => line.startsWith(SESSION_LINE)).flatMap((line) => {
+    const session = parseSessionLine(line, machine)
+    return session === null ? [] : [{ ...session, ...asksOf(beside(SESSION_WAIT_LINE, session.id), beside(SESSION_SHOWN_LINE, session.id)) }]
+  })
 }
 
 // The rows orchestrators left on a machine, each stored as a row received when it passes the

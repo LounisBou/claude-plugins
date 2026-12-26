@@ -5,7 +5,7 @@
 // call's id and the host's reason; the call's end, or its loop's turn end, is the dialog's answer, and
 // a dialog still open past the busy bound is reminded once. The target and the reason are cut between
 // words. An orchestrator's own dialog pushes the operator's phone and holds its row waiting on him. A
-// coordinator's, a role-less session's, or one a settings hook answered sends nothing.
+// coordinator's or a role-less session's holds its row and sends nothing, and one a settings hook answered does neither.
 import { expect, test } from 'claude-code/testing'
 import { capture, hookOf, hooksOn, hostOf, type HostParts } from '../../core/capture.ts'
 import type { Events, Host, Noun, SessionSendResult } from '../../core/host.ts'
@@ -356,8 +356,8 @@ test("an orchestrator's dialog pushes the operator's phone and holds its row wai
   expect(called.length).toBe(2)
 })
 
-test("an auditor's or a coordinator's dialog holds its row waiting on him, with no push and no line", async () => {
-  for (const [name, role] of [['Audit: belt', 'auditor'], ['Coord: ops', 'coordinator']] as const) {
+test("an auditor's, a coordinator's or a named role-less session's dialog holds its row waiting on him, with no push and no line", async () => {
+  for (const [name, role] of [['Audit: belt', 'auditor'], ['Coord: ops', 'coordinator'], ['scratch notes', null]] as const) {
     const d = disk(new Map([[`${STATE}/store/sessions/s-one`, JSON.stringify({ role, name, pid: '501', tty: '/dev/ttys005', repo: null, context_percent: 1, context_tokens: 1, window: 1, model: 'm', busy: true, updated_at: new Date().toISOString() })]]))
     const called: unknown[] = []
     const f = fake({ name, role })
