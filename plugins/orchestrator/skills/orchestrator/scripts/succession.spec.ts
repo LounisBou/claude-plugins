@@ -1204,7 +1204,7 @@ test('the home servers are read from tmux\'s socket directory, one list-panes ca
   assert.match(said[1] ?? '', /socket directory cannot be read/)
 })
 
-test('the record passes to the successor at the takeover, its title being other than the predecessor\'s, whatever `--name` says; dispatch-record then accepts it', async () => {
+test('the record passes to the successor at the takeover, its title being other than the predecessor\'s, whatever `--name` says; dispatch-record accepts it before and after', async () => {
   const w = world({ rows: HOME_ROWS, round: [], todo: '' })
   writeFileSync(`${w.record}.owner`, 'Orch: refonte firmware\n')
   const config = join(dir, 'config')
@@ -1216,10 +1216,9 @@ test('the record passes to the successor at the takeover, its title being other 
     const code = await recordMain(argv, { io: { out: () => {}, err: t => { err.push(t) } }, env, run: async () => ({ status: 0, stdout: '', stderr: '' }), passThrough: async () => 0, now: () => NOW, goals: ['node', '/p/goals.ts'], routingPy: '/p/routing.py' })
     return { code, err: err.join('') }
   }
-  // Before the takeover the successor is refused: the owner file names the predecessor.
-  const before = await answer('agent', w.record, '1', 'Agent: m1a memory')
-  assert.equal(before.code, 1)
-  assert.match(before.err, /belongs to Orch: refonte firmware, and this session is Orch: refacto firmware/)
+  // Before the takeover the successor already writes the rows; the owner file still names the predecessor.
+  assert.deepEqual(await answer('agent', w.record, '1', 'Agent: m1a memory'), { code: 0, err: '' })
+  assert.equal(readFileSync(`${w.record}.owner`, 'utf8'), 'Orch: refonte firmware\n')
   const errs: string[] = []
   assert.equal(main(['takeover', w.record, '--name', 'Orch: refonte firmware'], env, { out: () => {}, err: t => { errs.push(t) } }, { cwd: dir, list: () => [], homes: () => [], now: () => NOW, prState: () => undefined }), 0)
   assert.equal(readFileSync(`${w.record}.owner`, 'utf8'), 'Orch: refacto firmware\n')

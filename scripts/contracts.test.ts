@@ -468,7 +468,7 @@ describe('learning events: the orchestrator\'s scripts write, core reads', () =>
     const env = { ...process.env, PATH: `${bin}:${process.env['PATH']}`, CLAUDE_CONFIG_DIR: config, HOME: config, CLAUDE_CODE_SESSION_ID: 'orch-1' }
     const run = (...args: string[]): string => execFileSync('plugins/orchestrator/skills/orchestrator/scripts/dispatch-record.sh', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
     run('goals', record, 'init', '--spec', 'none')
-    const id = run('open', record, '--class', 'feature', '--tier', 'deep').trim()
+    const id = run('open', record, '--class', 'feature', '--tier', 'deep', '--done', 'the feature is merged').trim()
     run('review', record, id, '--head', 'a'.repeat(40))
     run('round', record, id)
     run('fixed', record, id, '--head', 'b'.repeat(7))

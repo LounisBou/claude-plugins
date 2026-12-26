@@ -710,6 +710,16 @@ export function outsideGoalRows(input: Pick<RowsRead, 'texts'>): ReadyRow[] {
   })
 }
 
+/**
+ * What is true when a row is finished: the sentence its opening wrote (`done`), or, for a row opened before one was
+ * required, the end its class has: a reading is reported, any other work is merged.
+ */
+export function rowEnd(row: Record<string, unknown>): string {
+  const said = typeof row['done'] === 'string' ? row['done'].trim() : ''
+  if (said !== '') return said
+  return isReadingClass(row['class']) ? 'its reading is reported' : 'its pull request is merged'
+}
+
 /** A build's goals as counted: those met, all of them, and those still to reach (open or deferred). */
 export type GoalsCount = { met: number; total: number; left: number }
 
