@@ -4,6 +4,7 @@
 // and sent after, in one call; one for a session on another machine only sent, and said not recorded.
 import { expect, test } from 'claude-code/testing'
 import { OWN_REST_MAX_MS, OWN_REST_MS, SURFACE_TICK_MS, TODO_TOOL, callTodo, holdsTodos, parseTodoLine, todoLine, register as registerTodo, registerSurface, surfaceDue, wakeOwn } from '../todo.ts'
+import { followRename } from '../held-name.ts'
 import { TODO_OWNER_FIELDS, dueTodos, todoItems } from '../todo-format.ts'
 import { register as registerWait, Declarations } from '../wait.ts'
 import { WAIT_TOOL } from '../../core/orchestration.ts'
@@ -856,3 +857,34 @@ test('the reading of a session of no role is armed at its turn end and wakes it 
   expect(keeper.prompts).toEqual([])
 })
 
+
+/*
+ * Seen 2026-12-26: a session renamed read its list as empty, its open request left under the former name. Mutation: the
+ * carryList call removed from followRename.
+ */
+test('a session renamed keeps its list and the records it owns, known by its id', async () => {
+  const { dollar, files } = world({ me: ['orchestrator', 'Orch: billing'] })
+  const record = '/w/briefs/dispatch-record.jsonl'
+  files.set(`${MODULE}/records/s-me`, `${record}\n/w/other.jsonl\n`)
+  files.set(`${record}.owner`, 'Orch: billing\n')
+  files.set('/w/other.jsonl.owner', 'Orch: api\n')
+  await followRename(dollar, 's-me', 'Orch: billing')
+  await callTodo(dollar, { action: 'add', words: 'measure it', said_at: SAID, agent: 'Work: a' }, NOW)
+  const list = files.get(`${LISTS}/Orch: billing.jsonl`)!
+  // Its row carries the new name, as the measure writes it first.
+  files.set(`${MODULE}/store/sessions/s-me`, row('orchestrator', 'Orch: invoices [ref-1]'))
+  await followRename(dollar, 's-me', 'Orch: invoices [ref-1]')
+  expect(files.get(`${LISTS}/Orch: invoices.jsonl`)).toBe(list)
+  expect(files.get(`${LISTS}/Orch: billing.jsonl`)).toBe('')
+  expect([files.get(`${record}.owner`), files.get('/w/other.jsonl.owner')]).toEqual(['Orch: invoices\n', 'Orch: api\n'])
+  // A list already kept under the next name keeps its own, the open items numbered after them.
+  files.set(`${LISTS}/Orch: ledger.jsonl`, list.replaceAll('measure it', 'already there'))
+  files.set(`${MODULE}/store/sessions/s-me`, row('orchestrator', 'Orch: ledger'))
+  await followRename(dollar, 's-me', 'Orch: ledger')
+  expect(todoItems(files.get(`${LISTS}/Orch: ledger.jsonl`)!).map(item => [item.id, item.words])).toEqual([[1, 'already there'], [2, 'measure it']])
+  // The former name is another live session's: what is under it stays there.
+  files.set(`${MODULE}/store/sessions/s-two`, row('orchestrator', 'Orch: ledger'))
+  files.set(`${MODULE}/store/sessions/s-me`, row('orchestrator', 'Orch: last'))
+  await followRename(dollar, 's-me', 'Orch: last')
+  expect([files.has(`${LISTS}/Orch: last.jsonl`), todoItems(files.get(`${LISTS}/Orch: ledger.jsonl`)!).length]).toEqual([false, 2])
+})
