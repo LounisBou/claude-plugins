@@ -485,14 +485,14 @@ test('the row left for the pull carries its session\'s account and live agent co
   await leaveOwnRow(fx.dollar, ME)
   expect([fx.sent, fx.files.has(LEFT)]).toEqual([[], true])
   const row = parseRemoteRow(leftText(fx))!
-  expect([row.account, row.agents]).toEqual(['plan 2', 1])
+  expect([row.account, row.agents]).toEqual(['compte 2', 1])
 })
 
 test('a process listing that fails leaves the account and no count', async () => {
   const fx = senderFacts('fails')
   await leaveOwnRow(fx.dollar, ME)
   const row = parseRemoteRow(leftText(fx))!
-  expect([row.account, row.agents]).toEqual(['plan 2', null])
+  expect([row.account, row.agents]).toEqual(['compte 2', null])
 })
 
 test('prsInFlight keeps only the watches this session armed, and drops one merged to its base', () => {
@@ -745,7 +745,7 @@ for (const [label, held] of [
 }
 
 test('a row carrying its account and agent count reads them back; a row of an older release reads none', () => {
-  const row = remote({ account: 'plan 2', agents: 2 })
+  const row = remote({ account: 'compte 2', agents: 2 })
   expect(parseRemoteRow(rowText(row))).toEqual(row)
   const old = remote()
   expect(parseRemoteRow(twelveRowText(old))).toEqual(old)
@@ -757,9 +757,9 @@ test('the thirteen fields of the release in service are read with their question
 })
 
 test('an account of the wrong shape, or an agent count that is no whole number, refuses the row', () => {
-  expect(parseRemoteRow(rowText(remote({ account: 'plan 2<x>', agents: 1 })))).toBeNull()
-  expect(parseRemoteRow(rowText(remote({ account: 'plan 2', agents: 1.5 })))).toBeNull()
-  expect(parseRemoteRow(rowText(remote({ account: 'plan 2', agents: -1 })))).toBeNull()
+  expect(parseRemoteRow(rowText(remote({ account: 'compte 2<x>', agents: 1 })))).toBeNull()
+  expect(parseRemoteRow(rowText(remote({ account: 'compte 2', agents: 1.5 })))).toBeNull()
+  expect(parseRemoteRow(rowText(remote({ account: 'compte 2', agents: -1 })))).toBeNull()
 })
 
 

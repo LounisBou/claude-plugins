@@ -833,7 +833,8 @@ function checkLines(input: ReportInput): string[] {
 /**
  * The week's spend by the plan whose account each session ran on: a session's cost is split over the
  * plans in proportion to its per-turn costs on each, so the plans add up to the spend; a session with no
- * costed turn in the window counts under its last plan, one whose events name none `unknown`.
+ * costed turn in the window counts under its last plan, one whose events name none `unknown`. The events
+ * say `plan1`, the lines `compte 1`, as the pane and the status bar do.
  */
 export function planLines(kept: readonly { s: { plan: string | undefined; planTurns: ReadonlyMap<string, number>; tokens: number }; cost: number | undefined }[]): string[] {
   const plans = new Map<string, { cost: number; tokens: number; sessions: number }>()
@@ -847,8 +848,8 @@ export function planLines(kept: readonly { s: { plan: string | undefined; planTu
     }
   }
   const all = [...plans.values()].reduce((n, p) => n + p.cost, 0)
-  return ['  by plan (the account each session ran on; a session that ran on two counts on both)', ...[...plans].sort(([, a], [, b]) => b.cost - a.cost || b.sessions - a.sessions)
-    .map(([name, p]) => `  ${name.padEnd(36)} ${pct(p.cost, all).padEnd(12)} ${usd(p.cost).padStart(9)} ${tok(p.tokens).padStart(7)}  ${p.sessions} ${p.sessions === 1 ? 'session' : 'sessions'}`)]
+  return ['  by account (the one each session ran on; a session that ran on two counts on both)', ...[...plans].sort(([, a], [, b]) => b.cost - a.cost || b.sessions - a.sessions)
+    .map(([name, p]) => `  ${name.replace(/^plan(?=[12]$)/, 'compte ').padEnd(36)} ${pct(p.cost, all).padEnd(12)} ${usd(p.cost).padStart(9)} ${tok(p.tokens).padStart(7)}  ${p.sessions} ${p.sessions === 1 ? 'session' : 'sessions'}`)]
 }
 
 export function report(input: ReportInput): string[] {

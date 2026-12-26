@@ -4100,11 +4100,11 @@ function withoutKeys(row: SessionRow, ...keys: (keyof SessionRow)[]): SessionRow
   return bare
 }
 
-test('an orchestrator on plan 2 with two live agents and one dead reads its account and 2 agents', async () => {
+test('an orchestrator on compte 2 with two live agents and one dead reads its account and 2 agents', async () => {
   const pane = fleet({ a: fleetRow('Orch: a') }, { '901': 's-1', '902': 's-2', '903': 's-dead' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }, { tty: 'ttys004' }, { tty: 'ttys005' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 2 workers · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 2 workers · 30% · 3m')
 })
 
 test('an agent ending between two draws of the pane lowers the count at the next one', async () => {
@@ -4115,7 +4115,7 @@ test('an agent ending between two draws of the pane lowers the count at the next
   pane.table.delete('902')
   expect(await pane.lineOf('Orch: a')).toContain(' · 1 worker · ')
   pane.table.set('901', 'Z+ ttys003')
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
 })
 
 test('two orchestrators on two accounts each count their own agents', async () => {
@@ -4128,8 +4128,8 @@ test('two orchestrators on two accounts each count their own agents', async () =
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }, { tty: 'ttys004' }))
   pane.fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys006.jsonl`, chainOf({ tty: 'ttys007', owner: 'OWNER-B' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 2 workers · 30% · 3m')
-  expect(await pane.lineOf('Orch: b')).toBe('● Orch: b · orchestrator · plan 1 · 1 worker · 20% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 2 workers · 30% · 3m')
+  expect(await pane.lineOf('Orch: b')).toBe('● Orch: b · orchestrator · compte 1 · 1 worker · 20% · 3m')
 })
 
 test('a recycled tty\'s entries of another owner are not counted, and an agent named twice is counted once', async () => {
@@ -4142,7 +4142,7 @@ test('a recycled tty\'s entries of another owner are not counted, and an agent n
 test('an orchestrator that spawned no agent draws no count', async () => {
   const pane = fleet({ a: fleetRow('Orch: a') }, {})
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
 })
 
 test('an orchestrator\'s workers unfold under it, folded at first: each one\'s state, for how long, and what it does', async () => {
@@ -4176,7 +4176,7 @@ test('an orchestrator\'s workers unfold under it, folded at first: each one\'s s
   pane.fx.files.set(`${state}/store/remote-rows/Orch__r`, JSON.stringify({
     name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 20, window: 1000000,
     waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
-    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+    repo: null, prs: [], held: null, account: 'compte 2', agents: 3,
   }))
   pane.fx.files.set(`${state}/store/remote-workers/Orch__r`, JSON.stringify({ workers: [
     { name: 'Impl: asks', prose: [{ at: new Date(ago(5)).toISOString(), text: 'Which branch ?' }] },
@@ -4200,7 +4200,7 @@ test('a local row with no config and no chain owner is read from its own facts: 
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   pane.fx.files.set(`${HOME}/.claude/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'busy' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 1 worker · 30% · 3m')
 })
 
 test('a row an older module wrote, with no pid to read its facts from, draws neither figure: both gaps are logged, never « ? »', async () => {
@@ -4217,28 +4217,28 @@ test('a row without config reads its account and its agents from the CLAUDE_CONF
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, { '901': 's-1' }, { '900': `CLAUDE_CONFIG_DIR=${PLAN2} HOME=${HOME}` })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 1 worker · 30% · 3m')
 })
 
 // The same session record under both accounts' directories: the process names the second, and the second's count is read.
-test('the same session record under both account directories: the process naming the second account reads plan 2 and its count', async () => {
+test('the same session record under both account directories: the process naming the second account reads compte 2 and its count', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, { '901': 's-1' }, { '900': `CLAUDE_CONFIG_DIR=${PLAN2}` })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   pane.fx.files.set(`${PLAN1}/sessions/900.json`, JSON.stringify({ sessionId: 's-self', name: 'Orch: a', status: 'busy' }))
   pane.fx.files.set(`${PLAN2}/sessions/900.json`, JSON.stringify({ sessionId: 's-self', name: 'Orch: a', status: 'busy' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 1 worker · 30% · 3m')
 })
 
-// The same record under both directories, the process with no CLAUDE_CONFIG_DIR: the default directory, plan 1.
-test('the same session record under both account directories: a process with the variable absent reads the default plan 1', async () => {
+// The same record under both directories, the process with no CLAUDE_CONFIG_DIR: the default directory, compte 1.
+test('the same session record under both account directories: a process with the variable absent reads the default compte 1', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {}, { '900': `HOME=${HOME}` })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   pane.fx.files.set(`${PLAN1}/sessions/900.json`, JSON.stringify({ sessionId: 's-self', name: 'Orch: a', status: 'busy' }))
   pane.fx.files.set(`${PLAN2}/sessions/900.json`, JSON.stringify({ sessionId: 's-self', name: 'Orch: a', status: 'busy' }))
   pane.fx.files.set(`${PLAN1}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'busy' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 1 worker · 30% · 3m')
 })
 
 // The words of the command line name one account, the environment another: the environment is the process's own.
@@ -4247,25 +4247,25 @@ test('the words name one account and the environment the other: the environment 
     { '900': { words: `/usr/bin/hostcli CLAUDE_CONFIG_DIR=${PLAN1}`, env: `CLAUDE_CONFIG_DIR=${PLAN2}` } })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 1 worker · 30% · 3m')
 })
 
-// The words name a directory, the environment has no such variable: the default directory, plan 1, and its own agents.
-test('the words name a directory and the environment has no such variable: the default plan 1 and its agents', async () => {
+// The words name a directory, the environment has no such variable: the default directory, compte 1, and its own agents.
+test('the words name a directory and the environment has no such variable: the default compte 1 and its agents', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {},
     { '900': { words: `/usr/bin/hostcli CLAUDE_CONFIG_DIR=${PLAN2}`, env: `HOME=${HOME}` } })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   pane.fx.files.set(`${PLAN1}/sessions/901.json`, JSON.stringify({ sessionId: 's-1', name: 'Agent: s-1', status: 'busy' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 1 worker · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 1 worker · 30% · 3m')
 })
 
-// Only the neighbours of the name are set, toward plan 2: the exact name is absent, so the default plan 1, and no count.
-test('a variable named like CLAUDE_CONFIG_DIR is not read: the neighbours alone give the default plan 1', async () => {
+// Only the neighbours of the name are set, toward compte 2: the exact name is absent, so the default compte 1, and no count.
+test('a variable named like CLAUDE_CONFIG_DIR is not read: the neighbours alone give the default compte 1', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {},
     { '900': { words: '/usr/bin/hostcli', env: `OLD_CLAUDE_CONFIG_DIR=${PLAN2} OTHER_CONFIG_DIR=${PLAN2} HOME=${HOME}` } })
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 30% · 3m')
 })
 
 // Each way `ps` can fail to read an environment draws no account, and logs it: its call rejects, it exits 1 and still prints.
@@ -4295,22 +4295,22 @@ test('two assignments in the environment: the last is the process\'s own', async
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {},
     { '900': `CLAUDE_CONFIG_DIR=${PLAN1} CLAUDE_CONFIG_DIR=${PLAN2}` })
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
 })
 
-// The same, the last one empty: the default directory, plan 1.
-test('two assignments in the environment, the last empty: the default plan 1', async () => {
+// The same, the last one empty: the default directory, compte 1.
+test('two assignments in the environment, the last empty: the default compte 1', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {},
     { '900': `CLAUDE_CONFIG_DIR=${PLAN2} CLAUDE_CONFIG_DIR= HOME=${HOME}` })
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 30% · 3m')
 })
 
-// An empty value is the default directory, plan 1.
-test('an empty CLAUDE_CONFIG_DIR in the environment is the default plan 1', async () => {
+// An empty value is the default directory, compte 1.
+test('an empty CLAUDE_CONFIG_DIR in the environment is the default compte 1', async () => {
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'config', 'chain_owner') }, {}, { '900': `CLAUDE_CONFIG_DIR= HOME=${HOME}` })
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 1 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 1 · 30% · 3m')
 })
 
 // `ps ww` shows the words and `ps eww` shows the words with nothing after them (an environment the system hides): not
@@ -4346,7 +4346,7 @@ test('a row with no chain owner counts no agent of a tty whose chain names two o
   const pane = fleet({ a: withoutKeys(fleetRow('Orch: a'), 'chain_owner') }, { '901': 's-1' })
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003', owner: 'OWNER-A' }, { tty: 'ttys003', owner: 'OWNER-B' }))
   await pane.open()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
   expect(pane.fx.written.some(line => line.includes('fleet: Orch: a agents not read'))).toBe(true)
 })
 
@@ -4372,10 +4372,10 @@ test('a remote row draws the account and the agent count its sender sent', async
   pane.fx.files.set(`${HOME}/.claude/claude-orchestrator/store/remote-rows/Orch__r`, JSON.stringify({
     name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 30, window: 1000000,
     waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
-    repo: null, prs: [], held: null, account: 'plan 2', agents: 2,
+    repo: null, prs: [], held: null, account: 'compte 2', agents: 2,
   }))
   await pane.open()
-  expect(await pane.lineOf('Orch: r')).toBe('● Orch: r · orchestrator · remote mini · plan 2 · 2 workers · 30% · 3m')
+  expect(await pane.lineOf('Orch: r')).toBe('● Orch: r · orchestrator · remote mini · compte 2 · 2 workers · 30% · 3m')
 })
 
 test('a process listing that fails draws no count and no « ? », never the count drawn before', async () => {
@@ -4384,7 +4384,7 @@ test('a process listing that fails draws no count and no « ? », never the coun
   await pane.open()
   expect(await pane.lineOf('Orch: a')).toContain(' · 1 worker · ')
   pane.failListing()
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
   expect(shown(await pane.draw()).some(line => line.includes('?'))).toBe(false)
   expect(pane.fx.written.some(line => line.includes('fleet: Orch: a agents not read'))).toBe(true)
 })
@@ -4394,7 +4394,7 @@ test('at a phone\'s width the line wraps with the account and the count whole, a
   pane.fx.files.set(CHAIN, chainOf({ tty: 'ttys003' }))
   await pane.open()
   const lines = shown(await pane.draw(), 40)
-  expect(lines.join(' ')).toContain('plan 2 · 1 worker')
+  expect(lines.join(' ')).toContain('compte 2 · 1 worker')
   expect(await countedRows(pane.draw, 40)).toBe(drawScreen(await pane.draw({ bodyColumns: 40 }), 38).length)
 })
 
@@ -4403,7 +4403,7 @@ test('at a phone\'s width the line wraps with the account and the count whole, a
 const PLAN1 = [HOME, '.claude'].join('/')
 const AUDIT_OWNER = 'tmux:/tmp/tmux-501/audit-a:%0'
 const COORD_OWNER = 'tmux:/tmp/tmux-501/coord:%0'
-// An auditor on plan 1, host on ttys010, and the pane's own coordinator on plan 2, host on ttys012: each
+// An auditor on compte 1, host on ttys010, and the pane's own coordinator on compte 2, host on ttys012: each
 // row under its own role, its fill its own. The coordinator's row is the pane's session's (s-one).
 const auditorRow = (over: Partial<SessionRow> = {}) =>
   fleetRow('Audit: a', { role: 'auditor', pid: '930', tty: '/dev/ttys010', config: PLAN1, chain_owner: AUDIT_OWNER, context_percent: 12, context_tokens: 38000, ...over })
@@ -4421,9 +4421,9 @@ test('an auditor and a coordinator are listed beside the orchestrators, each wit
   const pane = allRoles()
   await pane.open()
   expect(shown(await pane.draw()).filter(line => line.startsWith('●'))).toEqual([
-    '● Orch: a · orchestrator · plan 2 · 30% · 3m',
-    '● Coord: main · coordinator (this session) · plan 2 · 21% · 3m',
-    '● Audit: a · auditor · plan 1 · 12% · 3m',
+    '● Orch: a · orchestrator · compte 2 · 30% · 3m',
+    '● Coord: main · coordinator (this session) · compte 2 · 21% · 3m',
+    '● Audit: a · auditor · compte 1 · 12% · 3m',
   ])
   expect(pieces(elAt(await pane.draw(), 0))).toEqual([{ text: 'Sessions', bold: true }])
   expect(pane.fx.opened).toEqual([{ id: 'supervision', title: 'Supervision · Sessions', focus: true }])
@@ -4437,11 +4437,11 @@ test('another coordinator is listed without the mark, a named session of no role
     u: fleetRow('nobody', { role: null, name: null }),
   }, {})
   await pane.open()
-  expect(shown(await pane.draw()).filter(line => line.startsWith('●'))).toEqual(['● somebody · no role · plan 2 · 30% · 3m', '● Coord: other · coordinator · plan 2 · 21% · 3m'])
+  expect(shown(await pane.draw()).filter(line => line.startsWith('●'))).toEqual(['● somebody · no role · compte 2 · 30% · 3m', '● Coord: other · coordinator · compte 2 · 21% · 3m'])
 })
 
 test('each role counts its own live agents: 2 reads 2 agents, none draws no count', async () => {
-  // The auditor's two readers on plan 1, the coordinator's one agent on plan 2, none of the orchestrator's.
+  // The auditor's two readers on compte 1, the coordinator's one agent on compte 2, none of the orchestrator's.
   const pane = allRoles({ '941': 's-c' })
   for (const [pid, session] of [['931', 's-r1'], ['942', 's-r2']] as const) {
     pane.fx.files.set(`${PLAN1}/sessions/${pid}.json`, JSON.stringify({ sessionId: session, name: `Agent: ${session}`, status: 'busy' }))
@@ -4449,9 +4449,9 @@ test('each role counts its own live agents: 2 reads 2 agents, none draws no coun
   pane.fx.files.set(AUDIT_CHAIN, chainOf({ tty: 'ttys011', owner: AUDIT_OWNER }, { tty: 'ttys014', owner: AUDIT_OWNER }))
   pane.fx.files.set(COORD_CHAIN, chainOf({ tty: 'ttys013', owner: COORD_OWNER }))
   await pane.open()
-  expect(await pane.lineOf('Audit: a')).toBe('● Audit: a · auditor · plan 1 · 2 workers · 12% · 3m')
-  expect(await pane.lineOf('Coord: main')).toBe('● Coord: main · coordinator (this session) · plan 2 · 1 worker · 21% · 3m')
-  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · plan 2 · 30% · 3m')
+  expect(await pane.lineOf('Audit: a')).toBe('● Audit: a · auditor · compte 1 · 2 workers · 12% · 3m')
+  expect(await pane.lineOf('Coord: main')).toBe('● Coord: main · coordinator (this session) · compte 2 · 1 worker · 21% · 3m')
+  expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
 })
 
 test('the context of every role is the measured fill /orchestrator:status prints, past the gate in the error colour', async () => {
@@ -4475,7 +4475,7 @@ test('at a phone\'s width each role\'s line wraps with its role, account and cou
   pane.fx.files.set(COORD_CHAIN, chainOf({ tty: 'ttys013', owner: COORD_OWNER }))
   await pane.open()
   const drawn = shown(await pane.draw(), 40).join(' ')
-  for (const said of ['orchestrator · plan 2', 'auditor · plan 1', '(this session)', 'plan 2 · 1 worker', '30%', '21%', '12%']) expect(drawn).toContain(said)
+  for (const said of ['orchestrator · compte 2', 'auditor · compte 1', '(this session)', 'compte 2 · 1 worker', '30%', '21%', '12%']) expect(drawn).toContain(said)
   expect(await countedRows(pane.draw, 40)).toBe(drawScreen(await pane.draw({ bodyColumns: 40 }), 38).length)
 })
 
@@ -4944,7 +4944,7 @@ test('a coordinator\'s pane draws the workers of an orchestrator on another mach
   pane.fx.files.set(`${store}/remote-rows/Orch__r`, JSON.stringify({
     name: 'Orch: r', role: 'orchestrator', context_tokens: 47000, context_percent: 30, window: 1000000,
     waiting: null, blocks: null, waiting_since: null, updated_at: AGO(), machine: 'mini',
-    repo: null, prs: [], held: null, account: 'plan 2', agents: 3,
+    repo: null, prs: [], held: null, account: 'compte 2', agents: 3,
   }))
   pane.fx.files.set(`${store}/remote-shown/Orch__r`, JSON.stringify({ awaits: { since, on: 'Watch the CI run', until: null } }) + '\n')
   pane.fx.files.set(`${store}/remote-workers/Orch__r`, JSON.stringify({ workers: [
@@ -4956,7 +4956,7 @@ test('a coordinator\'s pane draws the workers of an orchestrator on another mach
   const drawn = shown(await pane.draw()).join('\n')
   const asked = shown(await pane.drawAsked()).join('\n')
   // The worker on the dialog is a block of its own, as a local one is, on its machine.
-  expect(drawn).toContain('● Impl: stuck · worker · remote mini · plan 2')
+  expect(drawn).toContain('● Impl: stuck · worker · remote mini · compte 2')
   // And it is one of the sessions that wait for the operator, as a local worker on a dialog is.
   expect(asked).toContain('none in the pane — 1 session waits for you: ask the coordinator')
   expect(asked).toContain('Not asked with ask — answer in the tab of Impl: asks on mini')

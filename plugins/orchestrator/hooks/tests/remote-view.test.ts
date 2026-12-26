@@ -1064,7 +1064,7 @@ test('a row whose home is not a home server is refused whole', () => {
 })
 
 test('a row with a home carries its account and agent count too, each still checked', () => {
-  const carried = remoteRowOf(sessionRow, 'iznoserver', [], null, { account: 'plan 2', agents: 3 }, SOCKET)!
+  const carried = remoteRowOf(sessionRow, 'iznoserver', [], null, { account: 'compte 2', agents: 3 }, SOCKET)!
   expect(parseRemoteRow(rowText(carried))).toEqual(carried)
   expect(parseRemoteRow(rowText({ ...carried, account: 'a;b' }))).toBeNull()
   expect(parseRemoteRow(rowText({ ...carried, agents: -1 }))).toBeNull()

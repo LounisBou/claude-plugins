@@ -190,7 +190,7 @@ test('a session\'s cost in the week is its cumulative cost at the week\'s end le
   })
 })
 
-test('the spend by plan: a session resumed on the other plan splits its cost by its turns on each, a restart and the order of the lines included', () => {
+test('the spend by account: a session resumed on the other account splits its cost by its turns on each, a restart and the order of the lines included', () => {
   const turn = (ts: string, session: string, plan: string | undefined, cost: number, turnCost: number): Record<string, unknown> => ev(ts, 'turn_end', session, { cost_usd: cost, turn_cost_usd: turnCost, ...(plan === undefined ? {} : { plan }) })
   const events = [
     turn('2026-11-07T10:00:00Z', S(1), 'plan2', 2, 2),
@@ -206,10 +206,10 @@ test('the spend by plan: a session resumed on the other plan splits its cost by 
   ]
   scratch({ events }, config => {
     const out = lines(config)
-    const at = out.indexOf('  by plan (the account each session ran on; a session that ran on two counts on both)')
+    const at = out.indexOf('  by account (the one each session ran on; a session that ran on two counts on both)')
     assert.notEqual(at, -1)
-    assert.match(out[at + 1] ?? '', /^ {2}plan1 +59 % +\$13\.00 +0k {2}3 sessions$/)
-    assert.match(out[at + 2] ?? '', /^ {2}plan2 +36 % +\$8\.00 +0k {2}3 sessions$/)
+    assert.match(out[at + 1] ?? '', /^ {2}compte 1 +59 % +\$13\.00 +0k {2}3 sessions$/)
+    assert.match(out[at + 2] ?? '', /^ {2}compte 2 +36 % +\$8\.00 +0k {2}3 sessions$/)
     assert.match(out[at + 3] ?? '', /^ {2}unknown +5 % +\$1\.00 +0k {2}1 session$/)
   })
 })
@@ -219,7 +219,7 @@ test('a turn end that carries the session\'s whole cumulative cost as its own, w
   const events = [turn('2026-11-10T10:00:00Z', 2, 2), turn('2026-11-10T11:00:00Z', 5, 5), turn('2026-11-10T12:00:00Z', 6, 1)]
   scratch({ events }, config => {
     const out = lines(config)
-    assert.match(find(out, '  plan1 '), /^ {2}plan1 +100 % +\$6\.00 /)
+    assert.match(find(out, '  compte 1 '), /^ {2}compte 1 +100 % +\$6\.00 /)
     assert.match(find(out, '  2026-11-10  standard/high'), /^ {2}2026-11-10 {2}standard\/high \$6\.00 \(1 sessions\)/)
   })
 })
