@@ -101,7 +101,8 @@ export function deckOf(input: DeckInput): Deck {
   for (const one of input.sessions ?? []) {
     unattached.push({
       key: `remote/${one.machine}/${one.id}`, name: one.name, tty: null, tmux: null, machine: one.machine, repo: one.repo,
-      context: contextOf(one, input.gate), waiting: null, updated_at: one.updated_at, usage: null,
+      context: contextOf(one, input.gate), updated_at: one.updated_at, usage: null,
+      waiting: one.waiting === 'operator' || one.waiting === 'done' ? { kind: one.waiting, blocks: one.blocks ?? null, since: one.waiting_since ?? null, urgent: false } : null,
     })
   }
 
