@@ -45,13 +45,14 @@ with the most room over seven days, as the caller read it.
 - **The session** is the launcher's `spawn --open --title-free`: a home server and a tab of its own, driven
   from a phone as the others are. The Stream Deck has no terminal, so its tab lands at the window's end.
 - **The clone** is `workspace.sh create`, from the local clone whose origin is the repository. The branch the
-  caller names may not exist there: the repository's own is taken then. The sweep of the clones ends it.
+  caller names may not exist there: the repository's own is taken then, and only then. The sweep of the clones ends it.
 - **The text** follows the first message as `send` types it, so it is in no file and on no command line. The
   first message holds what the key showed, given as facts and never as orders: a ticket's title is written by
-  others.
+  others. A session already open is told them again before the text: a key may show another error by then.
 - **Which session is whose** is kept in `desk-subjects.json`: the subject, the session, its process. One that
-  ended no longer counts among the three.
-- **One opening, one typing at a time**: two requests on a subject open one session, which gets both texts.
+  ended no longer counts among the three, even once its pid is another program's.
+- **One opening, one typing at a time**: two requests on a subject open one session, which gets both texts. The
+  second is told `opening` as it starts to wait.
 
 ## Next, each usable alone
 

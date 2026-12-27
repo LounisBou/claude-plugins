@@ -578,16 +578,18 @@ class Subjects(Sessions):
             return None
         if verb == "spawn":
             self.record(variables["ORCHESTRATOR_NEW_SESSION_ID"])
+        if verb == "ls-remote":
+            return "" if "absent " + argv[-1].rpartition("heads/")[2] in self.fails else "sha ref"
         return {"symbolic-ref": "origin/develop", "create": "/clones/one", "spawn": "/dev/ttys001", "delete": ""}[verb]
 
-    def record(self, session, pid=None, started=1):
+    def record(self, session, pid=None, started=1, **more):
         if pid is None:
             tty = self.session().tty
             pid = int(self.tmux("list-panes", "-a", "-F", "#{pane_pid}", "-f", "#{==:#{pane_tty},%s}" % tty))
         folder = os.path.join(self.dir, '.claude', "sessions")
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "%d.json" % pid), "w", encoding="utf-8") as handle:
-            json.dump({"pid": pid, "sessionId": session, "startedAt": started}, handle)
+            json.dump(dict(more, pid=pid, sessionId=session, startedAt=started), handle)
         return pid
 
     def ask(self, request="request-1", text="corrige le total", **fields):
@@ -632,6 +634,37 @@ class Subjects(Sessions):
         self.tmux("kill-server")
         self.assertEqual((self.ask("request-2"), len(self.of("spawn"))), (("delivered", None), 2))
 
+    def test_a_process_that_took_the_pid_of_an_ended_session_is_not_it(self):
+        self.ask()
+        [held] = desk.kept_subjects().values()
+        born = subprocess.run(["ps", "-o", "lstart=", "-p", str(held["pid"])], capture_output=True, text=True, check=True,
+                              env={"LC_ALL": "C", "TZ": "UTC", "PATH": os.environ["PATH"]}).stdout
+        self.record(held["session"], held["pid"], procStart=" ".join(born.split()))
+        self.assertEqual(len(desk.kept_subjects()), 1)
+        self.record(held["session"], held["pid"], procStart="Sat Dec 26 22:00:10 2020")
+        self.assertEqual(desk.kept_subjects(), {})
+
+    def test_a_session_already_open_is_told_what_the_key_shows_now(self):
+        self.ask(about=["Out of stock"])
+        self.ask("request-2", "et ça", about=["No such file"])
+        [first, second] = self.sent()
+        self.assertEqual(first, "corrige le total")
+        self.assertIn("- No such file", second)
+        self.assertTrue(second.endswith("et ça"), second)
+
+    def test_a_request_behind_another_opening_says_so_at_once(self):
+        os.makedirs(desk.state_dir(), exist_ok=True)
+        with open(os.path.join(desk.state_dir(), "desk-subjects.lock"), "a", encoding="utf-8") as lock:
+            desk.fcntl.flock(lock, desk.fcntl.LOCK_EX)
+            asked = threading.Thread(target=self.ask)
+            asked.start()
+            end = time.time() + 5
+            while time.time() < end and not self.events:
+                time.sleep(0.02)
+            said = list(self.events)
+        asked.join()
+        self.assertEqual((said, self.events, self.sent()), ([{"event": "opening"}], [{"event": "opening"}], ["corrige le total"]))
+
     def test_a_fourth_session_is_not_opened(self):
         with open(os.path.join(desk.state_dir(), "desk-subjects.json"), "w", encoding="utf-8") as handle:
             json.dump({str(number): {"session": str(number)} for number in range(3)}, handle)
@@ -641,9 +674,15 @@ class Subjects(Sessions):
         self.assertEqual((self.clipboard, self.ran, self.events), (["corrige le total"], [], []))
 
     def test_a_branch_the_repository_lacks_gives_way_to_its_own(self):
-        self.fails = {"main"}
-        self.assertEqual(self.ask(base="main"), ("delivered", None))
-        self.assertEqual([argv[-1] for argv, _ in self.of("create")], ["main", "develop"])
+        self.fails = {"absent hotfix/#12"}
+        self.assertEqual(self.ask(base="hotfix/#12"), ("delivered", None))
+        self.assertEqual([argv[-1] for argv, _ in self.of("create")], ["develop"])
+
+    def test_a_branch_that_cannot_be_looked_for_or_cloned_opens_nothing_on_another(self):
+        for number, fails in enumerate(({"ls-remote"}, {"create"})):
+            self.fails, self.ran = fails, []
+            self.assertEqual(self.ask("request-%d" % number, base="hotfix/total"), ("clipboard", "not-opened"))
+            self.assertEqual(([argv[-1] for argv, _ in self.of("create")], self.of("spawn")), (["hotfix/total"] * number, []))
 
     def test_a_session_that_does_not_open_leaves_the_text_in_the_clipboard_and_no_clone(self):
         self.fails = {"spawn"}
@@ -663,7 +702,8 @@ class Subjects(Sessions):
     def test_a_request_of_another_form_opens_nothing(self):
         for wrong in ({"repository": "../api"}, {"base": "--force"}, {"account": "/etc"}, {"account": "~/.ssh"}, {"title": " \x1b"},
                       {"subject": "a\nb"}, {"about": 3}):
-            self.assertEqual(self.ask(**wrong), ("failed", "request"), wrong)
+            self.assertEqual(self.ask(**wrong), ("clipboard", "request"), wrong)
+        self.assertEqual(self.clipboard, ["corrige le total"] * 7)
         self.assertEqual(desk.open_subject("request-1", "/nowhere", "[]", self.fail), ("failed", "request"))
         self.assertEqual((self.ask(text=" "), self.ran), (("failed", "text"), []))
 
@@ -701,6 +741,23 @@ class Clones(Folder):
             self.assertIsNone(desk.command(["/nowhere/at/all"], 5))
         self.assertEqual(said.getvalue(), "why\ndesk: all: FileNotFoundError\n")
         self.assertEqual(desk.command(["/bin/sh", "-c", "echo $NAMED"], 5, NAMED="one"), "one")
+
+    def test_a_script_that_lasts_too_long_is_ended_with_all_it_started(self):
+        trace = os.path.join(self.dir, "late")
+        with redirect_stderr(io.StringIO()) as said:
+            self.assertIsNone(desk.command(["/bin/sh", "-c", "(sleep 2; touch %s) & wait" % trace], 0.5))
+        self.assertIn("no end within", said.getvalue())
+        time.sleep(2)
+        self.assertFalse(os.path.exists(trace))
+
+    def test_a_caller_that_is_gone_stops_nothing(self):
+        script = "import sys; sys.path.insert(0, %r); import desk; desk.tell({}); desk.tell({}); open(%r, 'w').close()"
+        done = os.path.join(self.dir, "done")
+        reads, writes = os.pipe()
+        os.close(reads)
+        run = subprocess.run([sys.executable, "-c", script % (os.path.dirname(desk.__file__), done)], stdout=writes, stderr=subprocess.PIPE, check=False)
+        os.close(writes)
+        self.assertEqual((run.returncode, run.stderr, os.path.exists(done)), (0, b"", True))
 
     def test_the_command_reads_its_request_on_its_input(self):
         said = io.StringIO()
