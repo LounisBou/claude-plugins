@@ -9679,7 +9679,10 @@ if command -v tmux >/dev/null 2>&1; then
   # Dictation in a view: this Mac's relay and the question it asks the view's, a view from end to end
   # with stand-ins for the remote's program and for the engine (no microphone, no claude).
   check_status "a view dictates through this Mac's voice relay, which records only for a Space typed" 0 "$py" "$ROOT/tests/voice_view_test.py" "$ROOT"
-  check_status "the desk hands a text over to an empty prompt, once, and nowhere else" 0 "$py" "$ROOT/tests/desk_test.py" "$ROOT"
+  "$py" "$ROOT/tests/desk_test.py" "$ROOT" > "$WORK/desk-test.out" 2>&1
+  desk_code=$?
+  [ "$desk_code" = 0 ] || tail -n 60 "$WORK/desk-test.out"
+  check "the desk hands a text over to an empty prompt, once, and nowhere else" "exit 0" "exit $desk_code"
 else
   echo "  skip a view's window is not checked: no tmux"
 fi
@@ -10748,6 +10751,13 @@ import iterm_agent as ia
 layout, workdir, argv = sys.argv[2], sys.argv[3], sys.argv[4:]
 if os.environ.get("PROBE_NO_TTY"):
     ia.self_tty = lambda: None
+if "--open" in argv:  # its entry refuses a stand-in for the process table
+    os.environ.pop("ORCHESTRATOR_SELF_TTY", None), os.environ.pop("ORCHESTRATOR_PS_TABLE", None)
+# An opening's home server is not started: only the place of the tab that shows it is asked here.
+ia.make_home = lambda *a: "/dev/ttys902"
+ia.client_on = lambda *a: True
+ia.arm_home = lambda *a: True
+ia.start_home_watch = lambda *a: None
 class S:
     def __init__(s, sid, tty): s.session_id = sid; s.tty = tty
     async def async_get_variable(s, k): return {"tty": s.tty, "autoName": ""}.get(k)
@@ -10836,6 +10846,10 @@ check "an agent given no place, its caller's tty unreadable, lands at the window
 res=$(PROBE_NO_TTY=1 pprobe '1:S-OWN:801,3:S-OTHER:803' --title "Agent: x" --right-of self)
 check "while an explicit --right-of self is still refused" \
   "1|1" "$(sfield "$res" exit)|$(sfield "$res" ERR | grep -c "cannot resolve this session's own tty")"
+
+res=$(PROBE_NO_TTY=1 pprobe '1:S-OWN:801,3:S-OTHER:803' --open --title-free --title "Fable: x")
+check "an opening asked where there is no terminal lands at the window's end and says why" \
+  "0|1,3,NEW|1" "$(sfield "$res" exit)|$(sfield "$res" tabs)|$(sfield "$res" ERR | grep -c "own tty cannot be resolved")"
 
 # An orchestrator tab has three ways in. The auditor's relaunch of an orchestrator, a plain
 # spawn under an `Orch:` title, landed at the window's end and became the auditor's agent.

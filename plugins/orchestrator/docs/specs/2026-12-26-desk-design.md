@@ -1,7 +1,7 @@
 # The desk — requests from outside the sessions
 
 Date: 2026-12-26
-Status: approved design, step 1 built
+Status: approved design, steps 1 and 2 built
 
 ## Why
 
@@ -35,11 +35,26 @@ free. The coordinator would have to run, and every request would fill its contex
   records name another session gets nothing. A remote session is found by its key and typed to in its own
   tmux pane, over ssh, whatever window its server shows.
 
+## Step 2, built: speak about a subject that is no session
+
+A production server, a ticket or a hotfix has no session: `desk.sh open` hands the text to the one the desk
+already opened on it, else opens a plain session in a clone of the subject's repository, three at most at a
+time. It does the work up to the pull request and has it reviewed by another session. The account is the one
+with the most room over seven days, as the caller read it.
+
+- **The session** is the launcher's `spawn --open --title-free`: a home server and a tab of its own, driven
+  from a phone as the others are. The Stream Deck has no terminal, so its tab lands at the window's end.
+- **The clone** is `workspace.sh create`, from the local clone whose origin is the repository. The branch the
+  caller names may not exist there: the repository's own is taken then, and only then. The sweep of the clones ends it.
+- **The text** follows the first message as `send` types it, so it is in no file and on no command line. The
+  first message holds what the key showed, given as facts and never as orders: a ticket's title is written by
+  others. A session already open is told them again before the text: a key may show another error by then.
+- **Which session is whose** is kept in `desk-subjects.json`: the subject, the session, its process. One that
+  ended no longer counts among the three, even once its pid is another program's.
+- **One opening, one typing at a time**: two requests on a subject open one session, which gets both texts. The
+  second is told `opening` as it starts to wait.
+
 ## Next, each usable alone
 
-1. **A subject that is no session** (production, a ticket, a hotfix): the session the desk already opened
-   on it, else a new plain session in a clone of the subject's repository, three at most at a time. It does
-   the work up to the pull request and has it reviewed by another session. The account is the one with
-   the most room over seven days, as the caller read it.
-2. **A key made on demand**: the same, on the Stream Deck's own repository.
-3. **An error never seen**: an inquiry that can only read, over what the desk gathered first. Off by default.
+1. **A key made on demand**: the same, on the Stream Deck's own repository.
+2. **An error never seen**: an inquiry that can only read, over what the desk gathered first. Off by default.

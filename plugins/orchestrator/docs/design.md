@@ -285,6 +285,7 @@ docs/specs/2026-10-07-hooks-module-design.md  the hooks module's approved spec
 docs/specs/2026-12-26-desk-design.md  the desk's approved design: the operator's words from the Stream Deck to a session
 docs/plans/2026-10-07-hooks-module-plan.md     the hooks module's implementation plan
 docs/plans/2026-12-26-desk-step-1-plan.md  the desk's first step: voice on a session's key
+docs/plans/2026-12-27-desk-step-2-plan.md  the desk's second step: a session opened on a subject that has none
 docs/agent-dispatches.md             the standing dispatch choices, each with its reason and evidence
 evals/README.md                      how the behaviour suite is staged, run and read
 evals/SELECTION.md                   the cases chosen, and the criteria that chose them
