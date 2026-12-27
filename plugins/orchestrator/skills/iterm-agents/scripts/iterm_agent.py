@@ -7553,10 +7553,10 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         print("spawn: session %s belonged to the account of plan %s: its owner record is moved to the "
               "account it resumes on, so the host asks no question and the session keeps its id and "
               "its name" % (args.resume, owner_moved), file=sys.stderr)
-    if anchor == "self" and defaulted and not own and not DRY_RUN:
+    if anchor == "self" and (defaulted or args.open_) and not own and not DRY_RUN:
         # The default must not turn a spawn that worked into a refusal: a caller with no
-        # readable tty (a plain shell) gets the old placement, and is told why. An explicit
-        # --right-of self keeps dying below.
+        # readable tty (a plain shell, or the desk, which the Stream Deck runs) gets the old
+        # placement, and is told why. An explicit --right-of self keeps dying below.
         print("spawn: this session's own tty cannot be resolved, so the new tab cannot be "
               "placed right of it; it lands at the window's end.", file=sys.stderr)
         anchor = ""

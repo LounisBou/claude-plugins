@@ -10748,6 +10748,13 @@ import iterm_agent as ia
 layout, workdir, argv = sys.argv[2], sys.argv[3], sys.argv[4:]
 if os.environ.get("PROBE_NO_TTY"):
     ia.self_tty = lambda: None
+if "--open" in argv:  # its entry refuses a stand-in for the process table
+    os.environ.pop("ORCHESTRATOR_SELF_TTY", None), os.environ.pop("ORCHESTRATOR_PS_TABLE", None)
+# An opening's home server is not started: only the place of the tab that shows it is asked here.
+ia.make_home = lambda *a: "/dev/ttys902"
+ia.client_on = lambda *a: True
+ia.arm_home = lambda *a: True
+ia.start_home_watch = lambda *a: None
 class S:
     def __init__(s, sid, tty): s.session_id = sid; s.tty = tty
     async def async_get_variable(s, k): return {"tty": s.tty, "autoName": ""}.get(k)
@@ -10836,6 +10843,10 @@ check "an agent given no place, its caller's tty unreadable, lands at the window
 res=$(PROBE_NO_TTY=1 pprobe '1:S-OWN:801,3:S-OTHER:803' --title "Agent: x" --right-of self)
 check "while an explicit --right-of self is still refused" \
   "1|1" "$(sfield "$res" exit)|$(sfield "$res" ERR | grep -c "cannot resolve this session's own tty")"
+
+res=$(PROBE_NO_TTY=1 pprobe '1:S-OWN:801,3:S-OTHER:803' --open --title-free --title "Fable: x")
+check "an opening asked where there is no terminal lands at the window's end and says why" \
+  "0|1,3,NEW|1" "$(sfield "$res" exit)|$(sfield "$res" tabs)|$(sfield "$res" ERR | grep -c "own tty cannot be resolved")"
 
 # An orchestrator tab has three ways in. The auditor's relaunch of an orchestrator, a plain
 # spawn under an `Orch:` title, landed at the window's end and became the auditor's agent.
