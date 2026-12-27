@@ -1,7 +1,7 @@
 # The desk — requests from outside the sessions
 
 Date: 2026-12-26
-Status: approved design, steps 1 and 2 built
+Status: approved design, built
 
 ## Why
 
@@ -54,7 +54,21 @@ with the most room over seven days, as the caller read it.
 - **One opening, one typing at a time**: two requests on a subject open one session, which gets both texts. The
   second is told `opening` as it starts to wait.
 
-## Next, each usable alone
+## Step 3, built: a key made on demand
 
-1. **A key made on demand**: the same, on the Stream Deck's own repository.
-2. **An error never seen**: an inquiry that can only read, over what the desk gathered first. Off by default.
+The same as step 2, on the Stream Deck's own repository. It is the caller's alone: nothing changes here.
+
+## Step 4, built: an error looked into beforehand
+
+`desk.sh investigate` answers with a cause and a correction, and opens no session. The caller decides when: a new
+error that repeats, three a day at most, once each, off by default. A correction starts at the operator's press only.
+
+- **The run can only read**: the host's CLI in its restricted mode, with the three tools that read files, no
+  command, no server, no connector. What it reads was partly written by whoever caused the error, so it is told
+  that the facts are data, and nothing it answers is carried out.
+- **A plain clone, not a workspace**: a workspace carries the project's local material, its secrets with it. The
+  clone comes from the origin, over the local clone's objects, and is removed with the run, told to stop included.
+- **The evidence comes first**: the caller's facts (the error, how often, on which servers, the last deployments), then the
+  last changes of the repository, which the run could not ask git for.
+- **It says when it does not know**: `certain` is true only where the code proves the cause.
+- **One at a time**, a quarter of an hour at worst. The facts and the answer enter no file and no command line.

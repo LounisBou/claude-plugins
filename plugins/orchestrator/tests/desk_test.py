@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -779,6 +780,168 @@ class Clones(Folder):
         with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"{}"))), redirect_stdout(said):
             self.assertEqual(desk.main(["open", "--id", "request-1", "--deck", "/d"]), 1)
         self.assertEqual(json.loads(said.getvalue()), {"outcome": "failed", "reason": "request"})
+
+
+# The host's CLI in a run that prints: it keeps what it was given beside itself, and answers what the file beside it holds.
+READER = r'''#!/bin/sh
+here=$(dirname "$0")
+cat > "$here/asked"
+printf '%s\n' "$@" > "$here/argv"
+pwd > "$here/where"
+echo $$ > "$here/pid"
+ls > "$here/listed"
+echo "${CLAUDE_CONFIG_DIR-unset}" > "$here/config"
+[ -f "$here/wait" ] && sleep 30
+cat "$here/answer"
+[ ! -f "$here/fails" ]
+'''
+
+
+class Inquiries(Folder):
+    """An error looked into: the clone is a real one, the run that reads it a stand-in."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin, self.host = os.path.join(self.dir, "origin"), os.path.join(self.dir, "host")
+        os.makedirs(self.host)
+        os.makedirs(self.origin)
+        self.put("hostcli", READER)
+        os.chmod(os.path.join(self.host, "hostcli"), 0o755)
+        with open(os.path.join(self.origin, "cart.py"), "w", encoding="utf-8") as handle:
+            handle.write("total = 0\n")
+        for words in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "round the total"], ["remote", "add", "origin", self.origin]):
+            subprocess.run(["git", "-C", self.origin] + words, check=True)
+        # Only the source's local material, which no inquiry may read.
+        with open(os.path.join(self.origin, ".env"), "w", encoding="utf-8") as handle:
+            handle.write("SECRET=x")
+        for patch in (mock.patch.dict(os.environ, {"ORCHESTRATOR_HOST_CLI": os.path.join(self.host, "hostcli"), "TMPDIR": self.dir}), mock.patch.object(desk.tempfile, "tempdir", self.dir),
+                      mock.patch.object(desk, "LAUNCHER", os.path.join(self.host, "launcher")), mock.patch.object(desk, "source_of", lambda _name: self.origin)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.bound("m1/medium")
+        self.answers(structured_output={"cause": "cart.py:1\nstarts at 0", "fix": "Start at 1.", "certain": True})
+
+    def put(self, name, text):
+        with open(os.path.join(self.host, name), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def got(self, name):
+        with open(os.path.join(self.host, name), encoding="utf-8") as handle:
+            return handle.read()
+
+    def bound(self, tier):
+        self.put("launcher", "#!/bin/sh\n[ \"$*\" = 'resolve-tier deep' ] && echo '%s'\n" % tier)
+        os.chmod(os.path.join(self.host, "launcher"), 0o755)
+
+    def answers(self, **said):
+        self.put("answer", json.dumps(said))
+
+    def look(self, **fields):
+        with redirect_stderr(io.StringIO()):
+            return desk.investigate(json.dumps(dict({"subject": "errors/app", "title": "app", "repository": "acme/api", "about": ["Out of stock\nweb-1"]}, **fields)))
+
+    def test_an_error_gets_a_cause_and_a_correction_from_a_fresh_clone_removed_after(self):
+        self.assertEqual(self.look(), {"outcome": "found", "cause": "cart.py:1 starts at 0", "fix": "Start at 1.", "certain": True})
+        self.assertEqual(self.got("listed"), "cart.py\n")
+        self.assertFalse(os.path.exists(self.got("where").strip()))
+
+    def test_the_run_can_only_read_and_is_told_the_facts_on_its_input(self):
+        self.look(about=["zanzibar"], language="fr")
+        argv = self.got("argv").split("\n")
+        for wanted in ("--restricted", "--strict-mcp-config", "--no-session-persistence"):
+            self.assertIn(wanted, argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertNotIn("zanzibar", self.got("argv"))
+        for told in ("- zanzibar\n", "round the total", "acme/api", "« fr »"):
+            self.assertIn(told, self.got("asked"))
+
+    def test_it_runs_on_the_model_and_effort_of_the_deep_tier_the_hosts_own_when_it_is_unbound(self):
+        self.look()
+        self.assertIn("--model\nm1\n--effort\nmedium\n", self.got("argv"))
+        self.bound("m2")
+        self.look()
+        self.assertIn("--model\nm2\n", self.got("argv"))
+        self.assertNotIn("--effort", self.got("argv"))
+        self.bound("")
+        self.look()
+        self.assertNotIn("--model", self.got("argv"))
+
+    def test_it_runs_on_the_account_asked_for_the_hosts_own_needing_no_directory(self):
+        self.look(account="~/.claude-bis")
+        self.assertEqual(self.got("config").strip(), os.path.expanduser("~/.claude-bis"))
+        for account in (os.path.join("~", '.claude'), None):
+            self.look(account=account)
+            self.assertEqual(self.got("config").strip(), "unset")
+
+    def test_a_fact_cut_in_the_middle_of_a_sign_is_still_told(self):
+        self.assertEqual(self.look(about=["cut \ud83d"])["outcome"], "found")
+        self.assertIn("- cut ?", self.got("asked"))
+
+    def test_the_branch_production_runs_is_the_one_read(self):
+        for words in (["switch", "-qc", "released"], ["mv", "cart.py", "sold.py"], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "sell"], ["switch", "-q", "main"]):
+            subprocess.run(["git", "-C", self.origin] + words, check=True)
+        self.look(base="released")
+        self.assertEqual(self.got("listed"), "sold.py\n")
+        self.assertEqual(self.look(base="absent")["reason"], "no-clone")
+
+    def test_a_run_refused_says_why_by_its_codes_alone(self):
+        self.put("fails", "")
+        self.answers(subtype="success", api_error_status=429, result="secret words")
+        said = io.StringIO()
+        with redirect_stderr(said):
+            self.assertEqual(desk.investigate(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}))["reason"], "no-answer")
+        self.assertEqual(said.getvalue(), "desk: hostcli: exit 1 (success, 429)\n")
+
+    def test_what_an_inquiry_killed_outright_left_is_removed_by_the_next(self):
+        left = os.path.join(self.dir, "desk-inquiry-left", "code")
+        os.makedirs(left)
+        self.look()
+        self.assertFalse(os.path.exists(left))
+
+    def test_an_answer_of_another_form_is_none(self):
+        for said in ({}, {"structured_output": None}, {"structured_output": {"cause": "x", "fix": " ", "certain": True}}, {"structured_output": {"cause": "x", "fix": "y"}}):
+            self.answers(**said)
+            self.assertEqual(self.look(), {"outcome": "failed", "reason": "no-answer"}, said)
+
+    def test_a_request_of_another_form_is_refused(self):
+        for wrong in ({"repository": "../api"}, {"account": "/etc"}, {"about": []}, {"about": 3}, {"language": "fr; do"}, {"title": ""}, {"subject": 3}):
+            self.assertEqual(self.look(**wrong), {"outcome": "failed", "reason": "request"}, wrong)
+        self.assertEqual(desk.investigate("[]"), {"outcome": "failed", "reason": "request"})
+
+    def test_what_cannot_be_cloned_is_said(self):
+        shutil.rmtree(os.path.join(self.origin, ".git"))
+        self.assertEqual(self.look()["reason"], "no-clone")
+        with mock.patch.object(desk, "source_of", lambda _name: None):
+            self.assertEqual(self.look()["reason"], "no-repository")
+
+    def test_one_error_is_looked_into_at_a_time(self):
+        with open(os.path.join(self.dir, "desk-inquiry.lock"), "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.look()["reason"], "busy")
+
+    def test_an_inquiry_told_to_stop_leaves_nothing_behind(self):
+        for told in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(told):
+                self.stopped_by(told)
+
+    def stopped_by(self, told):
+        self.put("wait", "")
+        if os.path.exists(os.path.join(self.host, "config")):
+            os.unlink(os.path.join(self.host, "config"))
+        program = "import sys; sys.path.insert(0, %r); import desk; desk.source_of = lambda _name: %r; desk.main(['investigate'])" % (os.path.dirname(desk.__file__), self.origin)
+        run = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        run.stdin.write(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}).encode())
+        run.stdin.close()
+        end = time.monotonic() + 20
+        while not os.path.exists(os.path.join(self.host, "config")) and time.monotonic() < end:
+            time.sleep(0.05)
+        run.send_signal(told)
+        self.assertEqual(run.wait(15), 1)
+        run.stdout.close()
+        run.stderr.close()
+        self.assertFalse(os.path.exists(self.got("where").strip()))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(self.got("pid")), 0)
 
 
 if __name__ == "__main__":
