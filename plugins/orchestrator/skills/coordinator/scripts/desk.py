@@ -853,8 +853,10 @@ def inquired(subject, language, source, checkout):
     history = command(["git", "-C", checkout, "log", "-15", "--date=iso-strict", "--format=%h %cd %s", "--name-only"], RUN_MAX) or ""
     asked = INQUIRY % {"repository": subject.repository, "about": "\n".join("- " + fact for fact in subject.about),
                        "history": clean(history)[:HISTORY_MAX], "language": language}
+    model, _, effort = (command([LAUNCHER, "resolve-tier", "deep"], RUN_MAX) or "").strip().partition("/")
     said = command([program(os.environ.get("ORCHESTRATOR_HOST_CLI") or "claude") or "claude", "-p", "--restricted", "--strict-mcp-config",
-                    "--disable-slash-commands", "--no-session-persistence", "--tools", "Read,Grep,Glob", "--model", "opus",
+                    "--disable-slash-commands", "--no-session-persistence", "--tools", "Read,Grep,Glob",
+                    *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
                     "--output-format", "json", "--json-schema", json.dumps(ANSWER)],
                    INQUIRY_MAX, asked, checkout, CLAUDE_CONFIG_DIR=config_of(subject.account))
     try:
@@ -869,8 +871,8 @@ def inquired(subject, language, source, checkout):
 
 def config_of(account):
     """The CLAUDE_CONFIG_DIR an account runs under: None for the host's own directory, whose sign-in is found without it only."""
-    path = os.path.abspath(os.path.expanduser(account or "~/.claude"))
-    return None if path == os.path.expanduser("~/.claude") else path
+    path = os.path.abspath(os.path.expanduser(account or os.path.join("~", '.claude')))
+    return None if path == os.path.join(os.path.expanduser("~"), '.claude') else path
 
 
 def shaped(pattern):

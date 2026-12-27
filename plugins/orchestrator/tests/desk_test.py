@@ -805,8 +805,8 @@ class Inquiries(Folder):
         self.origin, self.host = os.path.join(self.dir, "origin"), os.path.join(self.dir, "host")
         os.makedirs(self.host)
         os.makedirs(self.origin)
-        self.put("claude", READER)
-        os.chmod(os.path.join(self.host, "claude"), 0o755)
+        self.put("hostcli", READER)
+        os.chmod(os.path.join(self.host, "hostcli"), 0o755)
         with open(os.path.join(self.origin, "cart.py"), "w", encoding="utf-8") as handle:
             handle.write("total = 0\n")
         for words in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "round the total"], ["remote", "add", "origin", self.origin]):
@@ -814,9 +814,11 @@ class Inquiries(Folder):
         # Only the source's local material, which no inquiry may read.
         with open(os.path.join(self.origin, ".env"), "w", encoding="utf-8") as handle:
             handle.write("SECRET=x")
-        for patch in (mock.patch.dict(os.environ, {"ORCHESTRATOR_HOST_CLI": os.path.join(self.host, "claude")}), mock.patch.object(desk, "source_of", lambda _name: self.origin)):
+        for patch in (mock.patch.dict(os.environ, {"ORCHESTRATOR_HOST_CLI": os.path.join(self.host, "hostcli"), "TMPDIR": self.dir}), mock.patch.object(desk.tempfile, "tempdir", self.dir),
+                      mock.patch.object(desk, "LAUNCHER", os.path.join(self.host, "launcher")), mock.patch.object(desk, "source_of", lambda _name: self.origin)):
             patch.start()
             self.addCleanup(patch.stop)
+        self.bound("m1/medium")
         self.answers(structured_output={"cause": "cart.py:1\nstarts at 0", "fix": "Start at 1.", "certain": True})
 
     def put(self, name, text):
@@ -826,6 +828,10 @@ class Inquiries(Folder):
     def got(self, name):
         with open(os.path.join(self.host, name), encoding="utf-8") as handle:
             return handle.read()
+
+    def bound(self, tier):
+        self.put("launcher", "#!/bin/sh\n[ \"$*\" = 'resolve-tier deep' ] && echo '%s'\n" % tier)
+        os.chmod(os.path.join(self.host, "launcher"), 0o755)
 
     def answers(self, **said):
         self.put("answer", json.dumps(said))
@@ -849,10 +855,21 @@ class Inquiries(Folder):
         for told in ("- zanzibar\n", "round the total", "acme/api", "« fr »"):
             self.assertIn(told, self.got("asked"))
 
+    def test_it_runs_on_the_model_and_effort_of_the_deep_tier_the_hosts_own_when_it_is_unbound(self):
+        self.look()
+        self.assertIn("--model\nm1\n--effort\nmedium\n", self.got("argv"))
+        self.bound("m2")
+        self.look()
+        self.assertIn("--model\nm2\n", self.got("argv"))
+        self.assertNotIn("--effort", self.got("argv"))
+        self.bound("")
+        self.look()
+        self.assertNotIn("--model", self.got("argv"))
+
     def test_it_runs_on_the_account_asked_for_the_hosts_own_needing_no_directory(self):
         self.look(account="~/.claude-bis")
         self.assertEqual(self.got("config").strip(), os.path.expanduser("~/.claude-bis"))
-        for account in ("~/.claude", None):
+        for account in (os.path.join("~", '.claude'), None):
             self.look(account=account)
             self.assertEqual(self.got("config").strip(), "unset")
 
@@ -873,13 +890,12 @@ class Inquiries(Folder):
         said = io.StringIO()
         with redirect_stderr(said):
             self.assertEqual(desk.investigate(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}))["reason"], "no-answer")
-        self.assertEqual(said.getvalue(), "desk: claude: exit 1 (success, 429)\n")
+        self.assertEqual(said.getvalue(), "desk: hostcli: exit 1 (success, 429)\n")
 
     def test_what_an_inquiry_killed_outright_left_is_removed_by_the_next(self):
-        with mock.patch.object(desk.tempfile, "tempdir", self.dir):
-            left = os.path.join(self.dir, "desk-inquiry-left", "code")
-            os.makedirs(left)
-            self.look()
+        left = os.path.join(self.dir, "desk-inquiry-left", "code")
+        os.makedirs(left)
+        self.look()
         self.assertFalse(os.path.exists(left))
 
     def test_an_answer_of_another_form_is_none(self):
