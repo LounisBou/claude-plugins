@@ -665,6 +665,17 @@ class Subjects(Sessions):
         asked.join()
         self.assertEqual((said, self.events, self.sent()), ([{"event": "opening"}], [{"event": "opening"}], ["corrige le total"]))
 
+    def test_a_request_that_waited_for_its_subjects_opening_tells_its_own_facts(self):
+        both = [threading.Thread(target=lambda name=name: self.ask(name, name, about=["fact of " + name])) for name in ("request-1", "request-2")]
+        for one in both:
+            one.start()
+        for one in both:
+            one.join()
+        [(spawn, _)] = self.of("spawn")
+        opened, waited = ("request-1", "request-2") if "fact of request-1" in spawn[-1] else ("request-2", "request-1")
+        self.assertIn(opened, self.sent())
+        self.assertEqual(sum("fact of " + waited in text and text.endswith(waited) for text in self.sent()), 1)
+
     def test_a_fourth_session_is_not_opened(self):
         with open(os.path.join(desk.state_dir(), "desk-subjects.json"), "w", encoding="utf-8") as handle:
             json.dump({str(number): {"session": str(number)} for number in range(3)}, handle)
@@ -749,6 +760,10 @@ class Clones(Folder):
         self.assertIn("no end within", said.getvalue())
         time.sleep(2)
         self.assertFalse(os.path.exists(trace))
+
+    def test_a_group_whose_processes_have_just_ended_is_ended(self):
+        with mock.patch.object(desk.os, "killpg", side_effect=PermissionError):
+            self.assertIsNone(desk.ended(mock.Mock(pid=1)))
 
     def test_a_caller_that_is_gone_stops_nothing(self):
         script = "import sys; sys.path.insert(0, %r); import desk; desk.tell({}); desk.tell({}); open(%r, 'w').close()"

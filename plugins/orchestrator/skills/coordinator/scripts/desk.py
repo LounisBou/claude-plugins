@@ -659,7 +659,7 @@ def ended(run):
         try:
             os.killpg(run.pid, how)
             run.communicate(timeout=END_MAX)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS refuses a group whose last processes have just ended
             return
         except subprocess.TimeoutExpired:
             pass
@@ -706,11 +706,11 @@ def launched(subject):
 
 
 def session_of(subject, opening):
-    """The session of a subject, opened when none runs: `(its record, None)`, or `(None, why)`. One opening at a time:
-    `opening` is called before anything that lasts, another opening waited for included."""
+    """The session of a subject, opened when none runs: its record or None, why there is none, and whether it was opened
+    here. One opening at a time: `opening` is called before anything that lasts, another opening waited for included."""
     held = kept_subjects().get(subject.key)
     if held:
-        return held, None
+        return held, None, False
     os.makedirs(state_dir(), mode=0o700, exist_ok=True)
     with open(os.path.join(state_dir(), "desk-subjects.lock"), "a", encoding="utf-8") as lock:
         try:
@@ -720,19 +720,19 @@ def session_of(subject, opening):
             fcntl.flock(lock, fcntl.LOCK_EX)
         subjects = kept_subjects()
         if subject.key in subjects:
-            return subjects[subject.key], None
+            return subjects[subject.key], None, False
         if len(subjects) >= OPENED_MAX:
-            return None, "full"
+            return None, "full", False
         opening()
         held, why = launched(subject)
         if held:
             keep_subjects(dict(subjects, **{subject.key: held}))
-        return held, why
+        return held, why, True
 
 
 def hand_over(subject, deck, text, inform):
-    """Hands a text to the session of a subject, wherever it now runs. One already open is told what the key shows
-    now: a key may show another error than the one its session was opened on."""
+    """Hands a text to the session of a subject, wherever it now runs. One this request did not open is told
+    what the key shows now: a key may show another error than the one its session was opened on."""
     told = []
 
     def opening():
@@ -740,9 +740,8 @@ def hand_over(subject, deck, text, inform):
             told.append(True)
             inform({"event": "opening"})
 
-    before = kept_subjects().get(subject.key)
-    held, why = session_of(subject, opening)
-    if held and before and subject.about:
+    held, why, new = session_of(subject, opening)
+    if held and not new and subject.about:
         text = NOW % {"title": subject.title, "about": "\n".join("- " + fact for fact in subject.about), "text": text}
     if held is None:
         return Outcome("clipboard", why) if copy(text) else Outcome("failed", "no-clipboard")
