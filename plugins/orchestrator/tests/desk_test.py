@@ -267,9 +267,9 @@ class Sessions(Folder):
             patch = mock.patch.object(desk, name, 1.5)
             patch.start()
             self.addCleanup(patch.stop)
-        home = mock.patch.dict(os.environ, {"HOME": self.dir})
-        home.start()
-        self.addCleanup(home.stop)
+        for patch in (mock.patch.dict(os.environ, {"HOME": self.dir}), mock.patch.object(desk, "TTY", re.compile(r"/dev/(ttys|pts/)\d+"))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def tmux(self, *args):
         return subprocess.run(["tmux", "-L", "one", "-f", "/dev/null", *args], capture_output=True, text=True, check=False).stdout.strip()
@@ -567,7 +567,7 @@ class Subjects(Sessions):
     def setUp(self):
         super().setUp()
         self.ran, self.events, self.fails = [], [], set()
-        for patch in (mock.patch.object(desk, "TTY", re.compile(r"/dev/(ttys|pts/)\d+")), mock.patch.object(desk, "command", self.command), mock.patch.object(desk, "source_of", lambda _name: "/src/api")):
+        for patch in (mock.patch.object(desk, "command", self.command), mock.patch.object(desk, "source_of", lambda _name: "/src/api")):
             patch.start()
             self.addCleanup(patch.stop)
 
