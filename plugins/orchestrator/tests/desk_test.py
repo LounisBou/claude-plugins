@@ -367,18 +367,24 @@ class Delivery(Folder):
             self.assertEqual(self.give(self.session()), ("clipboard", "no-prompt"))
         self.assertEqual(self.clipboard, ["bonjour"])
 
+    SCREENS = (("❯ 2 choses à voir\n❯\xa0bonjour", True), ("❯ 1. Yes\n  2. No", False), ("❯ bonjour\n❯ Yes", False))
+
     def test_only_the_box_lets_enter_through(self):
         self.session()
-        for shown, pressed in (("❯ 2 choses à voir\n❯\xa0bonjour", True), ("❯ 1. Yes\n  2. No", False), ("❯ bonjour\n❯ Yes", False)):
-            with mock.patch.object(desk, "osascript", return_value="") as asked:
-                desk.Tab("/dev/ttys009").enter()
-            rule = next(line.strip() for line in asked.call_args.args[0].split("\n") if "id of shown" in line)
-            told = subprocess.run(["/usr/bin/osascript", "-"], capture_output=True, text=True, check=False,
-                                  input='set shown to %s\n%s\nreturn "done"' % (desk.applescript(shown), rule)).stdout.strip()
-            self.assertEqual(told, "done" if pressed else "refused", shown)
+        for shown, pressed in self.SCREENS:
             pane = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "printf '%s' " + desk.shlex.quote(shown) + "; sleep 60")
             self.assertTrue(self.shows(pane, shown[:4]))
             self.assertEqual(self.tmux("display-message", "-p", "-t", pane, desk.BOX_SHOWS) != "0", pressed, shown)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/osascript"), "AppleScript is macOS's")
+    def test_only_the_box_lets_enter_through_a_tab(self):
+        with mock.patch.object(desk, "osascript", return_value="") as asked:
+            desk.Tab("/dev/ttys009").enter()
+        rule = next(line.strip() for line in asked.call_args.args[0].split("\n") if "id of shown" in line)
+        for shown, pressed in self.SCREENS:
+            told = subprocess.run(["/usr/bin/osascript", "-"], capture_output=True, text=True, check=False,
+                                  input='set shown to %s\n%s\nreturn "done"' % (desk.applescript(shown), rule)).stdout.strip()
+            self.assertEqual(told, "done" if pressed else "refused", shown)
 
     def shows(self, pane, text):
         end = time.time() + 5
