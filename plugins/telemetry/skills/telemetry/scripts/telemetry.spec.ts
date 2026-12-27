@@ -76,6 +76,23 @@ test('backfill: one session_summary per transcript, a file of another name skipp
   })
 })
 
+test('moments: the key moments as lines or as one JSON object; a bad --since or an unknown word is refused', () => {
+  harness((config, deps) => {
+    mkdirSync(join(config, 'telemetry', 'events'), { recursive: true })
+    const failed = (ts: string) => JSON.stringify({ v: 1, ts, event: 'tool_call', session: S, tool: 'Edit', outcome: 'error', error_message: 'no such text' })
+    writeFileSync(join(config, 'telemetry', 'events', '2026-11-13.jsonl'), `${['01', '02', '03'].map(minute => failed(`2026-11-13T00:${minute}:00.000Z`)).join('\n')}\n`)
+    const since = ['--since', '2026-11-13T00:00:00Z']
+    assert.equal(run(['moments', '--config', config, ...since], deps), 0)
+    assert.equal(deps.outs.at(-1), '  11-13 00:01Z loop: Edit failed 3 times: no such text')
+    deps.outs.length = 0
+    assert.equal(run(['moments', '--config', config, ...since, '--json'], deps), 0)
+    assert.equal(deps.outs.length, 1)
+    const read = JSON.parse(deps.outs[0] ?? '') as { version: number; sessions: { session: string; troubles: number }[] }
+    assert.deepEqual([read.version, read.sessions.map(s => [s.session, s.troubles])], [1, [[S, 1]]])
+    for (const bad of [['--since', 'yesterday'], ['--since'], ['--jsn']]) assert.equal(run(['moments', '--config', config, ...bad], deps), 2, bad.join(' '))
+  })
+})
+
 test('errors: the failed calls of the store, grouped, read without the env file; a bad --since is refused', () => {
   harness((config, deps) => {
     mkdirSync(join(config, 'telemetry', 'events'), { recursive: true })

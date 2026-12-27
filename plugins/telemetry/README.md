@@ -73,6 +73,16 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   first and last time, sessions and one example verbatim. The plugins' own (`plugin:*` refusals, errors of
   a plugin's tools and scripts) come first, then the rest, then the permission prompts shown to the operator, grouped by tool and
   reason, with the answers (allowed, denied, unanswered) and the longest wait of the calls that ended in the same reading.
+- `telemetry.ts moments --config <dir> [--since <ISO>] [--json]`: the key moments of each session of this
+  machine over the last 12 hours (or since a time), the sessions with the most troubles first: the same
+  call failing three times or more with the same message and no success between (`loop`), a turn at three
+  times the median of the session's others and one dollar at least, its three dearest (`dear`), a permission or a question
+  that waited five minutes or more, or a permission with no answer recorded (`wait`), a context at 80 % of
+  its window (`full`), the pull requests opened and merged between two of these (`delivered`). Each carries what the session wrote
+  last in the ten minutes before it, and the last summary of its thinking when the transcript holds one,
+  redacted and cut to 280 characters: read from the transcript as it prints, never stored. It moves no
+  cursor. `--json` prints one object (`version` 1, `Moments` in `lib/moments.ts`), whose `last_event` says up
+  to when this machine is known.
 - `telemetry.ts report --config <dir> [--week <first day>] [--tool <owner/name>]...`: the weekly
   report, read-only, on the seven Paris days from `--week` (the seven ending today by default). It
   reads this machine's store and, from the export's clone, the day files the other machines pushed
