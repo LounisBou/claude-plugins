@@ -781,5 +781,114 @@ class Clones(Folder):
         self.assertEqual(json.loads(said.getvalue()), {"outcome": "failed", "reason": "request"})
 
 
+# The host's CLI in a run that prints: it keeps what it was given beside itself, and answers what the file beside it holds.
+READER = r'''#!/bin/sh
+here=$(dirname "$0")
+cat > "$here/asked"
+printf '%s\n' "$@" > "$here/argv"
+pwd > "$here/where"
+ls > "$here/listed"
+echo "${CLAUDE_CONFIG_DIR-unset}" > "$here/config"
+[ -f "$here/wait" ] && sleep 30
+cat "$here/answer"
+'''
+
+
+class Inquiries(Folder):
+    """An error looked into: the clone is a real one, the run that reads it a stand-in."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin, self.host = os.path.join(self.dir, "origin"), os.path.join(self.dir, "host")
+        os.makedirs(self.host)
+        os.makedirs(self.origin)
+        self.put("claude", READER)
+        os.chmod(os.path.join(self.host, "claude"), 0o755)
+        with open(os.path.join(self.origin, "cart.py"), "w", encoding="utf-8") as handle:
+            handle.write("total = 0\n")
+        for words in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "round the total"], ["remote", "add", "origin", self.origin]):
+            subprocess.run(["git", "-C", self.origin] + words, check=True)
+        # Only the source's local material, which no inquiry may read.
+        with open(os.path.join(self.origin, ".env"), "w", encoding="utf-8") as handle:
+            handle.write("SECRET=x")
+        for patch in (mock.patch.dict(os.environ, {"ORCHESTRATOR_HOST_CLI": os.path.join(self.host, "claude")}), mock.patch.object(desk, "source_of", lambda _name: self.origin)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.answers(structured_output={"cause": "cart.py:1\nstarts at 0", "fix": "Start at 1.", "certain": True})
+
+    def put(self, name, text):
+        with open(os.path.join(self.host, name), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def got(self, name):
+        with open(os.path.join(self.host, name), encoding="utf-8") as handle:
+            return handle.read()
+
+    def answers(self, **said):
+        self.put("answer", json.dumps(said))
+
+    def look(self, **fields):
+        with redirect_stderr(io.StringIO()):
+            return desk.investigate(json.dumps(dict({"subject": "errors/app", "title": "app", "repository": "acme/api", "about": ["Out of stock\nweb-1"]}, **fields)))
+
+    def test_an_error_gets_a_cause_and_a_correction_from_a_fresh_clone_removed_after(self):
+        self.assertEqual(self.look(), {"outcome": "found", "cause": "cart.py:1 starts at 0", "fix": "Start at 1.", "certain": True})
+        self.assertEqual(self.got("listed"), "cart.py\n")
+        self.assertFalse(os.path.exists(self.got("where").strip()))
+
+    def test_the_run_can_only_read_and_is_told_the_facts_on_its_input(self):
+        self.look(about=["zanzibar"], language="fr")
+        argv = self.got("argv").split("\n")
+        for wanted in ("--restricted", "--strict-mcp-config", "--no-session-persistence"):
+            self.assertIn(wanted, argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertNotIn("zanzibar", argv)
+        for told in ("- zanzibar\n", "round the total", "acme/api", "« fr »"):
+            self.assertIn(told, self.got("asked"))
+
+    def test_it_runs_on_the_account_asked_for_the_hosts_own_needing_no_directory(self):
+        self.look(account="~/.claude-bis")
+        self.assertEqual(self.got("config").strip(), os.path.expanduser("~/.claude-bis"))
+        for account in ("~/.claude", None):
+            self.look(account=account)
+            self.assertEqual(self.got("config").strip(), "unset")
+
+    def test_an_answer_of_another_form_is_none(self):
+        for said in ({}, {"structured_output": None}, {"structured_output": {"cause": "x", "fix": " ", "certain": True}}, {"structured_output": {"cause": "x", "fix": "y"}}):
+            self.answers(**said)
+            self.assertEqual(self.look(), {"outcome": "failed", "reason": "no-answer"}, said)
+
+    def test_a_request_of_another_form_is_refused(self):
+        for wrong in ({"repository": "../api"}, {"account": "/etc"}, {"about": []}, {"about": 3}, {"language": "fr; do"}, {"title": ""}, {"subject": 3}):
+            self.assertEqual(self.look(**wrong), {"outcome": "failed", "reason": "request"}, wrong)
+        self.assertEqual(desk.investigate("[]"), {"outcome": "failed", "reason": "request"})
+
+    def test_what_cannot_be_cloned_is_said(self):
+        shutil.rmtree(os.path.join(self.origin, ".git"))
+        self.assertEqual(self.look()["reason"], "no-clone")
+        with mock.patch.object(desk, "source_of", lambda _name: None):
+            self.assertEqual(self.look()["reason"], "no-repository")
+
+    def test_one_error_is_looked_into_at_a_time(self):
+        with open(os.path.join(self.dir, "desk-inquiry.lock"), "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.look()["reason"], "busy")
+
+    def test_an_inquiry_told_to_stop_leaves_nothing_behind(self):
+        self.put("wait", "")
+        program = "import sys; sys.path.insert(0, %r); import desk; desk.source_of = lambda _name: %r; desk.main(['investigate'])" % (os.path.dirname(desk.__file__), self.origin)
+        run = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        run.stdin.write(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}).encode())
+        run.stdin.close()
+        end = time.monotonic() + 20
+        while not os.path.exists(os.path.join(self.host, "config")) and time.monotonic() < end:
+            time.sleep(0.05)
+        run.terminate()
+        self.assertEqual(run.wait(15), 1)
+        run.stdout.close()
+        run.stderr.close()
+        self.assertFalse(os.path.exists(self.got("where").strip()))
+
+
 if __name__ == "__main__":
     unittest.main()
