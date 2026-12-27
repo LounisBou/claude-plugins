@@ -2,7 +2,7 @@
 
 **But :** maintenir la touche d'un hotfix, d'un ticket ou de la production, parler, relire, envoyer : une session Claude s'ouvre sur ce sujet et travaille jusqu'à la PR.
 
-**Spec :** `docs/specs/2026-12-26-desk-design.md`, « Step 2 ».
+**Spec :** `docs/specs/2026-12-26-desk-design.md`, l'étape 2.
 
 ## Ce qui est réutilisé
 
@@ -18,7 +18,7 @@
 
 - [x] **Le lanceur** : `--open` sans terminal d'origine place l'onglet au bout de la fenêtre et le dit. Test dans `run-tests.sh`.
 - [x] **`desk.py open`** : le registre des sujets (`desk-subjects.json`), trois sessions au plus, une ouverture à la fois, le clone, la session, la remise. Tests dans `desk_test.py`.
-- [x] **Contrat** : ligne « Desk » de `docs/contracts.md`, spec mise à jour.
+- [x] **Contrat** : ligne « Desk » du `contracts.md` du dépôt, spec mise à jour.
 - [x] **D3vDeck** : `SpeechTarget.Subject`, `DeskInterface.open`, les touches des hotfixes, bugfixes, tickets, serveurs et erreurs, le compte le plus libre sur sept jours, le simulateur, la documentation.
 
 ## À surveiller

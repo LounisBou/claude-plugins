@@ -567,7 +567,7 @@ class Subjects(Sessions):
     def setUp(self):
         super().setUp()
         self.ran, self.events, self.fails = [], [], set()
-        for patch in (mock.patch.object(desk, "command", self.command), mock.patch.object(desk, "source_of", lambda _name: "/src/api")):
+        for patch in (mock.patch.object(desk, "TTY", re.compile(r"/dev/(ttys|pts/)\d+")), mock.patch.object(desk, "command", self.command), mock.patch.object(desk, "source_of", lambda _name: "/src/api")):
             patch.start()
             self.addCleanup(patch.stop)
 
