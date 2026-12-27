@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -787,10 +788,12 @@ here=$(dirname "$0")
 cat > "$here/asked"
 printf '%s\n' "$@" > "$here/argv"
 pwd > "$here/where"
+echo $$ > "$here/pid"
 ls > "$here/listed"
 echo "${CLAUDE_CONFIG_DIR-unset}" > "$here/config"
 [ -f "$here/wait" ] && sleep 30
 cat "$here/answer"
+[ ! -f "$here/fails" ]
 '''
 
 
@@ -842,7 +845,7 @@ class Inquiries(Folder):
         for wanted in ("--restricted", "--strict-mcp-config", "--no-session-persistence"):
             self.assertIn(wanted, argv)
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
-        self.assertNotIn("zanzibar", argv)
+        self.assertNotIn("zanzibar", self.got("argv"))
         for told in ("- zanzibar\n", "round the total", "acme/api", "« fr »"):
             self.assertIn(told, self.got("asked"))
 
@@ -852,6 +855,32 @@ class Inquiries(Folder):
         for account in ("~/.claude", None):
             self.look(account=account)
             self.assertEqual(self.got("config").strip(), "unset")
+
+    def test_a_fact_cut_in_the_middle_of_a_sign_is_still_told(self):
+        self.assertEqual(self.look(about=["cut \ud83d"])["outcome"], "found")
+        self.assertIn("- cut ?", self.got("asked"))
+
+    def test_the_branch_production_runs_is_the_one_read(self):
+        for words in (["switch", "-qc", "released"], ["mv", "cart.py", "sold.py"], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "sell"], ["switch", "-q", "main"]):
+            subprocess.run(["git", "-C", self.origin] + words, check=True)
+        self.look(base="released")
+        self.assertEqual(self.got("listed"), "sold.py\n")
+        self.assertEqual(self.look(base="absent")["reason"], "no-clone")
+
+    def test_a_run_refused_says_why_by_its_codes_alone(self):
+        self.put("fails", "")
+        self.answers(subtype="success", api_error_status=429, result="secret words")
+        said = io.StringIO()
+        with redirect_stderr(said):
+            self.assertEqual(desk.investigate(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}))["reason"], "no-answer")
+        self.assertEqual(said.getvalue(), "desk: claude: exit 1 (success, 429)\n")
+
+    def test_what_an_inquiry_killed_outright_left_is_removed_by_the_next(self):
+        with mock.patch.object(desk.tempfile, "tempdir", self.dir):
+            left = os.path.join(self.dir, "desk-inquiry-left", "code")
+            os.makedirs(left)
+            self.look()
+        self.assertFalse(os.path.exists(left))
 
     def test_an_answer_of_another_form_is_none(self):
         for said in ({}, {"structured_output": None}, {"structured_output": {"cause": "x", "fix": " ", "certain": True}}, {"structured_output": {"cause": "x", "fix": "y"}}):
@@ -875,7 +904,14 @@ class Inquiries(Folder):
             self.assertEqual(self.look()["reason"], "busy")
 
     def test_an_inquiry_told_to_stop_leaves_nothing_behind(self):
+        for told in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(told):
+                self.stopped_by(told)
+
+    def stopped_by(self, told):
         self.put("wait", "")
+        if os.path.exists(os.path.join(self.host, "config")):
+            os.unlink(os.path.join(self.host, "config"))
         program = "import sys; sys.path.insert(0, %r); import desk; desk.source_of = lambda _name: %r; desk.main(['investigate'])" % (os.path.dirname(desk.__file__), self.origin)
         run = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         run.stdin.write(json.dumps({"subject": "e", "title": "e", "repository": "acme/api", "about": ["x"]}).encode())
@@ -883,11 +919,13 @@ class Inquiries(Folder):
         end = time.monotonic() + 20
         while not os.path.exists(os.path.join(self.host, "config")) and time.monotonic() < end:
             time.sleep(0.05)
-        run.terminate()
+        run.send_signal(told)
         self.assertEqual(run.wait(15), 1)
         run.stdout.close()
         run.stderr.close()
         self.assertFalse(os.path.exists(self.got("where").strip()))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(self.got("pid")), 0)
 
 
 if __name__ == "__main__":

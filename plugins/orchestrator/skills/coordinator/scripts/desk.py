@@ -69,7 +69,9 @@ READY_MAX = 30  # until a session just opened shows its prompt; PROMPT_MAX for o
 ABOUT_MAX = 12  # facts of a subject, and the length of one
 FACT_MAX = 400
 HISTORY_MAX = 6000  # of a repository's last changes, as an inquiry reads them
+INQUIRY_CLONE_MAX = 240  # with the run, under a quarter of an hour
 INQUIRY_MAX = 600
+INQUIRY_DIR = "desk-inquiry-"
 ANSWER_MAX = 600
 DEV_DEPTH = 3  # where a repository's local clone is looked for, under the development directory
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
@@ -658,7 +660,7 @@ def command(argv, most, text=None, cwd=None, **variables):
         sys.stderr.write("desk: %s: %s\n" % (os.path.basename(argv[0]), type(error).__name__))
         return None
     try:
-        out, said = run.communicate(None if text is None else text.encode(), timeout=most)
+        out, said = run.communicate(None if text is None else text.encode("utf-8", "replace"), timeout=most)
     except subprocess.TimeoutExpired:
         ended(run)
         sys.stderr.write("desk: %s: no end within %d s\n" % (os.path.basename(argv[0]), most))
@@ -667,9 +669,18 @@ def command(argv, most, text=None, cwd=None, **variables):
         ended(run)
         raise
     if run.returncode != 0:
-        sys.stderr.write(said.decode("utf-8", "replace") or "desk: %s: exit %d\n" % (os.path.basename(argv[0]), run.returncode))
+        sys.stderr.write(said.decode("utf-8", "replace") or "desk: %s: exit %d%s\n" % (os.path.basename(argv[0]), run.returncode, refusal(out)))
         return None
     return out.decode("utf-8", "replace").strip()
+
+
+def refusal(out):
+    """What a run of the host's CLI that failed says of it, by its codes alone: a sign-in or a limit, and no text."""
+    try:
+        said = json.loads(out)
+        return " (%s, %s)" % (said.get("subtype"), said.get("api_error_status"))
+    except (ValueError, AttributeError):
+        return ""
 
 
 def ended(run):
@@ -823,7 +834,10 @@ def investigate(text):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return failed("busy")
-        with tempfile.TemporaryDirectory(prefix="desk-inquiry-") as directory:
+        # Left by an inquiry killed outright, the lock says none runs.
+        for left in glob.glob(os.path.join(glob.escape(tempfile.gettempdir()), INQUIRY_DIR + "*")):
+            shutil.rmtree(left, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix=INQUIRY_DIR) as directory:
             return inquired(subject, language, source, os.path.join(directory, "code"))
 
 
@@ -831,8 +845,9 @@ def inquired(subject, language, source, checkout):
     """The answer of a run that reads a fresh clone. It is a plain one, not a workspace: those carry the project's
     local material, its secrets with it, and what this run reads was partly written by whoever caused the error."""
     origin = command(["git", "-C", source, "remote", "get-url", "origin"], RUN_MAX)
-    cloned_to = origin and command(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--single-branch", "--reference-if-able", source, "--", origin, checkout],
-                                   LAUNCH_MAX, GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1")
+    branch = ["--branch", subject.base] if subject.base else []
+    cloned_to = origin and command(["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--single-branch", *branch, "--reference-if-able", source, "--", origin, checkout],
+                                   INQUIRY_CLONE_MAX, GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1")
     if cloned_to is None:
         return failed("no-clone")
     history = command(["git", "-C", checkout, "log", "-15", "--date=iso-strict", "--format=%h %cd %s", "--name-only"], RUN_MAX) or ""
@@ -883,7 +898,8 @@ def main(args):
         return listen(voice_config(), sys.stdin, say)
     text = sys.stdin.buffer.read().decode("utf-8", "replace")
     if asked.command == "investigate":
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        for told in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(told, lambda *_: sys.exit(1))
         answer = investigate(text)
         tell(answer)
         return 0 if answer["outcome"] == "found" else 1
