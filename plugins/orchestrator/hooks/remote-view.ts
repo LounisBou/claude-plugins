@@ -743,6 +743,19 @@ export async function showWindow($: ViewHost, home: ViewHome, tmux: string): Pro
   if (run?.exitCode !== 0) await logLine($, 'views', `the window ${window} of ${home.name} on ${home.machine} was not selected (${run ? `exit ${run.exitCode}` : 'no answer'})`)
 }
 
+/**
+ * Where a session types on its home server, for a caller that reads and writes there itself: the ssh that runs a tmux
+ * command, its `{}` standing for the command's words, and the pane, the first window's for an orchestrator (`tmux` null).
+ * A window shown to all can change under a caller, a pane named by its id cannot. Null where no machine or home is known.
+ */
+export async function remotePane($: ViewHost, home: ViewHome, tmux: string | null): Promise<{ argv: string[]; pane: string } | null> {
+  const pane = tmux === null ? `${VIEW_SESSION}:0` : TMUX_WINDOW.test(tmux) ? tmux.slice(tmux.lastIndexOf('%')) : undefined
+  const machines = parseMachines(await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`).then(String, () => ''))
+  const dest = typeof machines === 'string' ? undefined : machines.get(home.machine.toLowerCase())
+  if (pane === undefined || dest === undefined || home.home === undefined || !HOME_SHAPE.test(home.home)) return null
+  return { argv: readArgv(dest, `tmux -L ${home.home} {}`), pane }
+}
+
 // One tick: the machine file, the rows' home servers, the process table, then the plan run. No file
 // or a refused one opens and closes nothing; a process table that cannot be read neither. Two ticks
 // that overlap, in one module or two, open one view: each opening holds its view's lock and reads

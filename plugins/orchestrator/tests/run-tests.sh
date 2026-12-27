@@ -9679,6 +9679,7 @@ if command -v tmux >/dev/null 2>&1; then
   # Dictation in a view: this Mac's relay and the question it asks the view's, a view from end to end
   # with stand-ins for the remote's program and for the engine (no microphone, no claude).
   check_status "a view dictates through this Mac's voice relay, which records only for a Space typed" 0 "$py" "$ROOT/tests/voice_view_test.py" "$ROOT"
+  check_status "the desk hands a text over to an empty prompt, once, and nowhere else" 0 "$py" "$ROOT/tests/desk_test.py" "$ROOT"
 else
   echo "  skip a view's window is not checked: no tmux"
 fi

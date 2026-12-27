@@ -63,7 +63,24 @@ describe('view-show', () => {
     assert.deepEqual((await show(['Photos'], { table, session: { ...session, home: null, tmux: null } })).err, ['view-show: Photos runs in no home server of mini: it has no view'])
   })
 
+  it('tells by its key where the very session types, whatever others are named, and shows nothing', async () => {
+    const session = { id: 's-1', name: NAME, machine: 'mini', repo: null, context_percent: 1, context_tokens: 1, window: 100, updated_at: new Date().toISOString(), home: SOCKET, tmux: 'home:@7.%9' }
+    for (const [key, pane] of [[`remote/${NAME}`, 'home:0'], ['remote/mini/s-1', '%9']] as const) {
+      const ran: string[] = []
+      const { code, out } = await show(['--pane', key], { session, ran })
+      const told = JSON.parse(out[0] ?? '') as { argv: string[]; pane: string }
+      assert.deepEqual([code, told.pane, told.argv[0], told.argv.at(-2), told.argv.at(-1), ran], [0, pane, '/usr/bin/ssh', 'me@mini', `zsh -lc "tmux -L ${SOCKET} {}"`, []])
+    }
+  })
+
+  it('tells nothing by a key that no session has, or whose pane is not known', async () => {
+    const session = { id: 's-1', name: 'Photos', machine: 'mini', repo: null, context_percent: 1, context_tokens: 1, window: 100, updated_at: new Date().toISOString(), home: SOCKET, tmux: null }
+    assert.deepEqual((await show(['--pane', 'remote/mini/s-2'], { session })).err, ['view-show: no remote session is named mini/s-2'])
+    assert.deepEqual((await show(['--pane', 'remote/mini/s-1'], { session })).err, ['view-show: where Photos types on mini is not known'])
+    assert.equal((await show(['--pane', 'sessions/s-1'], { session })).code, 1)
+  })
+
   it('refuses any other call than one name', async () => {
-    for (const args of [[], [NAME, 'more']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote session's name>"])
+    for (const args of [[], [NAME, 'more'], ['--pane']]) assert.deepEqual((await show(args)).err, ["view-show: usage: view-show.sh <remote session's name> | --pane <its key in deck.json>"])
   })
 })

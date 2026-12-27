@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""The desk (skills/coordinator/scripts/desk.py): the session a request goes to, a recording told line by
+line, a text handed over once to an empty prompt and nowhere else. A stand-in for the engine that records
+nothing, a stand-in for a session in a tmux server of the test's own. No microphone, no host CLI, no iTerm2.
+
+usage: desk_test.py <plugin root>
+"""
+import fcntl
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+ROOT = os.path.abspath(sys.argv.pop(1) if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "skills", "coordinator", "scripts"))
+import desk  # noqa: E402
+
+RULE = "─" * 30
+KEY = "sessions/one"
+
+# A session's program: a prompt box as the CLI draws it; what Enter sends is logged, one JSON string a line.
+SESSION = r'''
+import json, os, sys, time, tty
+tty.setraw(0)
+log, text, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+data = b""
+def draw():
+    box = "❯\xa0" + (text.replace("\n", "\r\n  ") or "\x1b[2mTry this\x1b[0m")
+    screen = "❯ 1. Yes\r\n  2. No" if mode == "menu" else "─" * 30 + "\r\n" + box + "\r\n" + "─" * 30
+    os.write(1, ("\x1b[?2004h\x1b[H\x1b[2J" + screen).encode())
+draw()
+while True:
+    data += os.read(0, 4096)
+    if mode == "deaf":
+        continue
+    while data:
+        if data.startswith(b"\x1b[200~"):
+            if b"\x1b[201~" not in data:
+                break
+            pasted, data = data[6:].split(b"\x1b[201~", 1)
+            text += pasted.decode()
+            mode = "menu" if mode == "asks" else mode
+        elif data[:1] == b"\r":
+            data = data[1:]
+            if mode == "slow":
+                time.sleep(1)
+            if mode != "stuck":
+                open(log, "a").write(json.dumps(text) + "\n")
+                text = ""
+        else:
+            text, data = text + data[:1].decode("latin-1"), data[1:]
+    draw()
+'''
+
+
+def row(key=KEY, **fields):
+    return dict({"key": key, "name": "One", "tty": "/dev/ttys001", "tmux": None, "waiting": None}, **fields)
+
+
+def deck(*alone, **fields):
+    return dict({"version": 3, "coordinator": None, "orchestrators": [], "unattached_agents": list(alone)}, **fields)
+
+
+class TargetOf(unittest.TestCase):
+    def test_a_session_is_reached_by_its_pane_its_tab_or_its_view(self):
+        self.assertEqual(desk.target_of(deck(row(tmux="home:@6.%7")), KEY), ("tmux", KEY, "/dev/ttys001", "%7", False))
+        self.assertEqual(desk.target_of(deck(row()), KEY), ("tab", KEY, "/dev/ttys001", None, False))
+        self.assertEqual(desk.target_of(deck(row(tty=None, machine="mini")), KEY), ("remote", KEY, None, None, False))
+
+    def test_the_coordinator_and_the_orchestrators_are_found_too(self):
+        self.assertEqual(desk.target_of(deck(coordinator=row()), KEY).key, KEY)
+        self.assertEqual(desk.target_of(deck(orchestrators=[row("sessions/two"), row()]), KEY).key, KEY)
+        self.assertEqual(desk.target_of(deck(orchestrators=[row("sessions/two", agents=[row()])]), KEY).key, KEY)
+
+    def test_a_session_waiting_for_a_decision_is_said_so(self):
+        self.assertTrue(desk.target_of(deck(row(waiting={"kind": "operator"})), KEY).waiting)
+        self.assertFalse(desk.target_of(deck(row(waiting={"kind": "done"})), KEY).waiting)
+
+    def test_an_unknown_key_another_version_and_a_session_with_no_way_to_it_are_none(self):
+        self.assertIsNone(desk.target_of(deck(row()), "sessions/two"))
+        self.assertIsNone(desk.target_of(deck(row(), version=4), KEY))
+        self.assertIsNone(desk.target_of(deck(row(tty="/dev/ttys1; rm")), KEY))
+        for text in (None, [], {"version": 3, "unattached_agents": [None, {"key": KEY}]}):
+            self.assertIsNone(desk.target_of(text, KEY))
+
+
+class FakeEngine:
+    """An engine that hears « bonjour », and answers once told to stop."""
+    clicks = 0
+
+    def __init__(self, config):
+        self.config = config
+
+    def dictate(self, stop, cancel, post):
+        FakeEngine.clicks += 1
+        post("listening")
+        post("words", "bonjour")
+        stop.wait(5)
+        return None if cancel.is_set() else "bonjour le monde"
+
+
+class Tireless(FakeEngine):
+    def dictate(self, stop, cancel, post):
+        post("limit")
+        return super().dictate(stop, cancel, post)
+
+
+class Broken(FakeEngine):
+    def dictate(self, stop, cancel, post):
+        raise RuntimeError("no recording: secret words")
+
+
+class Orders:
+    """What the caller writes, the next order given once an event was told."""
+
+    def __init__(self, *orders):
+        self.orders, self.told, self.go = orders, [], threading.Event()
+
+    def tell(self, event):
+        self.told.append(event)
+        if event["event"] == "words":
+            self.go.set()
+
+    def __iter__(self):
+        self.go.wait(5)
+        yield from self.orders
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="dk", dir="/tmp")  # short: it holds tmux sockets
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        env = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.dir, "ORCHESTRATOR_STATE_DIR": self.dir, "TMUX_TMPDIR": self.dir})
+        env.start()
+        self.addCleanup(env.stop)
+        self.settings(True)
+        # Stands in for this Mac's clipboard, which no test touches.
+        self.clipboard = []
+        copy = mock.patch.object(desk, "copy", lambda text: self.clipboard.append(text) or True)
+        copy.start()
+        self.addCleanup(copy.stop)
+
+    def settings(self, voice):
+        with open(os.path.join(self.dir, "settings.json"), "w") as handle:
+            json.dump({"voice": {"enabled": voice}}, handle)
+
+
+class Listening(Folder):
+    def config(self):
+        return dict(desk.voice_config(), tmux="/bin/sh", cli="/bin/sh")
+
+    def heard(self, *orders, engine=FakeEngine):
+        said = Orders(*orders)
+        code = desk.listen(self.config(), said, said.tell, engine)
+        return code, said.told
+
+    def test_stop_gives_the_text(self):
+        self.assertEqual(self.heard("stop\n"), (0, [{"event": "listening"}, {"event": "words", "text": "bonjour"},
+                                                    {"event": "text", "text": "bonjour le monde"}]))
+
+    def test_cancel_and_a_caller_that_goes_away_give_no_text(self):
+        for orders in (("cancel\n",), ()):
+            code, told = self.heard(*orders)
+            self.assertEqual((code, [event["event"] for event in told]), (0, ["listening", "words"]))
+
+    def test_a_cancelled_recording_that_fails_tells_no_end(self):
+        class Late(FakeEngine):
+            def dictate(self, stop, cancel, post):
+                post("words", "bonjour")
+                cancel.wait(5)
+                raise RuntimeError("no engine")
+
+        self.assertEqual(self.heard("cancel\n", engine=Late), (0, [{"event": "words", "text": "bonjour"}]))
+
+    def test_a_recording_past_its_limit_ends_with_what_it_heard(self):
+        said = Orders()
+        said.__class__ = type("Silent", (Orders,), {"__iter__": lambda self: iter(lambda: time.sleep(5) or "", 0)})
+        self.assertEqual(desk.listen(self.config(), said, said.tell, Tireless), 0)
+        self.assertEqual(said.told[-1], {"event": "text", "text": "bonjour le monde"})
+
+    def test_a_recording_under_way_elsewhere_is_left_alone(self):
+        os.makedirs(os.path.join(self.dir, "voice"))
+        before = FakeEngine.clicks
+        with open(os.path.join(self.dir, "voice", "dictation.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(desk.listen(self.config(), iter(lambda: time.sleep(5) or "", 0), (told := []).append, FakeEngine), 1)
+        self.assertEqual((told, FakeEngine.clicks), ([{"event": "failed", "reason": "busy"}], before))
+
+    def test_a_failure_names_its_kind_and_none_of_the_words(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            told = []
+            desk.listen(self.config(), iter(lambda: time.sleep(5) or "", 0), told.append, Broken)
+        self.assertEqual((told, errors.getvalue()), ([{"event": "failed", "reason": "error"}], ""))
+
+    def test_voice_turned_off_opens_no_microphone(self):
+        self.settings(False)
+        self.assertEqual(self.heard("stop"), (1, [{"event": "failed", "reason": "no-voice"}]))
+        self.settings(True)
+        os.makedirs(os.path.join(self.dir, "views"))
+        open(os.path.join(self.dir, "views", "voice-off"), "w").close()
+        self.assertEqual(self.heard("stop"), (1, [{"event": "failed", "reason": "no-voice"}]))
+
+
+@unittest.skipUnless(shutil.which("tmux"), "no tmux")
+class Birth(Folder):
+    def engine(self):
+        cli = os.path.join(self.dir, "cli")
+        with open(cli, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nprintf '%s\\n❯\u00a0\\n%s\\n' " + RULE + " " + RULE + "\nexec sleep 60\n")
+        os.chmod(cli, 0o755)
+        engine = desk.ITermEngine(dict(desk.voice_config(), cli=cli, dir=os.path.join(self.dir, "voice")))
+        self.addCleanup(engine.kill)
+        return engine
+
+    def test_the_engine_is_started_by_iterm_once(self):
+        scripts = []
+
+        def iterm(script):
+            scripts.append(script)
+            subprocess.run(["/bin/sh", os.path.join(self.dir, "voice", "desk-engine.sh")], check=True)
+            return ""
+
+        engine = self.engine()
+        with mock.patch.object(desk, "osascript", iterm):
+            self.assertTrue(engine.ensure(threading.Event()))
+            self.assertTrue(engine.ensure(threading.Event()))
+        self.assertEqual(len(scripts), 1)
+        self.assertIn('create tab with default profile command "/bin/sh ' + self.dir, scripts[0])
+
+    def test_no_engine_is_started_where_iterm_refuses(self):
+        engine = self.engine()
+        with mock.patch.object(desk, "osascript", lambda script: None):
+            told = []
+            desk.listen(engine.config, iter(lambda: time.sleep(5) or "", 0), told.append, lambda config: engine)
+        self.assertEqual(told, [{"event": "failed", "reason": "no-engine"}])
+        self.assertNotEqual(engine.tmux("has-session", "-t", "engine").returncode, 0)
+
+    def test_a_tab_that_starts_nothing_is_no_engine(self):
+        engine = self.engine()
+        with mock.patch.object(desk, "osascript", lambda script: ""), mock.patch.object(desk, "BORN_MAX", 0.2):
+            with self.assertRaises(RuntimeError):
+                engine.ensure(threading.Event())
+
+
+@unittest.skipUnless(shutil.which("tmux"), "no tmux")
+class Delivery(Folder):
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.dir, "sent")
+        self.program = os.path.join(self.dir, "session.py")
+        with open(self.program, "w", encoding="utf-8") as handle:
+            handle.write(SESSION)
+        self.addCleanup(self.tmux, "kill-server")
+        for name in ("PROMPT_MAX", "SENT_MAX"):
+            patch = mock.patch.object(desk, name, 1.5)
+            patch.start()
+            self.addCleanup(patch.stop)
+        home = mock.patch.dict(os.environ, {"HOME": self.dir})
+        home.start()
+        self.addCleanup(home.stop)
+
+    def tmux(self, *args):
+        return subprocess.run(["tmux", "-L", "one", "-f", "/dev/null", *args], capture_output=True, text=True, check=False).stdout.strip()
+
+    def session(self, text="", mode="plain", waiting=False):
+        tty, pane = self.tmux("new-session", "-d", "-P", "-F", "#{pane_tty} #{pane_id}", "-x", "120", "-y", "30",
+                              sys.executable, self.program, self.log, text, mode).split()
+        target = desk.Target("tmux", KEY, tty, pane, waiting)
+        end = time.time() + 5
+        while time.time() < end and not desk.place_of(target).screen().strip():
+            time.sleep(0.05)
+        return target
+
+    def sent(self):
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle]
+
+    def give(self, target, text="bonjour"):
+        return desk.deliver(target, text)
+
+    def test_an_empty_prompt_receives_the_text_as_one_message(self):
+        text = "C'est « prêt », dit \"Zoé\" : $(date) `id` \\n\net la suite"
+        self.assertEqual(self.give(self.session(), text), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), ([text], []))
+
+    def test_a_text_is_sent_whatever_letter_ends_its_lines(self):
+        for text in ("et voilà", "voilà\nla suite à", "1. un", "❯ 1. Yes"):
+            self.assertEqual(self.give(self.session(), text), ("delivered", None), text)
+        self.assertEqual(self.clipboard, [])
+
+    def test_a_text_already_typed_is_never_written_over(self):
+        target = self.session("brouillon")
+        self.assertEqual(self.give(target), ("clipboard", "typed"))
+        self.assertIn("brouillon", desk.place_of(target).screen())
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def bare(self, target):
+        """The same session through a place that does not tell what is dimmed, as a tab of iTerm2."""
+        class Bare(desk.Pane):
+            dims = False
+
+            def screen(self):
+                return desk.vv.SGR.sub("", super().screen())
+
+        return mock.patch.object(desk, "place_of", lambda _: Bare(target.tty, target.pane))
+
+    def test_a_hint_read_as_typed_text_gives_way_to_the_message(self):
+        target = self.session()
+        with self.bare(target):
+            self.assertEqual(self.give(target, "bonjour\nà tous"), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), (["bonjour\nà tous"], []))
+
+    def test_a_text_added_to_one_already_typed_is_not_sent(self):
+        target = self.session("brouillon ")
+        with self.bare(target):
+            self.assertEqual(self.give(target), ("clipboard", "added"))
+        self.assertIn("brouillon bonjour", desk.Pane(target.tty, target.pane).screen())
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_long_paste_told_by_its_size_is_alone(self):
+        self.assertTrue(desk.alone("[Pasted text #2 +12 lines]", "a"))
+        self.assertFalse(desk.alone("fix [Pasted text #2 +12 lines]", "a"))
+
+    def test_a_question_on_the_screen_receives_no_key(self):
+        self.assertEqual(self.give(self.session(mode="menu")), ("clipboard", "no-prompt"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_session_waiting_for_a_decision_receives_no_key(self):
+        self.assertEqual(self.give(self.session(waiting=True)), ("clipboard", "waiting"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_text_the_session_does_not_take_is_kept(self):
+        for mode, reason in (("deaf", "not-sent"), ("stuck", "unsure")):
+            self.clipboard.clear()
+            self.assertEqual(self.give(self.session(mode=mode)), ("clipboard", reason))
+            self.assertEqual(self.clipboard, ["bonjour"])
+            self.tmux("kill-server")
+
+    def test_a_session_slow_to_take_the_text_has_it(self):
+        self.assertEqual(self.give(self.session(mode="slow")), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), (["bonjour"], []))
+
+    def test_a_question_that_comes_up_after_the_paste_receives_no_enter(self):
+        self.assertEqual(self.give(self.session(mode="asks")), ("clipboard", "no-prompt"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_question_that_comes_up_as_enter_is_pressed_receives_no_enter(self):
+        target = self.session(mode="asks")
+        place = desk.place_of(target)
+        place.paste("bonjour")
+        self.assertTrue(desk.until(place, lambda now: now is None, 5))
+        self.assertFalse(place.enter())
+        self.assertEqual(self.sent(), [])
+        with mock.patch.object(desk.Pane, "enter", return_value=False):
+            self.assertEqual(self.give(self.session()), ("clipboard", "no-prompt"))
+        self.assertEqual(self.clipboard, ["bonjour"])
+
+    SCREENS = (("❯ 2 choses à voir\n❯\xa0bonjour", True), ("❯ 1. Yes\n  2. No", False), ("❯ bonjour\n❯ Yes", False))
+
+    def test_only_the_box_lets_enter_through(self):
+        self.session()
+        for shown, pressed in self.SCREENS:
+            pane = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "printf '%s' " + desk.shlex.quote(shown) + "; sleep 60")
+            self.assertTrue(self.shows(pane, shown[:4]))
+            self.assertEqual(self.tmux("display-message", "-p", "-t", pane, desk.BOX_SHOWS) != "0", pressed, shown)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/osascript"), "AppleScript is macOS's")
+    def test_only_the_box_lets_enter_through_a_tab(self):
+        with mock.patch.object(desk, "osascript", return_value="") as asked:
+            desk.Tab("/dev/ttys009").enter()
+        rule = next(line.strip() for line in asked.call_args.args[0].split("\n") if "id of shown" in line)
+        for shown, pressed in self.SCREENS:
+            told = subprocess.run(["/usr/bin/osascript", "-"], capture_output=True, text=True, check=False,
+                                  input='set shown to %s\n%s\nreturn "done"' % (desk.applescript(shown), rule)).stdout.strip()
+            self.assertEqual(told, "done" if pressed else "refused", shown)
+
+    def shows(self, pane, text):
+        end = time.time() + 5
+        while time.time() < end:
+            if text in self.tmux("capture-pane", "-p", "-t", pane):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_a_tab_is_asked_whether_it_still_shows_its_box_as_enter_is_pressed(self):
+        for said, pressed in (("refused\n", False), ("done\n", True), (None, True)):
+            with mock.patch.object(desk, "osascript", return_value=said):
+                self.assertEqual(desk.Tab("/dev/ttys009").enter(), pressed)
+
+    def test_a_draft_begun_just_before_the_paste_is_not_sent(self):
+        target, paste = self.session(), desk.Pane.paste
+
+        def typed_first(place, text):
+            self.tmux("send-keys", "-t", target.pane, "-l", "brouillon ")
+            return paste(place, text)
+
+        with mock.patch.object(desk.Pane, "paste", typed_first):
+            self.assertEqual(self.give(target), ("clipboard", "added"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_session_scrolled_back_receives_the_text(self):
+        target = self.session()
+        self.tmux("copy-mode", "-t", target.pane)
+        self.assertEqual(self.give(target), ("delivered", None))
+        self.assertEqual(self.sent(), ["bonjour"])
+
+    def test_a_paste_refused_leaves_no_text_in_the_server(self):
+        target = self.session()
+        place = desk.Pane(target.tty, target.pane)
+        place.pane = "%99"
+        self.assertFalse(place.paste("bonjour"))
+        self.assertEqual(self.tmux("list-buffers"), "")
+
+    def test_a_terminal_another_session_now_uses_receives_nothing(self):
+        target = self.session()
+        pid = int(self.tmux("display-message", "-p", "-t", target.pane, "#{pane_pid}"))
+        os.makedirs(os.path.join(self.dir, '.claude', "sessions"))
+        for holder, outcome in (("two", ("failed", "gone")), ("one", ("delivered", None))):
+            with open(os.path.join(self.dir, '.claude', "sessions", "1.json"), "w") as handle:
+                json.dump({"pid": pid, "sessionId": holder}, handle)
+            self.assertEqual(self.give(target), outcome)
+        self.assertEqual((self.sent(), self.clipboard), (["bonjour"], ["bonjour"]))
+
+    def test_a_session_gone_leaves_the_text_in_the_clipboard(self):
+        target = self.session()
+        self.tmux("kill-server")
+        for gone in (target, None):
+            self.assertEqual(self.give(gone), ("failed", "gone"))
+        self.assertEqual(self.clipboard, ["bonjour", "bonjour"])
+
+    def test_a_clipboard_out_of_reach_is_a_failure(self):
+        with mock.patch.object(desk, "copy", lambda text: False):
+            self.assertEqual(self.give(self.session("brouillon")), ("failed", "no-clipboard"))
+
+    def test_the_same_request_is_handed_over_once(self):
+        target = self.session()
+        path = os.path.join(self.dir, "deck.json")
+        with open(path, "w") as handle:
+            json.dump(deck(row(tty=target.tty, tmux="one:@0." + target.pane)), handle)
+        told = []
+        for _ in range(2):
+            out = io.StringIO()
+            # A terminal is named otherwise where this runs on another system than the desk's.
+            with redirect_stdout(out), mock.patch.object(desk, "TTY", re.compile(re.escape(target.tty))), \
+                    mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO("allô\x1b[201~\r".encode()))):
+                told.append((desk.main(["send", "--id", "request-1", "--deck", path, "--session", KEY]), json.loads(out.getvalue())))
+        self.assertEqual(told, [(0, {"outcome": "delivered", "reason": None})] * 2)
+        self.assertEqual(self.sent(), ["allô [201~"])
+        with open(os.path.join(self.dir, "desk", "request-1.json"), encoding="utf-8") as kept:
+            self.assertNotIn("all", kept.read())
+
+    def test_a_tab_is_read_and_typed_through_iterm(self):
+        shown = {"text": ""}
+
+        def iterm(script):
+            if "/dev/ttys009" not in script:
+                return "missing\n"
+            if "[200~" in script:
+                shown["text"] = "bonjour"
+            elif "character id 13" in script:
+                shown["text"] = ""
+            return RULE + "\n❯\u00a0" + shown["text"] + "\n" + RULE + "\n"
+
+        with mock.patch.object(desk, "osascript", iterm):
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("delivered", None))
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys008", None, False)), ("failed", "gone"))
+
+    def far(self, pane, told=None):
+        """The program that tells where a session of another machine types: here, in this machine's own tmux."""
+        run = subprocess.run
+
+        def ran(argv, **options):
+            if not argv[0].endswith("view-show.sh"):
+                return run(argv, **options)
+            self.assertEqual(argv[1:], ["--pane", KEY])
+            answer = json.dumps({"argv": ["/bin/sh", "-c", "tmux -L one {}"], "pane": pane}) if told is None else told
+            return subprocess.CompletedProcess(argv, 0, answer.encode(), b"")
+
+        return mock.patch.object(desk.subprocess, "run", ran)
+
+    def test_a_session_of_another_machine_has_the_text_whatever_window_is_shown(self):
+        pane = self.session().pane
+        self.tmux("new-window")
+        text = "C'est « prêt » : $(date) \"Zoé\""
+        with self.far(pane):
+            self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False), text), ("delivered", None))
+        self.assertEqual((self.sent(), self.clipboard), ([text], []))
+
+    def test_a_draft_on_another_machine_is_never_written_over(self):
+        with self.far(self.session("brouillon").pane):
+            self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("clipboard", "typed"))
+        self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
+
+    def test_a_session_of_another_machine_out_of_reach_leaves_the_text_in_the_clipboard(self):
+        self.session()
+        for pane, told in (("%99", None), ("%0", ""), ("%0", "[]")):
+            with self.far(pane, told):
+                self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("failed", "gone"))
+        self.assertEqual(desk.Far(["/nowhere/ssh", "{}"], "%0").there(), False)
+
+    def test_a_draft_is_not_sent_by_a_tab_that_shows_the_paste_late(self):
+        for draft, reason in (("[Pasted text #1 +30 lines]", "typed"), ("bonjour", "typed"), ("brouillon", "added")):
+            shown = {"box": draft, "late": 0, "entered": 0}
+
+            def iterm(script, shown=shown, draft=draft):
+                if "[200~" in script:
+                    shown.update(box=draft + "bonjour", late=3)
+                elif "character id 13" in script:
+                    shown["entered"] += 1
+                shown["late"] -= 1
+                box = draft if shown["late"] > 0 else shown["box"]
+                return RULE + "\n❯\u00a0" + box + "\n" + RULE + "\n"
+
+            with mock.patch.object(desk, "osascript", iterm):
+                self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("clipboard", reason))
+            self.assertEqual(shown["entered"], 0)
+
+
+class Requests(Folder):
+    def test_an_answer_a_day_old_is_forgotten(self):
+        directory = os.path.join(self.dir, "desk")
+        answer = desk.Outcome("delivered", None)
+        desk.once(directory, "request-1", lambda: answer)
+        os.utime(os.path.join(directory, "request-1.json"), (1, 1))
+        desk.once(directory, "request-2", lambda: answer)
+        self.assertEqual(os.listdir(directory), ["request-2.json"])
+
+    def test_a_request_cut_short_is_not_handed_over_again(self):
+        directory = os.path.join(self.dir, "desk")
+        with self.assertRaises(KeyboardInterrupt):
+            desk.once(directory, "request-1", mock.Mock(side_effect=KeyboardInterrupt))
+        self.assertEqual(desk.once(directory, "request-1", self.fail), ("failed", "interrupted"))
+
+    def test_an_empty_text_is_no_request(self):
+        self.assertEqual(desk.send("request-1", "/nowhere", KEY, " \x1b\n"), ("failed", "text"))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "desk")))
+
+    def test_an_id_that_could_name_a_file_elsewhere_is_refused(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as end:
+            desk.main(["send", "--id", "../../deck", "--deck", "/d", "--session", KEY])
+        self.assertEqual(end.exception.code, 2)
+
+    def test_a_deck_out_of_reach_leaves_the_text_in_the_clipboard(self):
+        self.assertEqual(desk.send("request-1", "/nowhere", KEY, "bonjour"), ("failed", "gone"))
+        self.assertEqual(self.clipboard, ["bonjour"])
+
+
+if __name__ == "__main__":
+    unittest.main()
