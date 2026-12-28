@@ -7973,7 +7973,7 @@ def cmd_bench_open(args):
         prompt_file = (state_file_path("prompt", title, "txt") if DRY_RUN
                        else write_prompt_file(args.prompt, title))
     launch = build_command(work, title, args.model, args.mode, prompt_file, "", mcp_file, False,
-                           0, args.effort, (), (), False, ("--session-id", session),
+                           args.effort, (), (), False, ("--session-id", session),
                            args.plugin_dir, None, "", "", extra)
 
     if DRY_RUN:

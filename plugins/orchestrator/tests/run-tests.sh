@@ -12739,12 +12739,12 @@ if command -v tmux >/dev/null 2>&1; then
   # Each of the seven states renders its own icon after the name, in the inactive block and in
   # the current one; a state the module never writes renders none.
   stateicons=""
-  for st in busy idle asks review done over gate bogus; do
+  for st in busy idle asks review done over bogus; do
     tmux -L "$CONFSRV" set -w -t home:1 @state "$st" 2>/dev/null
     stateicons="$stateicons$(tmux -u -L "$CONFSRV" display -p -t home:1 '#{E:window-status-format}|#{E:window-status-current-format}' 2>/dev/null | sed 's/#\[[^]]*\]//g; s/second//g; s/  */ /g')/"
   done
   check "each state renders its icon in both blocks, an unknown state none" \
-    " ▶ | ▶ / ● | ● / ✋ | ✋ / ⧖ | ⧖ / ✓ | ✓ / ⏹ | ⏹ / ⚠ | ⚠ / | /" "$stateicons"
+    " ▶ | ▶ / ● | ● / ✋ | ✋ / ⧖ | ⧖ / ✓ | ✓ / ⏹ | ⏹ / | /" "$stateicons"
   # The current tab's yellow block ends its label with a space before the icon, in every state
   # branch, so the label does not touch the icon's block: the branch starts with that space.
   check "the current tab's highlighted label ends with a space before its state icon, in every state" "ok" \
@@ -12755,7 +12755,7 @@ current = re.search(r"^set -g window-status-current-format '(.*)'$", conf, re.M)
 branches = dict(re.findall(r"\{==:#\{@state\},(\w+)\},( ?#\[)", current))
 states = sorted(branches)
 bad = []
-if states != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate']): bad.append('states %s' % states)
+if states != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over']): bad.append('states %s' % states)
 for state in states:
     if branches[state] != ' #[': bad.append('%s has no space before its icon' % state)
 print('ok' if not bad else '; '.join(bad))
@@ -12771,7 +12771,7 @@ bad = []
 for name in ('window-status-format', 'window-status-current-format'):
     text = re.search(r"^set -g %s '(.*)'$" % name, conf, re.M).group(1)
     branches = dict(re.findall(r"\{==:#\{@state\},(\w+)\},( ?#\[)", text))
-    if sorted(branches) != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate']): bad.append('%s states %s' % (name, sorted(branches)))
+    if sorted(branches) != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over']): bad.append('%s states %s' % (name, sorted(branches)))
     for state in branches:
         if branches[state] != ' #[': bad.append('%s %s has no space before its icon' % (name, state))
 print('ok' if not bad else '; '.join(bad))
@@ -12805,7 +12805,7 @@ def icons(text, tab_bg):
 inactive = icons(formats('window-status-format'), '#303030')
 current = icons(formats('window-status-current-format'), '#ffd75f')
 bad = []
-if set(inactive) != {'busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate'}: bad.append('states %s' % sorted(inactive))
+if set(inactive) != {'busy', 'idle', 'asks', 'held', 'review', 'done', 'over'}: bad.append('states %s' % sorted(inactive))
 for state in inactive:
     if inactive[state] != current.get(state): bad.append('%s differs between tabs: %s / %s' % (state, inactive[state], current.get(state)))
     fg, bg, _ = inactive[state]
