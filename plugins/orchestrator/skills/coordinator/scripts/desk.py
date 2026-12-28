@@ -408,6 +408,10 @@ class Tab(Place):
     def __init__(self, tty):
         self.tty = tty
 
+    def drawn(self):
+        """The contents once drawn; nothing where another tab took this one's place meanwhile, a loop counting them by rank."""
+        return 'delay %s\nif tty of s is not %s then return ""\n%s' % (DRAWN, applescript(self.tty), self.CONTENTS)
+
     def ask(self, action):
         said = osascript("\n".join([
             'tell application "iTerm2"', "  repeat with w in windows", "    repeat with t in tabs of w",
@@ -417,7 +421,6 @@ class Tab(Place):
         return None if said is None or said.strip() == "missing" else said
 
     CONTENTS = "return (contents of s) as text"
-    DRAWN_CONTENTS = "delay %s\n%s" % (DRAWN, CONTENTS)
 
     def there(self):
         self.shown = self.ask(self.CONTENTS)
@@ -428,14 +431,14 @@ class Tab(Place):
 
     def paste(self, text):
         self.shown = self.ask('tell s to write text (character id 27) & "[200~" & %s & (character id 27) & "[201~" newline no\n'
-                              '%s' % (applescript(text), self.DRAWN_CONTENTS))
+                              '%s' % (applescript(text), self.drawn()))
         return self.shown is not None
 
     def enter(self):
         """The same, in one script. The signs are compared by their codes: AppleScript takes one space for another."""
         said = self.ask('set shown to (contents of s) as text\n'
                        'if (id of shown) does not contain {%s} then return "%s"\n'
-                       'tell s to write text (character id 13) newline no\n%s' % (", ".join(str(ord(sign)) for sign in BOX), REFUSED, self.DRAWN_CONTENTS))
+                       'tell s to write text (character id 13) newline no\n%s' % (", ".join(str(ord(sign)) for sign in BOX), REFUSED, self.drawn()))
         if said is not None and said.strip() == REFUSED:
             return False
         self.shown = said
