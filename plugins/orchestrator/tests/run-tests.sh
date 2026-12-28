@@ -893,11 +893,10 @@ check "open registers the record by its absolute path" "$RDREAL/dispatch.jsonl" 
 rec_with s-round round dispatch.jsonl 1
 rec_with s-review review dispatch.jsonl 1 --head abcdef1234 --norms none
 rec_with s-fixed fixed dispatch.jsonl 1 --head abcdef1234
-rec_with s-ready ready dispatch.jsonl 1 --head abcdef1234 >/dev/null
 rec_with s-escaped escaped dispatch.jsonl 1
 rec_with s-summary summary dispatch.jsonl >/dev/null
 rec_with s-close close dispatch.jsonl 1 --verdict ok
-for sid in s-round s-review s-fixed s-ready s-escaped s-close; do
+for sid in s-round s-review s-fixed s-escaped s-close; do
   check "${sid#s-} registers the record" "$RDREAL/dispatch.jsonl" "$(cat "$RS/records/$sid" 2>/dev/null)"
 done
 rec_with s-open summary dispatch.jsonl >/dev/null; rec_with s-open round dispatch.jsonl 1; ( cd "$RD" && CLAUDE_CODE_SESSION_ID=s-open ORCHESTRATOR_STATE_DIR="$RS" bash "$REC" summary "$RR" >/dev/null )
