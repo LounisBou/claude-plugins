@@ -486,6 +486,12 @@ test('a turn kept holds no prompt: the row an orchestrator left elsewhere is not
   await hooksOn(hooks, 'prompt.submit').at(-1)!.handler(fx.dollar, { text: 'Fix it', origin: { kind: 'composer' } } as never, async () => undefined)
   await hooksOn(hooks, 'turn.complete').at(-1)!.handler(fx.dollar, { turnId: 't', answer: 'Done' } as never, async () => undefined)
   expect(ran).toEqual(['mv', 'mv'])
+  await hooksOn(hooks, 'turn.start').at(-1)!.handler(fx.dollar, { turnId: 'a' } as never, async () => undefined)
+  const started = fx.files.get(`${STORE}/shown/s-orch`)
+  await new Promise(done => setTimeout(done, 5))
+  await hooksOn(hooks, 'turn.start').at(-1)!.handler(fx.dollar, { turnId: 'b' } as never, async () => undefined)
+  expect(fx.renames.filter(path => path.endsWith('/shown/s-orch'))).toHaveLength(3)
+  expect(fx.files.get(`${STORE}/shown/s-orch`)).toBe(started)
 })
 
 test('a session\'s turn is kept from its events: what he asked, whether it works, and what it answered', async () => {
