@@ -157,8 +157,8 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     if (!(open || wake || auditor || coordinator || successor || resume)) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed session's resume, an auditor, or a successor (an orchestrator's, an auditor's or the coordinator's): an orchestrator's workers run on the plan of the session that spawns them")
   }
   // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of. A closed session's is
-  // any name's: a role's own way in refuses its title below.
-  if (resume && !wake && !(auditor && of) && (successor || auditor || coordinator || open)) refuse("spawn: refused: --resume is a wake's or a closed session's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed session of the same checkout resumes")
+  // any name's: a role's own way in refuses its title below. One of no role is opened again in a home of its own.
+  if (resume && !wake && !(auditor && of) && (successor || auditor || coordinator || (open && !yes(o, 'title_free')))) refuse("spawn: refused: --resume is a wake's or a closed session's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed session of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
   // A closed session resumed keeps the name it had, a role's shape or not.
   if (resume && title && !wake && !auditor) o['title_free'] = true
