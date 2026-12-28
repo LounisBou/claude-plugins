@@ -430,7 +430,7 @@ function asksOf(wait: string, shown: string): SessionAsks {
   return {
     ...(waiting === 'operator' || waiting === 'done' ? { waiting, blocks: blocks ? askText(blocks) : null, waiting_since: isInstant(waiting_since) ? waiting_since : null } : {}),
     ...(prose.length > 0 ? { prose } : {}),
-    ...(turn && isInstant(turn.since) ? { turn: { busy: turn.busy, since: turn.since, asked: wordsOf(turn.asked, ASKED_CAP), said: wordsOf(turn.said, SAID_CAP) } } : {}),
+    ...(turn && Date.parse(turn.since) > 0 ? { turn: { busy: turn.busy, since: turn.since, asked: wordsOf(turn.asked, ASKED_CAP), said: wordsOf(turn.said, SAID_CAP) } } : {}),
   }
 }
 

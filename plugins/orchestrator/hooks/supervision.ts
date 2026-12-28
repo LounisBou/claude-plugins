@@ -764,7 +764,8 @@ async function withShown($: Host<'env' | 'fs'>, id: string, row: SessionRow): Pr
 }
 
 // A write of the session's own shown file, one at a time; `change` answers null to leave it.
-// An orchestrator's row left for a coordinator on another machine carries it (leaveOwnRow), so a change leaves the row again.
+// An orchestrator's row left for a coordinator on another machine carries it (leaveOwnRow), so a change leaves the row again,
+// but one of the turn alone, which that row does not hold.
 export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, id: string, change: (held: Shown) => Shown | null): Promise<void> {
   let changed = false
   await onOwnRow(async () => {
@@ -772,7 +773,7 @@ export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     const held = parseShown(String(await $.fs.read(path).catch(() => '')))
     const patch = change(held)
     if (patch) await writeAtomic($, path, JSON.stringify({ ...held, ...patch }) + '\n')
-    changed = patch !== null
+    changed = Object.keys(patch ?? {}).some(key => key !== 'turn')
   })
   if (!changed) return
   const left = await withDeadline(leaveOwnRow($, id), RELAY_BOUND_MS).catch(err => logLine($, 'supervision', `row: ${messageOf(err)}`))
@@ -4746,11 +4747,13 @@ async function withHostStates($: Host<'env' | 'fs'>, rows: Record<string, Sessio
   const own = await configDir($)
   return Object.fromEntries(await Promise.all(Object.entries(rows).map(async ([key, row]): Promise<[string, SessionRow]> => {
     const record = row.pid ? hostRecordOf(String(await $.fs.read(`${row.config || own}/sessions/${row.pid}.json`).catch(() => ''))) : null
-    if (!record?.status || record.since === undefined || record.sessionId === null || sessionKey(record.sessionId) !== key) return [key, row]
+    const isDated = row.turn !== undefined && Date.parse(row.turn.since) > 0
+    // Only words were kept of it (turns.ts), and nothing says whether it works.
+    if (!record?.status || record.since === undefined || record.sessionId === null || sessionKey(record.sessionId) !== key) return [key, isDated ? row : { ...row, turn: undefined }]
     if (row.turn && Date.parse(row.turn.since) >= record.since) return [key, row]
     const busy = record.status === 'busy'
     // The two say the same turn: the module's own instant is kept, or the deck would change for nothing.
-    if (row.turn?.busy === busy) return [key, row]
+    if (isDated && row.turn?.busy === busy) return [key, row]
     return [key, { ...row, turn: { asked: null, said: null, ...row.turn, busy, since: new Date(record.since).toISOString() } }]
   })))
 }

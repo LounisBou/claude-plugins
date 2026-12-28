@@ -463,6 +463,31 @@ test('a session carries its turn, the later word of its shown file and of the ho
   expect(await turnOf(null, 'shell', 5)).toBeUndefined()
 })
 
+test('a request typed in a turn nothing was kept of leaves the host\'s record say whether the session works', async () => {
+  const typed = async (status: string | null) => {
+    const fx = fake()
+    if (status) fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-orch', status, statusUpdatedAt: Date.parse('2026-10-28T14:00:00.000Z') }))
+    await hooksOn(capture<Host<Noun>>(registerTurns), 'prompt.submit').at(-1)!.handler(fx.dollar, { text: 'And also this', origin: { kind: 'composer' } } as never, async () => undefined)
+    await writeDeck(fx.dollar)
+    return parseDeck(fx.files.get(DECK)!)?.orchestrators[0]?.turn
+  }
+  const since = '2026-10-28T14:00:00.000Z'
+  expect(await typed('busy')).toMatchObject({ busy: true, since, asked: { text: 'And also this' } })
+  expect(await typed('idle')).toMatchObject({ busy: false, since })
+  expect(await typed(null)).toBeUndefined()
+})
+
+test('a turn kept holds no prompt: the row an orchestrator left elsewhere is not left again, and a turn already running writes nothing', async () => {
+  const hooks = capture<Host<Noun>>(registerTurns)
+  const fx = fake()
+  const ran: string[] = []
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = (async (argv: readonly string[]) => { ran.push(String(argv[0])); return run(argv) }) as typeof run
+  await hooksOn(hooks, 'prompt.submit').at(-1)!.handler(fx.dollar, { text: 'Fix it', origin: { kind: 'composer' } } as never, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(fx.dollar, { turnId: 't', answer: 'Done' } as never, async () => undefined)
+  expect(ran).toEqual(['mv', 'mv'])
+})
+
 test('a session\'s turn is kept from its events: what he asked, whether it works, and what it answered', async () => {
   const hooks = capture<Host<Noun>>(registerTurns)
   const fx = fake()
