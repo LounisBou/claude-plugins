@@ -893,11 +893,10 @@ check "open registers the record by its absolute path" "$RDREAL/dispatch.jsonl" 
 rec_with s-round round dispatch.jsonl 1
 rec_with s-review review dispatch.jsonl 1 --head abcdef1234 --norms none
 rec_with s-fixed fixed dispatch.jsonl 1 --head abcdef1234
-rec_with s-ready ready dispatch.jsonl 1 --head abcdef1234 >/dev/null
 rec_with s-escaped escaped dispatch.jsonl 1
 rec_with s-summary summary dispatch.jsonl >/dev/null
 rec_with s-close close dispatch.jsonl 1 --verdict ok
-for sid in s-round s-review s-fixed s-ready s-escaped s-close; do
+for sid in s-round s-review s-fixed s-escaped s-close; do
   check "${sid#s-} registers the record" "$RDREAL/dispatch.jsonl" "$(cat "$RS/records/$sid" 2>/dev/null)"
 done
 rec_with s-open summary dispatch.jsonl >/dev/null; rec_with s-open round dispatch.jsonl 1; ( cd "$RD" && CLAUDE_CODE_SESSION_ID=s-open ORCHESTRATOR_STATE_DIR="$RS" bash "$REC" summary "$RR" >/dev/null )
@@ -1193,59 +1192,31 @@ check_status "open without a class is an error" 1 bash "$REC" open "$R" --done '
 check_status "a summary of nothing is not an error" 0 bash "$REC" summary "$WORK/absent.jsonl"
 
 # The record. `review` records what a round actually read, and `fixed` the correction the orchestrator
-# verified. Whether a pull request is ready at its head is the github ready gate's: `ready` reads the
-# surface and the screenshots' audit only, whatever the heads and whatever the row's reviews.
+# verified. Whether a pull request is ready at its head is the github ready gate's.
 G="$WORK/gate.jsonl"
 g1=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "gate")
-check_status "ready refuses a row that does not say whether it changes a frontend surface" 1 bash "$REC" ready "$G" "$g1" --head aaa1111
-check "and names the subcommand that records it" "1" \
-  "$(bash "$REC" ready "$G" "$g1" --head aaa1111 2>&1 | grep -c 'ready: row 1 does not say whether its pull request changes a frontend surface: record it with `surface`')"
-bash "$REC" surface "$G" "$g1" --none >/dev/null
-check_status "ready does not read a review: a row no review has touched passes the surface" 0 bash "$REC" ready "$G" "$g1" --head aaa1111
-check "and prints no review refusal and no label command" "0|0" \
-  "$(bash "$REC" ready "$G" "$g1" --head aaa1111 2>&1 | grep -c 'no review recorded on row')|$(bash "$REC" ready "$G" "$g1" --head aaa1111 2>&1 | grep -c 'pr-readiness')"
 
 bash "$REC" review "$G" "$g1" --head aaa1111 --norms tool >/dev/null
 check "a review records the head it read and its norms check" "aaa1111|tool" \
   "$(jq -r --argjson i "$g1" 'select(.id==$i)|[.review.head,.review.norms]|join("|")' "$G")"
 # The review verdict tool is the one writer of `rounds`: a review records the head and raises none.
 check "a review raises no round: the verdict tool counts it" "0" "$(jq -r --argjson i "$g1" 'select(.id==$i)|.rounds' "$G")"
-check_status "ready passes at the head that review read" 0 bash "$REC" ready "$G" "$g1" --head aaa1111
 
-# The head moves on every corrective round and on a rebase: the head a review read is the github
-# gate's to compare, so `ready` neither refuses a head no review read nor names one.
-check_status "ready does not refuse a head no review has read" 0 bash "$REC" ready "$G" "$g1" --head bbb2222
-check "and names no head a review read" "0" \
-  "$(bash "$REC" ready "$G" "$g1" --head bbb2222 2>&1 | grep -c 'last review read')"
 
 bash "$REC" review "$G" "$g1" --head bbb2222 --norms none >/dev/null
 check "the row keeps the LAST review, and raises no round" "bbb2222|none|0" \
   "$(jq -r --argjson i "$g1" 'select(.id==$i)|[.review.head,.review.norms,.rounds]|join("|")' "$G")"
 check "a review adds no row" "1" "$(wc -l < "$G" | tr -d ' ')"
-check_status "a project shipping no norms tool still passes the gate" 0 bash "$REC" ready "$G" "$g1" --head bbb2222
 
-# `workspace.sh` prints short SHAs where a host API gives all forty: the same commit must not
-# be refused for how it was spelled. Either side may abbreviate the other, from seven
-# characters up; anything shorter identifies nothing, and no git call is made to check.
-full=0123456789abcdef0123456789abcdef01234567
-g2=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "abbreviated")
-bash "$REC" surface "$G" "$g2" --none >/dev/null
-bash "$REC" review "$G" "$g2" --head 0123456 --norms tool >/dev/null
-check_status "a short recorded head accepts the full head of the same commit" 0 bash "$REC" ready "$G" "$g2" --head "$full"
-bash "$REC" review "$G" "$g2" --head "$full" --norms tool >/dev/null
-check_status "a full recorded head accepts the short head of the same commit" 0 bash "$REC" ready "$G" "$g2" --head 0123456
-check_status "two heads sharing no prefix are not refused: the gate compares heads, not this pre-check" 0 bash "$REC" ready "$G" "$g2" --head fedcba9876543210fedcba9876543210fedcba98
-check_status "a head is read only to compare an audit: a six-character head on a row with no image is not refused" 0 bash "$REC" ready "$G" "$g2" --head 012345
-check "and says nothing of its length" "0" "$(bash "$REC" ready "$G" "$g2" 2>&1 --head 012345 | grep -c 'too short')"
+g2=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "second")
 
 # The operator's process: a review round, the orchestrator's triage, a correction round
 # the orchestrator verifies on the artifact, done. The correction moves the head, and the
 # review that read the previous one must still let the pull request through at the head the
-# orchestrator verified. `fixed` no longer refuses a row with no review, or a second
+# orchestrator verified (the github gate). `fixed` no longer refuses a row with no review, or a second
 # correction round: it warns and records anyway, the way a project's own method may still
 # forbid either.
 g3=$(bash "$REC" open "$G" --done 'it is over' --class behaviour-phase --tier standard --label "one fix")
-bash "$REC" surface "$G" "$g3" --none >/dev/null
 fout=$(bash "$REC" fixed "$G" "$g3" --head ddd4444 2>&1); fcode=$?
 check "fixed warns, it does not refuse, a row no review has touched" "0" "$fcode"
 check "and says a review is missing" "1" "$(printf '%s\n' "$fout" | grep -c 'fixed: row 3 has no review recorded')"
@@ -1260,14 +1231,6 @@ check "the review starts the row fresh" "ccc3333|tool||1" \
 bash "$REC" fixed "$G" "$g3" --head ddd4444 >/dev/null
 check "fixed records the head the orchestrator verified, and counts the round" "ccc3333|ddd4444|2" \
   "$(jq -r --argjson i "$g3" 'select(.id==$i)|[.review.head,.review.fixed.head,.rounds]|join("|")' "$G")"
-check_status "ready passes at the fixed head" 0 bash "$REC" ready "$G" "$g3" --head ddd4444
-check "and says the surface it read, not a reading of the heads" "1|0" \
-  "$(bash "$REC" ready "$G" "$g3" --head ddd4444 2>&1 | grep -c '^ready: row 3: no frontend surface$')|$(bash "$REC" ready "$G" "$g3" --head ddd4444 2>&1 | grep -c 'corrected and verified')"
-check_status "the fixed head accepts its full spelling" 0 bash "$REC" ready "$G" "$g3" --head ddd4444abcdef
-check_status "ready still passes at the reviewed head" 0 bash "$REC" ready "$G" "$g3" --head ccc3333
-check_status "ready does not refuse a head neither reviewed nor fixed" 0 bash "$REC" ready "$G" "$g3" --head eee5555
-check "and names no head" "0" \
-  "$(bash "$REC" ready "$G" "$g3" --head eee5555 2>&1 | grep -c 'its correction')"
 sout=$(bash "$REC" fixed "$G" "$g3" --head eee5555 2>&1); scode=$?
 check "a second correction round warns, it does not refuse" "0" "$scode"
 check "and names the one it already had" "1" "$(printf '%s\n' "$sout" | grep -c 'fixed: row 3 already has its correction round at ddd4444')"
@@ -1284,210 +1247,14 @@ check_status "a norms value that is neither tool nor none is refused" 1 bash "$R
 check "a refused review leaves the row as it was" "bbb2222|none|0" \
   "$(jq -r --argjson i "$g1" 'select(.id==$i)|[.review.head,.review.norms,.rounds]|join("|")' "$G")"
 check_status "review without --head is an error" 1 bash "$REC" review "$G" "$g1" --norms tool
-check_status "ready without --head is an error" 1 bash "$REC" ready "$G" "$g1"
-check "and says the head is required" "1" "$(bash "$REC" ready "$G" "$g1" 2>&1 | grep -c 'ready: --head is required')"
 check_status "review on an unknown row is an error" 1 bash "$REC" review "$G" 99 --head aaa1111 --norms tool
-check_status "ready on an unknown row is an error" 1 bash "$REC" ready "$G" 99 --head aaa1111
-check "and names the row it did not find" "1" "$(bash "$REC" ready "$G" 99 --head aaa1111 2>&1 | grep -c 'ready: no row with id 99')"
 check_status "review on an unknown option is an error" 1 bash "$REC" review "$G" "$g1" --head ccc333 --norms tool --force
 check_status "an unknown subcommand is an error" 1 bash "$REC" bogus "$G"
 check "and names the subcommands it expects" "1" \
-  "$(bash "$REC" bogus "$G" 2>&1 | grep -c 'unknown subcommand: bogus (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, seen, finish, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)')"
+  "$(bash "$REC" bogus "$G" 2>&1 | grep -c 'unknown subcommand: bogus (expected open, round, review, verdict, fixed, close, defer, undefer, seen, finish, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)')"
 
-# The screenshots. Five front-office pull requests were declared ready without one image,
-# under a rule written three times in prose. A `--ui` row reads its pull request's
-# description and refuses ready while no image is there; `--minor` passes with its reason
-# printed for the operator; a review round does not erase the surface.
-S="$WORK/surface.jsonl"; SB="$WORK/surface-bin"; mkdir -p "$SB"
-cat > "$SB/gh" <<'GH'
-#!/bin/bash
-# gh pr view <n> -R <repo> --json body -q .body: the body file named after the number.
-[ "$1 $2" = "pr view" ] || exit 9
-f="$SURFACE_BODIES/$3"; [ -f "$f" ] || { echo "no pull request $3" >&2; exit 1; }
-cat "$f"
-GH
-chmod +x "$SB/gh"
-export SURFACE_BODIES="$WORK/surface-bodies"; mkdir -p "$SURFACE_BODIES"
-printf 'Adds the alert pop-up avatar.\n\n**Related PRs:** none\n' > "$SURFACE_BODIES/11"
-printf 'Adds the avatar.\n\n![pop-up](https://github.com/user-attachments/assets/abc)\n' > "$SURFACE_BODIES/12"
-printf 'Adds the avatar.\n\n<img width="600" alt="pop-up" src="https://github.com/user-attachments/assets/def" />\n' > "$SURFACE_BODIES/13"
-srec() { env PATH="$SB:$PATH" bash "$REC" "$@"; }
-s1=$(srec open "$S" --done 'it is over' --class behaviour-phase --tier standard --label "ui")
-srec review "$S" "$s1" --head aaa1111 --norms tool >/dev/null
-srec surface "$S" "$s1" --ui acme/front#11 >/dev/null
-check "surface records the kind and the pull request" "ui|acme/front#11" \
-  "$(jq -r --argjson i "$s1" 'select(.id==$i)|[.surface.kind,.surface.pr]|join("|")' "$S")"
-check_status "ready refuses a frontend pull request with no image in its description" 1 srec ready "$S" "$s1" --head aaa1111
-check "and says why" "1" \
-  "$(srec ready "$S" "$s1" --head aaa1111 2>&1 | grep -c 'ready: acme/front#11 changes a frontend surface and its description carries no screenshot: not ready')"
-srec surface "$S" "$s1" --ui acme/front#12 >/dev/null
-srec audit "$S" "$s1" --head aaa1111 --images 1 >/dev/null
-check_status "a markdown image passes" 0 srec ready "$S" "$s1" --head aaa1111
-check "and is counted on the ready line" "1" \
-  "$(srec ready "$S" "$s1" --head aaa1111 2>/dev/null | grep -c '^ready: row 1: 1 screenshot(s) on acme/front#12')"
-srec surface "$S" "$s1" --ui acme/front#13 >/dev/null
-check_status "an uploaded HTML image passes" 0 srec ready "$S" "$s1" --head aaa1111
-srec review "$S" "$s1" --head bbb2222 --norms tool >/dev/null
-check "a new review round keeps the surface" "ui|acme/front#13" \
-  "$(jq -r --argjson i "$s1" 'select(.id==$i)|[.surface.kind,.surface.pr]|join("|")' "$S")"
-srec surface "$S" "$s1" --ui acme/front#99 >/dev/null
-check_status "a description that cannot be read is not ready" 1 srec ready "$S" "$s1" --head bbb2222
-check "and says the screenshots are unverified" "1" \
-  "$(srec ready "$S" "$s1" --head bbb2222 2>&1 | grep -c 'could not read the description of acme/front#99: its screenshots are unverified')"
-srec surface "$S" "$s1" --minor "a label wording, nothing moves on screen" >/dev/null
-check "a minor ruling passes and prints its reason for the operator" "1" \
-  "$(srec ready "$S" "$s1" --head bbb2222 2>/dev/null | grep -c 'frontend change ruled minor: a label wording, nothing moves on screen - tell the operator this reason with the ready')"
-s2=$(srec open "$S" --done 'it is over' --class behaviour-phase --tier standard --label "no review yet")
-srec surface "$S" "$s2" --ui acme/front#11 >/dev/null
-check_status "a row with no review does not let a frontend pull request with no image by" 1 srec ready "$S" "$s2" --head aaa1111
-check_status "surface without a kind is an error" 1 bash "$REC" surface "$S" "$s1"
-check_status "surface with two kinds is an error" 1 bash "$REC" surface "$S" "$s1" --none --minor x
-check_status "--ui needs <owner/repo>#<number>" 1 bash "$REC" surface "$S" "$s1" --ui 1520
-check_status "--minor needs a reason" 1 bash "$REC" surface "$S" "$s1" --minor ""
-check_status "surface on an unknown row is an error" 1 bash "$REC" surface "$S" 99 --none
-check_status "surface on an unknown option is an error" 1 bash "$REC" surface "$S" "$s1" --skip
-# The audit. Three captures that showed a defect were each read by an orchestrator and passed,
-# because every check only counted the images. A `--ui` row is ready only with the
-# orchestrator's own audit at a head `ready` accepts, covering every image, with no defect.
-# A new audit replaces the last one; a review round keeps it; `--minor` and `--none` rows are
-# not held to it.
-printf 'Before and after.\n\n![before](https://github.com/user-attachments/assets/b1)\n![after](https://github.com/user-attachments/assets/a1)\n' > "$SURFACE_BODIES/14"
-A="$WORK/audit.jsonl"
-a1=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "audit")
-srec surface "$A" "$a1" --ui acme/front#14 >/dev/null
-srec review "$A" "$a1" --head aaa1111 --norms tool >/dev/null
-check_status "ready refuses a --ui row with no audit recorded" 1 srec ready "$A" "$a1" --head aaa1111
-check "and names the subcommand that records it" "1" \
-  "$(srec ready "$A" "$a1" --head aaa1111 2>&1 | grep -c 'ready: no audit of the images on acme/front#14 is recorded: the screenshots agent audits each one, and the audit is recorded with `audit <record> 1 --head <sha> --images <n>`')"
-srec audit "$A" "$a1" --head aaa1111 --images 1 >/dev/null
-check "audit records the head, the images and no defect" "aaa1111|1|0" \
-  "$(jq -r --argjson i "$a1" 'select(.id==$i)|[.audit.head,.audit.images,(.audit.defects|length)]|join("|")' "$A")"
-check "an audit is not a round" "0" "$(jq -r --argjson i "$a1" 'select(.id==$i)|.rounds' "$A")"
-check_status "ready refuses an audit that covered fewer images than the description carries" 1 srec ready "$A" "$a1" --head aaa1111
-check "and names both counts" "1" \
-  "$(srec ready "$A" "$a1" --head aaa1111 2>&1 | grep -c 'ready: the audit covers 1 image(s), the description of acme/front#14 carries 2: audit every image')"
-srec audit "$A" "$a1" --head aaa1111 --images 2 --defect "map button: icon off-centre, style unlike its neighbours" --defect "after: stray text in the search field" >/dev/null
-check "a defect is recorded per --defect" "2" "$(jq -r --argjson i "$a1" 'select(.id==$i)|.audit.defects|length' "$A")"
-check_status "ready refuses an audit that recorded a defect" 1 srec ready "$A" "$a1" --head aaa1111
-check "and names every defect" "1" \
-  "$(srec ready "$A" "$a1" --head aaa1111 2>&1 | grep -c 'ready: the audit of acme/front#14 recorded 2 defect(s): map button: icon off-centre, style unlike its neighbours; after: stray text in the search field. Fix each one, retake the capture, and audit again: not ready')"
-srec audit "$A" "$a1" --head aaa1111 --images 2 >/dev/null
-check "a new audit replaces the last, defects included" "aaa1111|2|0" \
-  "$(jq -r --argjson i "$a1" 'select(.id==$i)|[.audit.head,.audit.images,(.audit.defects|length)]|join("|")' "$A")"
-check_status "ready passes a clean audit of every image at the reviewed head" 0 srec ready "$A" "$a1" --head aaa1111
-check "and says the images were audited clean" "1" \
-  "$(srec ready "$A" "$a1" --head aaa1111 2>/dev/null | grep -c '^ready: row 1: 2 screenshot(s) on acme/front#14, audited clean at aaa1111')"
-srec audit "$A" "$a1" --head aaa1111 --images 3 >/dev/null
-check_status "an audit that opened more images than the description carries passes" 0 srec ready "$A" "$a1" --head aaa1111
-srec fixed "$A" "$a1" --head bbb2222 >/dev/null
-check_status "an audit at the reviewed head still passes at the fixed head" 0 srec ready "$A" "$a1" --head bbb2222
-srec audit "$A" "$a1" --head bbb2222 --images 2 >/dev/null
-check_status "an audit at the fixed head passes there" 0 srec ready "$A" "$a1" --head bbb2222
-check_status "an audit at the fixed head passes at the reviewed head too" 0 srec ready "$A" "$a1" --head aaa1111
-srec audit "$A" "$a1" --head bbb2222abcdef --images 2 >/dev/null
-check_status "an audit head spelled in full accepts the short head" 0 srec ready "$A" "$a1" --head bbb2222
-srec review "$A" "$a1" --head ccc3333 --norms tool >/dev/null
-check "a new review round keeps the audit" "bbb2222abcdef|2" \
-  "$(jq -r --argjson i "$a1" 'select(.id==$i)|[.audit.head,.audit.images]|join("|")' "$A")"
-check_status "ready refuses an audit at a head it does not accept" 1 srec ready "$A" "$a1" --head ccc3333
-check "and names both heads" "1" \
-  "$(srec ready "$A" "$a1" --head ccc3333 2>&1 | grep -c 'ready: the images on acme/front#14 were audited at bbb2222abcdef, head is ccc3333: audit them again at the head in front of you')"
-srec audit "$A" "$a1" --head ccc3333 --images 2 >/dev/null
-check_status "an audit at the new head passes" 0 srec ready "$A" "$a1" --head ccc3333
-a2=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "audit, no review")
-srec surface "$A" "$a2" --ui acme/front#14 >/dev/null
-check_status "a row with no review does not let a --ui row with no audit by" 1 srec ready "$A" "$a2" --head ddd4444
-srec audit "$A" "$a2" --head eee5555 --images 2 >/dev/null
-check_status "with no review, an audit at another head is refused" 1 srec ready "$A" "$a2" --head ddd4444
-srec audit "$A" "$a2" --head ddd4444 --images 2 --defect "reset button on its own row" >/dev/null
-check_status "with no review, a defect is still refused" 1 srec ready "$A" "$a2" --head ddd4444
-srec audit "$A" "$a2" --head ddd4444 --images 2 >/dev/null
-check_status "with no review, a clean audit at the head in front passes: the review is the gate's" 0 srec ready "$A" "$a2" --head ddd4444
-a3=$(srec open "$A" --done 'it is over' --class behaviour-phase --tier standard --label "minor")
-srec review "$A" "$a3" --head aaa1111 --norms tool >/dev/null
-srec surface "$A" "$a3" --minor "a label wording" >/dev/null
-check_status "a --minor row needs no audit" 0 srec ready "$A" "$a3" --head aaa1111
-srec surface "$A" "$a3" --none >/dev/null
-check_status "a --none row needs no audit" 0 srec ready "$A" "$a3" --head aaa1111
-srec audit "$A" "$a3" --head aaa1111 --images 1 --defect "an unrelated defect" >/dev/null
-check_status "a --none row is not held to an audit's defect" 0 srec ready "$A" "$a3" --head aaa1111
-check_status "audit without --head is an error" 1 bash "$REC" audit "$A" "$a1" --images 2
-# Code is not an image. An `<img ...>` written as inline code, or inside a fenced block, is
-# text to Markdown, and counting it made `ready` refuse an audit that had covered every
-# image the description renders. An image outside code still counts, markdown or HTML.
-IMGS4=$'![a](https://github.com/user-attachments/assets/a)\n![b](https://github.com/user-attachments/assets/b)\n![c](https://github.com/user-attachments/assets/c)\n![d](https://github.com/user-attachments/assets/d)\n'
-printf 'The attack `<img src=x onerror="alert(1)">` is escaped.\n\n%s' "$IMGS4" > "$SURFACE_BODIES/15"
-printf 'Four images.\n\n%s\n```html\n<img src=x onerror="alert(1)">\n![fake](https://example.test/fake.png)\n```\n\n~~~\n<img width="1">\n~~~\n' "$IMGS4" > "$SURFACE_BODIES/16"
-printf 'One image.\n\n![a](https://github.com/user-attachments/assets/a)\n\nA span ``with a ` and <img src=x>`` and `<img src=y>`, then <img src="z" /> for real.\n' > "$SURFACE_BODIES/17"
-printf 'One image.\n\n![a](https://github.com/user-attachments/assets/a)\n\nAn unclosed ` backtick and <img src="z" /> for real.\n\n```\n<img src=never-closed>\n' > "$SURFACE_BODIES/18"
-C="$WORK/code.jsonl"
-c1=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "inline code")
-srec surface "$C" "$c1" --ui acme/front#15 >/dev/null
-srec review "$C" "$c1" --head aaa1111 --norms tool >/dev/null
-srec audit "$C" "$c1" --head aaa1111 --images 4 >/dev/null
-check_status "an <img> in inline code is not counted: four images, audited four, ready" 0 srec ready "$C" "$c1" --head aaa1111
-check "and the ready line counts four" "1" \
-  "$(srec ready "$C" "$c1" --head aaa1111 2>/dev/null | grep -c '4 screenshot(s) on acme/front#15')"
-srec surface "$C" "$c1" --ui acme/front#16 >/dev/null
-check_status "an <img> and an image inside fenced blocks are not counted" 0 srec ready "$C" "$c1" --head aaa1111
-check "and the ready line counts four there too" "1" \
-  "$(srec ready "$C" "$c1" --head aaa1111 2>/dev/null | grep -c '4 screenshot(s) on acme/front#16')"
-srec surface "$C" "$c1" --ui acme/front#17 >/dev/null
-srec audit "$C" "$c1" --head aaa1111 --images 1 >/dev/null
-check_status "an <img> outside code still counts after code spans are skipped" 1 srec ready "$C" "$c1" --head aaa1111
-check "and the count is two" "1" \
-  "$(srec ready "$C" "$c1" --head aaa1111 2>&1 | grep -c 'ready: the audit covers 1 image(s), the description of acme/front#17 carries 2: audit every image')"
-srec surface "$C" "$c1" --ui acme/front#18 >/dev/null
-check "an unclosed backtick is literal and an unclosed fence runs to the end" "1" \
-  "$(srec ready "$C" "$c1" --head aaa1111 2>&1 | grep -c 'ready: the audit covers 1 image(s), the description of acme/front#18 carries 2: audit every image')"
-# An escaped backtick opens no code span: the <img it escapes is an image, and it counts.
-printf 'The escaped \\`<img src=x>\\` renders as an image.\n' > "$SURFACE_BODIES/19"
-e1=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "escaped backtick")
-srec surface "$C" "$e1" --ui acme/front#19 >/dev/null
-srec review "$C" "$e1" --head aaa1111 --norms tool >/dev/null
-srec audit "$C" "$e1" --head aaa1111 --images 1 >/dev/null
-check_status "an escaped backtick opens no span: its <img is an image, audited" 0 srec ready "$C" "$e1" --head aaa1111
-check "and the ready line counts one" "1" \
-  "$(srec ready "$C" "$e1" --head aaa1111 2>/dev/null | grep -c '1 screenshot(s) on acme/front#19')"
-# A fence closes only on a run at least as long as its opener: a 3-backtick line does not
-# close a 4-backtick fence, and the <img inside it stays code.
-printf '````\n```\n<img src=inside>\n````\n<img src=after>\n\n```\n<img src=in2>\n```\n' > "$SURFACE_BODIES/21"
-e3=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "fence closes on its own length")
-srec surface "$C" "$e3" --ui acme/front#21 >/dev/null
-srec review "$C" "$e3" --head aaa1111 --norms tool >/dev/null
-srec audit "$C" "$e3" --head aaa1111 --images 1 >/dev/null
-check_status "a 3-backtick line does not close a 4-backtick fence: the <img inside is code" 0 srec ready "$C" "$e3" --head aaa1111
-check "and the ready line counts one there" "1" \
-  "$(srec ready "$C" "$e3" --head aaa1111 2>/dev/null | grep -c '1 screenshot(s) on acme/front#21')"
-# A span closes only on a run of its own length: a longer run after a single backtick is text.
-printf 'A single `<img src=x>`` is text.\nTwo ``a ` <img src=z>`` is code.\n' > "$SURFACE_BODIES/20"
-e2=$(srec open "$C" --done 'it is over' --class behaviour-phase --tier standard --label "span closes on its own length")
-srec surface "$C" "$e2" --ui acme/front#20 >/dev/null
-srec review "$C" "$e2" --head aaa1111 --norms tool >/dev/null
-srec audit "$C" "$e2" --head aaa1111 --images 1 >/dev/null
-check_status "a span closes only on a run of its own length: one <img outside code" 0 srec ready "$C" "$e2" --head aaa1111
-check "and the ready line counts one there" "1" \
-  "$(srec ready "$C" "$e2" --head aaa1111 2>/dev/null | grep -c '1 screenshot(s) on acme/front#20')"
-check_status "audit with a head too short to identify a commit is an error" 1 bash "$REC" audit "$A" "$a1" --head abc123 --images 2
-check_status "audit without --images is an error" 1 bash "$REC" audit "$A" "$a1" --head aaa1111
-check_status "audit with --images 0 is an error" 1 bash "$REC" audit "$A" "$a1" --head aaa1111 --images 0
-check_status "audit with --images not a number is an error" 1 bash "$REC" audit "$A" "$a1" --head aaa1111 --images two
-check_status "audit with an empty --defect is an error" 1 bash "$REC" audit "$A" "$a1" --head aaa1111 --images 2 --defect ""
-check_status "audit on an unknown row is an error" 1 bash "$REC" audit "$A" 99 --head aaa1111 --images 2
-check_status "audit on an unknown option is an error" 1 bash "$REC" audit "$A" "$a1" --head aaa1111 --images 2 --clean
-check "a refused audit leaves the last one in place" "ccc3333|2|0" \
-  "$(jq -r --argjson i "$a1" 'select(.id==$i)|[.audit.head,.audit.images,(.audit.defects|length)]|join("|")' "$A")"
-# The E2E line left `ready` (method-drift §11.3, O21 and the E2E branch of O18): the github
-# gate reads the E2E record, and the operator no longer validates each pull request without one.
-E="$WORK/e2e/dispatch.jsonl"; mkdir -p "$WORK/e2e"
-bash "$REC" goals "$E" init --spec none >/dev/null
-e1=$(bash "$REC" open "$E" --done 'it is over' --class behaviour-phase --tier standard --label "e2e")
-bash "$REC" surface "$E" "$e1" --none >/dev/null
-bash "$REC" review "$E" "$e1" --head aaa1111 --norms tool >/dev/null
-check_status "ready passes a reviewed row with no E2E line and no waiver" 0 bash "$REC" ready "$E" "$e1" --head aaa1111
-check "and writes no E2E field on the row" "null" "$(jq -r --argjson i "$e1" 'select(.id==$i)|.e2e' "$E")"
-check_status "the E2E options are gone" 1 bash "$REC" ready "$E" "$e1" --head aaa1111 --e2e-waiver "ok 2026-10-13"
-check_status "and so is the session exemption" 1 bash "$REC" exempt "$E" --e2e "no E2E - 2026-10-13"
+check_status "the steps nothing read are gone: surface, audit, ready" 1 bash "$REC" ready "$G" "$g1" --head aaa1111
+
 # The E2E rule in prose, where every brief, phase brief, review and review brief reads it: a
 # backend test against a container, a frontend Playwright test committed, the `E2E: none —
 # <reason>` line, silence a finding, nothing in the pull request's description.
@@ -17040,7 +16807,7 @@ check "the lens agent is named lens" "1" "$(grep -cx 'name: lens' "$LENS" 2>/dev
 # The orchestrator's audit of a pull request's screenshots runs in a dedicated read-only agent:
 # twenty captures opened by the orchestrator itself stayed in its context until its succession,
 # opened by a disposable agent they cost it the agent's text lines. The agent audits each image
-# against the checklist and never counts; the record's refusals are unchanged.
+# against the checklist and never counts.
 SHOTS="$ROOT/agents/screenshots.md"
 check "the screenshots agent exists, is named screenshots and names no model" "yes|1|0" \
   "$([ -f "$SHOTS" ] && echo yes || echo no)|$(grep -cx 'name: screenshots' "$SHOTS" 2>/dev/null)|$(grep -c '^model:' "$SHOTS" 2>/dev/null)"
@@ -17059,27 +16826,6 @@ check "both manifests carry the plugin's version" "yes|2" \
   "$(printf '%s' "$PLUGIN_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' && echo yes)|$(grep -cF "\"version\": \"$PLUGIN_VERSION\"" "$ROOT/.claude-plugin/marketplace.json")"
 
 
-LR="$WORK/label-ready/dispatch.jsonl"; mkdir -p "$WORK/label-ready"
-bash "$REC" goals "$LR" init --spec none >/dev/null
-export SURFACE_BODIES="$WORK/surface-bodies"
-# The `Ready` label is the github ready gate's: `ready` prints no command for it, on a row that
-# names its pull request, on one that names none, or on one the review and its correction read.
-lr1=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "ui")
-srec review "$LR" "$lr1" --head aaa1111 --norms tool >/dev/null
-srec surface "$LR" "$lr1" --ui acme/front#12 >/dev/null
-srec audit "$LR" "$lr1" --head aaa1111 --images 1 >/dev/null
-lr2=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
-srec review "$LR" "$lr2" --head bbb2222 --norms tool >/dev/null
-srec surface "$LR" "$lr2" --none >/dev/null
-lr3=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
-srec review "$LR" "$lr3" --head ddd4444 --norms tool >/dev/null
-srec fixed "$LR" "$lr3" --head eee5555 >/dev/null
-srec surface "$LR" "$lr3" --none >/dev/null
-lr4=$(srec open "$LR" --done 'it is over' --class behaviour-phase --tier standard --label "none")
-srec surface "$LR" "$lr4" --none >/dev/null
-check "ready prints no label command, whatever the row" "0|0|0|0|0" \
-  "$(srec ready "$LR" "$lr1" --head aaa1111 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr2" --head bbb2222 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr3" --head eee5555 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr4" --head fff6666 2>&1 | grep -c 'pr-readiness')|$(srec ready "$LR" "$lr2" --head ccc3333 2>&1 | grep -c 'pr-readiness')"
-unset SURFACE_BODIES
 check "dispatch-record.sh makes no label call itself" "0" "$(grep -c 'labels-ensure\|gh pr edit\|--add-label' "$REC")"
 
 
