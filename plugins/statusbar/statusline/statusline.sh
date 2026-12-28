@@ -119,6 +119,15 @@ usage_color() {
   fi
 }
 
+# Level colour of a quota's percentage: green until it is worth a look, at 75, orange until it is
+# nearly spent, red from 95. A quota is there to be used: half of it gone is no warning.
+quota_color() {
+  if   [ "$1" -lt 75 ]; then printf '%s' "$GREEN"
+  elif [ "$1" -lt 95 ]; then printf '%s' "$ORANGE"
+  else printf '%s' "$RED"
+  fi
+}
+
 # Ten-block bar, rounded to nearest.
 make_bar() {
   local p=$1 filled i=0 bar=""
@@ -178,15 +187,14 @@ window_text() {
     [ -n "$reset" ] && tail=" → ${reset}"
   fi
 
-  color=$(usage_color "$pct")
-  [ -n "$color" ] && end=$RESET
-  [ "$pct" -ge 80 ] && mark="⚠ "
+  color=$(quota_color "$pct"); end=$RESET
+  [ "$pct" -ge 95 ] && mark="⚠ "
   printf '%s%s%s: %s%%%s%s%s' "$color" "$mark" "$label" "$pct" "$bar" "$tail" "$end"
 }
 
 # The pace of one quota window: "<label>|<reset>|<kind>" when, at the pace of the window so far, its
 # quota is exhausted before it resets, nothing otherwise. The kind is « mild » when what is missing
-# at the reset (the projected use minus 100, in % of the window) is under 5, « short » from 5 on. The window's length is its own (5 hours,
+# at the reset (the projected use minus 100, in % of the window) is under 50, « short » from 50 on. The window's length is its own (5 hours,
 # 7 days), its start the reset minus that length; the pace is read once a tenth of the window has
 # gone, because the first minutes of a window say nothing. Only the percentage and the reset the
 # host sends are read. $1 label, $2 percentage, $3 reset epoch, $4 window seconds,
@@ -200,8 +208,8 @@ window_pace() {
   [ $(( elapsed * 10 )) -ge "$span" ] || return 1
   # pct / elapsed * span >= 100, in integers.
   [ $(( pct * span )) -ge $(( 100 * elapsed )) ] || return 1
-  # The projected use is pct * span / elapsed: under 105 is under 5 % of the window missing.
-  kind=short; [ $(( pct * span )) -lt $(( 105 * elapsed )) ] && kind=mild
+  # The projected use is pct * span / elapsed: under 150, a third of the window at most is without quota.
+  kind=short; [ $(( pct * span )) -lt $(( 150 * elapsed )) ] && kind=mild
   if [ "$5" = "date" ]; then printf '%s|%s|%s' "$1" "$(fmt_date "$epoch")" "$kind"
   else printf '%s|%s|%s' "$1" "$(fmt_time "$epoch")" "$kind"
   fi
@@ -570,7 +578,7 @@ reload_due && line1=$(join_sep "$line1" "${YELLOW}⟳ /reload-plugins${RESET}")
 
 # Line 3, only while it is true: at the pace so far a quota window is used up before it resets.
 # Computed from the rate_limits above, nothing else; the 5-hour window is named first. Red when the
-# window falls 5 % or more short of its reset, orange and informative below that.
+# window would be used one and a half times over, orange and informative below that.
 if [ "$show_usage" = "1" ]; then
   pace=$(window_pace "5h" "$h5_pct" "$h5_reset" 18000 time)
   # The 7-day window is read when the 5-hour one says nothing or only the mild line: a calm line
@@ -582,7 +590,7 @@ if [ "$show_usage" = "1" ]; then
   if [ -n "$pace" ]; then
     IFS='|' read -r pace_label pace_reset pace_kind <<<"$pace"
     if [ "$pace_kind" = "mild" ]; then
-      line3="${ORANGE}at this pace the ${pace_label} window ends just before its reset (at ${pace_reset})${RESET}"
+      line3="${ORANGE}at this pace the ${pace_label} window ends before its reset (at ${pace_reset})${RESET}"
     else
       line3="${RED}⚠ at this rate the ${pace_label} window is exhausted before its reset (at ${pace_reset})${RESET}"
     fi
