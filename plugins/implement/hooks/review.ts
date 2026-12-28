@@ -23,9 +23,11 @@ export function reviewerPrompt(branch: string): string {
     'Load the method:lifecycle skill. From a clean checkout at the pull request\'s head, launch one read-only',
     `orchestrator:lens reader per lens the diff calls for (${REVIEWER_LENSES.join(', ')} if relevant) over`,
     'origin/<base>...HEAD, each described `lens <lens, as written here> <owner/name>#<pr> <base>..<head, 12 characters>`.',
-    'Then record the verdict at that head with mcp__orchestrator__review: pass when no critical or important finding',
-    'stands, else fail, and its detail in one line. End with the method\'s report: the findings by severity, the record',
-    'line, the status line.',
+    'Keep a finding only when a behaviour is wrong, data or a secret is at risk, a test is weakened, an owed screenshot is',
+    'missing, or the defect a fix answers has no test that falls without it; drop the rest, correct code with no test included.',
+    'Then record the verdict at that head with mcp__orchestrator__review: pass when no finding is kept, else fail, and its',
+    'detail in one line. End with the method\'s report: the findings, the record line, the status line, and after a fail',
+    '« its correction needs green CI alone, no second review ».',
   ].join(' ')
 }
 

@@ -289,6 +289,9 @@ describe('the reviewer', () => {
     expect(reviewerTitle('a-very-long-codename-for-a-feature')).toBe('Review: a-very-long-codename-for-')
     expect(reviewerPrompt('feat/demo')).toContain('branch feat/demo')
     expect(reviewerPrompt('feat/demo')).toContain('you change no code')
+    // His rulings: a finding is a defect (2026-12-28), and a correction is not read again (2026-12-26).
+    expect(reviewerPrompt('feat/demo')).toContain('correct code with no test included')
+    expect(reviewerPrompt('feat/demo')).toContain('no second review')
   })
   test('its prompt is the one review instrument: lens readers, the verdict through the orchestrator\'s review tool, never pr-review\'s loop', () => {
     const prompt = reviewerPrompt('feat/demo')

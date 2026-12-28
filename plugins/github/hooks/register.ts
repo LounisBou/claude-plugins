@@ -1226,10 +1226,10 @@ async function exceptedOf($: Mod, gate: Gate, path: string): Promise<string[] | 
 // Whether the exemption stands for the review of a pull request with no check plan, its exception list read only once
 // every other rule holds. A base another pull request heads holds a list nobody reviewed: none is read there.
 async function reviewCoverOf($: Mod, gate: Gate, exemption: Exemption, files: PrFile[] | undefined): Promise<ReviewCover> {
-  const cover = coversReview(exemption, gate.labels, files, gate.title)
+  const cover = coversReview(exemption, gate.labels, files)
   if (cover.excused || !cover.list || exemption.except_file === undefined) return cover
   if (gate.stacked === true) return { excused: false, why: 'it is stacked on ' + (gate.base || 'another pull request') + ', whose exception list no review read' }
-  return coversReview(exemption, gate.labels, files, gate.title, await exceptedOf($, gate, exemption.except_file))
+  return coversReview(exemption, gate.labels, files, await exceptedOf($, gate, exemption.except_file))
 }
 
 /*
@@ -3160,7 +3160,7 @@ async function setExemption($: Mod, e: ToolInput, detail: string): Promise<Answe
   if (lane) {
     // Every rule holds for the lane, where one is enough for the E2E exemption, which this call leaves as it is.
     return {
-      result: 'github: ' + repo + ' exempt from the review and E2E for its pull requests ' + rules.join(' and ') + ', a title that opens a feature aside'
+      result: 'github: ' + repo + ' exempt from the review and E2E for its pull requests ' + rules.join(' and ')
         + (list === undefined ? '' : ', and the files ' + list + ' names on the base branch') + (until === undefined ? '' : '; until ' + until)
         + ', on his answer to ' + String(question) + '; its E2E exemption is as it was',
     }

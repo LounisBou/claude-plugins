@@ -239,7 +239,7 @@ Not producers: `start-review`, `process-comments`, a human `APPROVED`.
   from E2E, all or those carrying one of `labels` or whose files all match `paths` (globs). `exempt: false` revokes it,
   `until` (ISO UTC to the second) ends it. File `<data dir>/e2e-exempt/<owner>/<name>.json`; unparsed: none.
 - **Review exemption.** With `review: true`, `question` (an `ask` id he answered), `except_file?`: a file apart
-  (`review-exempt/`), set and revoked alone. Review and E2E where every rule holds, with no plan, no `feat` title,
+  (`review-exempt/`), set and revoked alone. Review and E2E where every rule holds, with no plan,
   no file in `except_file` (globs on the base branch; unread or empty: none).
 
 ### Light CI
