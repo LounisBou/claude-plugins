@@ -255,7 +255,7 @@ His lane with no review is an object apart: the same call with `review: true` wr
 (`review-exempt/`, beside `e2e-exempt/`) and leaves the E2E exemption as it is, so each keeps its own scope;
 `{exempt: false, review: true}` revokes the lane alone, `{exempt: false}` the E2E exemption alone. The lane stands for
 the review and the E2E of a narrower set: a pull request with no check plan that every rule given holds for (its files
-all in `paths`, one of `labels` carried; one rule at least is required), whose title opens no feature, and none of
+all in `paths`, one of `labels` carried; one rule at least is required), whatever its title, and none of
 whose files matches a glob of `except_file`. That file is the repository's own list of what keeps its review inside
 the scope (one glob a line, `#` for a comment), read on the pull request's base branch and never at its head; unread,
 absent or empty, it excuses no review, and none is read for a stacked pull request. Green CI is then all such a pull

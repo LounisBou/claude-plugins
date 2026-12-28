@@ -9,7 +9,6 @@
 // register.ts reads GitHub and the files, and answers the calls.
 
 import { RECORD_VERSION } from '../core/pr-record.ts'
-import { LIGHT_EXCEPT } from '../core/readiness.ts'
 
 // One file of pr-files, as far as the rule reads it.
 export type PrFile = { filename: string; previous_filename?: string; patch?: string }
@@ -236,11 +235,11 @@ const OUTSIDE_NAMED = 3
 /**
  * Whether an exemption that excuses the review (`review`) covers a pull request: every rule it gives holds, where one
  * is enough for E2E (`covers`). Its files (read, and not none) all match its paths, a moved file's old path too; none
- * of them matches a glob of its exception list (`excepted`: read, and not empty); it carries one of its labels; its
- * title opens no feature. One with neither paths nor labels covers none. The first rule that fails is the reason.
+ * of them matches a glob of its exception list (`excepted`: read, and not empty); it carries one of its labels,
+ * whatever its title (his exemption of 2026-12-25 names no kind of change). One with neither paths nor labels covers none. The first rule that fails is the reason.
  */
 export function coversReview(
-  exemption: Exemption, labels: readonly string[], files: readonly PrFile[] | undefined, title: string | undefined, excepted?: readonly string[],
+  exemption: Exemption, labels: readonly string[], files: readonly PrFile[] | undefined, excepted?: readonly string[],
 ): ReviewCover {
   if (!exemption.exempt || !exemption.review) return { excused: false }
   if (exemption.paths.length === 0 && exemption.labels.length === 0) return { excused: false, why: 'it names neither paths nor labels' }
@@ -257,8 +256,6 @@ export function coversReview(
   if (exemption.labels.length > 0 && !exemption.labels.some((label) => carried.has(label.toLowerCase()))) {
     return { excused: false, why: 'it carries none of its labels (' + exemption.labels.join(', ') + ')' }
   }
-  if (title === undefined) return { excused: false }
-  if (LIGHT_EXCEPT.test(title)) return { excused: false, why: 'its title opens a feature' }
   if (list !== undefined && (excepted ?? []).length === 0) return { excused: false, why: 'its exception list ' + list + ' cannot be read on its base branch, or is empty', list: true }
   return { excused: true }
 }

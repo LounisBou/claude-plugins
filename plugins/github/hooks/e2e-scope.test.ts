@@ -180,35 +180,32 @@ test('the review is excused only where every rule given holds, and the first tha
   const lane: Exemption = { ...LANE, labels: ['screen-lane'], except_file: '.github/lane-except.txt' }
   const inside = [{ filename: 'webui/a.vue' }, { filename: 'webui/src/b.ts' }]
   const list = ['webui/src/rm/**']
-  expect(coversReview(lane, ['Screen-Lane'], inside, 'fix: a screen', list)).toEqual({ excused: true })
+  expect(coversReview(lane, ['Screen-Lane'], inside, list)).toEqual({ excused: true })
   // E2E alone, a revocation, or no scope: none.
-  expect(coversReview({ ...EXEMPTION, paths: ['webui/'] }, [], inside, 'fix: x')).toEqual({ excused: false })
-  expect(coversReview({ ...lane, exempt: false }, ['screen-lane'], inside, 'fix: x', list)).toEqual({ excused: false })
-  expect(coversReview({ ...EXEMPTION, review: true }, [], inside, 'fix: x')).toEqual({ excused: false, why: 'it names neither paths nor labels' })
+  expect(coversReview({ ...EXEMPTION, paths: ['webui/'] }, [], inside)).toEqual({ excused: false })
+  expect(coversReview({ ...lane, exempt: false }, ['screen-lane'], inside, list)).toEqual({ excused: false })
+  expect(coversReview({ ...EXEMPTION, review: true }, [], inside)).toEqual({ excused: false, why: 'it names neither paths nor labels' })
   // Files outside its paths, three named at most; a moved file's old path counts.
   const outside = [...inside, { filename: 'a' }, { filename: 'webui/c.vue', previous_filename: 'b' }, { filename: 'c' }, { filename: 'd' }]
-  expect(coversReview(lane, ['screen-lane'], outside, 'fix: x', list)).toEqual({ excused: false, why: 'outside its paths, a, b, c and 1 more' })
+  expect(coversReview(lane, ['screen-lane'], outside, list)).toEqual({ excused: false, why: 'outside its paths, a, b, c and 1 more' })
   // A file its exception list names, an old path too.
-  expect(coversReview(lane, ['screen-lane'], [...inside, { filename: 'webui/src/rm/x.ts' }], 'fix: x', list))
+  expect(coversReview(lane, ['screen-lane'], [...inside, { filename: 'webui/src/rm/x.ts' }], list))
     .toEqual({ excused: false, why: 'webui/src/rm/x.ts is in its exception list .github/lane-except.txt' })
-  expect(coversReview(lane, ['screen-lane'], [{ filename: 'webui/x.ts', previous_filename: 'webui/src/rm/x.ts' }], 'fix: x', list).excused).toBe(false)
+  expect(coversReview(lane, ['screen-lane'], [{ filename: 'webui/x.ts', previous_filename: 'webui/src/rm/x.ts' }], list).excused).toBe(false)
   // None of its labels, where one is enough for E2E.
-  expect(coversReview(lane, ['Not Ready'], inside, 'fix: x', list)).toEqual({ excused: false, why: 'it carries none of its labels (screen-lane)' })
+  expect(coversReview(lane, ['Not Ready'], inside, list)).toEqual({ excused: false, why: 'it carries none of its labels (screen-lane)' })
   expect(covers(lane, ['Not Ready'], inside)).toBe(true)
-  // A title that opens a feature; one unread excuses nothing and names nothing.
-  expect(coversReview(lane, ['screen-lane'], inside, 'feat(webui): a screen', list)).toEqual({ excused: false, why: 'its title opens a feature' })
-  expect(coversReview(lane, ['screen-lane'], inside, undefined, list)).toEqual({ excused: false })
   // Its exception list unread or empty, said last: every other rule holds.
   const unread = { excused: false, why: 'its exception list .github/lane-except.txt cannot be read on its base branch, or is empty', list: true }
-  expect(coversReview(lane, ['screen-lane'], inside, 'fix: x')).toEqual(unread)
-  expect(coversReview(lane, ['screen-lane'], inside, 'fix: x', [])).toEqual(unread)
-  expect(coversReview(lane, ['Not Ready'], inside, 'fix: x')).not.toHaveProperty('list')
+  expect(coversReview(lane, ['screen-lane'], inside)).toEqual(unread)
+  expect(coversReview(lane, ['screen-lane'], inside, [])).toEqual(unread)
+  expect(coversReview(lane, ['Not Ready'], inside)).not.toHaveProperty('list')
   // Files unread or none: nothing excused, nothing named.
-  expect(coversReview(lane, ['screen-lane'], undefined, 'fix: x', list)).toEqual({ excused: false })
-  expect(coversReview(lane, ['screen-lane'], [], 'fix: x', list)).toEqual({ excused: false })
+  expect(coversReview(lane, ['screen-lane'], undefined, list)).toEqual({ excused: false })
+  expect(coversReview(lane, ['screen-lane'], [], list)).toEqual({ excused: false })
   // Labels alone need no file; paths alone no label.
-  expect(coversReview({ ...LANE, paths: [], labels: ['screen-lane'] }, ['screen-lane'], undefined, 'fix: x')).toEqual({ excused: true })
-  expect(coversReview(LANE, [], inside, 'fix: x')).toEqual({ excused: true })
+  expect(coversReview({ ...LANE, paths: [], labels: ['screen-lane'] }, ['screen-lane'], undefined)).toEqual({ excused: true })
+  expect(coversReview(LANE, [], inside)).toEqual({ excused: true })
 })
 
 test('the line of a review the exemption does not stand for says why, and is told from the others', () => {

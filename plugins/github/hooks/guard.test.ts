@@ -3495,9 +3495,10 @@ test('without one of its labels the review is owed, the label named, and the exc
   expect(listReads(seen)).toEqual([])
 })
 
-test('a title that opens a feature owes its review', async ($, on) => {
-  const seen = await world($, on, { ...SCREEN, title: 'feat(webui): a new screen', records: NORMS, lane: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED, autoMerge: ['acme/thing'] })
-  expect(await uncovered($, seen)).toContain(UNCOVERED + 'its title opens a feature')
+test('a title that opens a feature is covered like any other', async ($, on) => {
+  const seen = await world($, on, { ...SCREEN, title: 'feat(webui): a new screen', lane: BOUND, files: INSIDE, labels: LANE_LABELS, fileAtRef: EXCEPTED })
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(readinessRuns(seen)).toEqual([['acme/thing', { pr: 12, state: 'ready' }]])
 })
 
 for (const [label, fileAtRef] of [['that cannot be read', null], ['that is empty', '# nothing yet\n'], ['whose read answers no file', undefined]] as const) {
@@ -3554,7 +3555,7 @@ test('the record tool writes the lane with no review to a file of its own, and r
   seen.files[roundFile(QUESTION)] = asked('answered', 'pane')
   const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, LANE_SET))
   expect(set.deny).toBeUndefined()
-  expect(set.result).toBe('github: acme/thing exempt from the review and E2E for its pull requests whose files all match webui/, a title that opens a feature aside,'
+  expect(set.result).toBe('github: acme/thing exempt from the review and E2E for its pull requests whose files all match webui/,'
     + ' on his answer to q-his-1; its E2E exemption is as it was')
   expect(laneOf(seen)).toMatchObject({ v: 1, repo: 'acme/thing', exempt: true, paths: ['webui/'], labels: [], review: true, question: QUESTION, detail: HIS_EXEMPTION })
   expect(seen.files[EXEMPTION]).toBeUndefined()
@@ -3607,7 +3608,7 @@ test('the record tool writes the exception list of a lane with no review, and re
   expect(seen.files[LANE_FILE]).toBeUndefined()
   seen.files[roundFile(QUESTION, true)] = asked('answered', 'tab')
   const set = await $.tool.call(exemptCall(true, HIS_EXEMPTION, { ...LANE_SET, labels: ['screen-lane'], except_file: '.github/lane-except.txt' }))
-  expect(set.result).toBe('github: acme/thing exempt from the review and E2E for its pull requests carrying screen-lane and whose files all match webui/, a title that opens a feature aside,'
+  expect(set.result).toBe('github: acme/thing exempt from the review and E2E for its pull requests carrying screen-lane and whose files all match webui/,'
     + ' and the files .github/lane-except.txt names on the base branch, on his answer to q-his-1; its E2E exemption is as it was')
   expect(laneOf(seen)).toMatchObject({ exempt: true, review: true, except_file: '.github/lane-except.txt', paths: ['webui/'], labels: ['screen-lane'] })
   expect(seen.files[EXEMPTION]).toBeUndefined()
