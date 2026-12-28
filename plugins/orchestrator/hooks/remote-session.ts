@@ -26,8 +26,8 @@ export type RemoteSession = {
   tmux: string | null
 } & SessionAsks
 
-/** What a session waits on the operator for, each absent when it waits on nothing: the fields its row has on its own machine. */
-export type SessionAsks = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'prose'>
+/** What a session waits on the operator for, each absent when it waits on nothing, and its turn: the fields its row has on its own machine. */
+export type SessionAsks = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since' | 'prose' | 'turn'>
 
 // The head of a line holding a session's store row, followed by the session's id.
 export const SESSION_LINE = '@session '

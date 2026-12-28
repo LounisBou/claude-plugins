@@ -10,6 +10,7 @@ import type { RemoteRow } from '../remote-row.ts'
 import type { RoundEntry } from '../round.ts'
 import { periodStarts } from '../usage.ts'
 import { logLineOf, lockRun, ownerRun } from './fakes.ts'
+import { register as registerTurns } from '../turns.ts'
 import { beatDeck, register as registerBeat, DECK_BEAT_MS } from '../deck-beat.ts'
 import { capture, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun, ProcessRunResult } from '../../core/host.ts'
@@ -443,6 +444,75 @@ test('writeDeck writes deck.json in one rename, with the store, the remote rows 
   expect(deck.orchestrators[0]?.agents.map(a => a.name)).toEqual(['Agent: one'])
   expect(deck.round.open).toBe(1)
   expect([...fx.files.keys()].some(k => k.includes('.tmp-'))).toBe(false)
+})
+
+test('a session carries its turn, the later word of its shown file and of the host\'s record', async () => {
+  const at = (minute: number) => `2026-10-28T14:0${minute}:00.000Z`
+  const turnOf = async (kept: object | null, status: string, minute: number, sessionId = 's-orch') => {
+    const fx = fake()
+    if (kept) fx.files.set(`${STORE}/shown/s-orch`, JSON.stringify({ turn: kept }))
+    fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId, status, statusUpdatedAt: Date.parse(at(minute)) }))
+    await writeDeck(fx.dollar)
+    return parseDeck(fx.files.get(DECK)!)?.orchestrators[0]?.turn
+  }
+  const kept = { busy: true, since: at(3), asked: { at: at(3), text: 'Fix it' }, said: null }
+  // A process killed in the middle of a turn, then resumed: the record says it rests.
+  expect(await turnOf(kept, 'idle', 5)).toEqual({ ...kept, busy: false, since: at(5) })
+  expect([await turnOf(kept, 'idle', 1), await turnOf(kept, 'busy', 5), await turnOf(kept, 'shell', 5), await turnOf(kept, 'idle', 5, 's-other')]).toEqual([kept, kept, kept, kept])
+  expect(await turnOf(null, 'busy', 5)).toEqual({ busy: true, since: at(5), asked: null, said: null })
+  expect(await turnOf(null, 'shell', 5)).toBeUndefined()
+})
+
+test('a request typed in a turn nothing was kept of leaves the host\'s record say whether the session works', async () => {
+  const typed = async (status: string | null) => {
+    const fx = fake()
+    if (status) fx.files.set(`${HOME}/.claude/sessions/501.json`, JSON.stringify({ sessionId: 's-orch', status, statusUpdatedAt: Date.parse('2026-10-28T14:00:00.000Z') }))
+    await hooksOn(capture<Host<Noun>>(registerTurns), 'prompt.submit').at(-1)!.handler(fx.dollar, { text: 'And also this', origin: { kind: 'composer' } } as never, async () => undefined)
+    await writeDeck(fx.dollar)
+    return parseDeck(fx.files.get(DECK)!)?.orchestrators[0]?.turn
+  }
+  const since = '2026-10-28T14:00:00.000Z'
+  expect(await typed('busy')).toMatchObject({ busy: true, since, asked: { text: 'And also this' } })
+  expect(await typed('idle')).toMatchObject({ busy: false, since })
+  expect(await typed(null)).toBeUndefined()
+})
+
+test('a turn kept holds no prompt: the row an orchestrator left elsewhere is not left again, and a turn already running writes nothing', async () => {
+  const hooks = capture<Host<Noun>>(registerTurns)
+  const fx = fake()
+  const ran: string[] = []
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = (async (argv: readonly string[]) => { ran.push(String(argv[0])); return run(argv) }) as typeof run
+  await hooksOn(hooks, 'prompt.submit').at(-1)!.handler(fx.dollar, { text: 'Fix it', origin: { kind: 'composer' } } as never, async () => undefined)
+  await hooksOn(hooks, 'turn.complete').at(-1)!.handler(fx.dollar, { turnId: 't', answer: 'Done' } as never, async () => undefined)
+  expect(ran).toEqual(['mv', 'mv'])
+  await hooksOn(hooks, 'turn.start').at(-1)!.handler(fx.dollar, { turnId: 'a' } as never, async () => undefined)
+  const started = fx.files.get(`${STORE}/shown/s-orch`)
+  await new Promise(done => setTimeout(done, 5))
+  await hooksOn(hooks, 'turn.start').at(-1)!.handler(fx.dollar, { turnId: 'b' } as never, async () => undefined)
+  expect(fx.renames.filter(path => path.endsWith('/shown/s-orch'))).toHaveLength(3)
+  expect(fx.files.get(`${STORE}/shown/s-orch`)).toBe(started)
+})
+
+test('a session\'s turn is kept from its events: what he asked, whether it works, and what it answered', async () => {
+  const hooks = capture<Host<Noun>>(registerTurns)
+  const fx = fake()
+  const drive = async (event: 'prompt.submit' | 'turn.start' | 'turn.complete', e: object) => {
+    await hooksOn(hooks, event).at(-1)!.handler(fx.dollar, e as never, async () => undefined)
+    return JSON.parse(fx.files.get(`${STORE}/shown/s-orch`) ?? '{}').turn
+  }
+  expect(await drive('prompt.submit', { text: 'Fix the export\u0007', origin: { kind: 'composer' } })).toMatchObject({ busy: false, asked: { text: 'Fix the export' }, said: null })
+  const started = await drive('turn.start', { turnId: 't1' })
+  expect(started).toMatchObject({ busy: true, asked: { text: 'Fix the export' } })
+  // Another session's word, a command typed alone and a subagent's turn change nothing.
+  await drive('prompt.submit', { text: 'Status?', origin: { kind: 'peer' } })
+  await drive('prompt.submit', { text: '/reload-plugins', origin: { kind: 'composer' } })
+  expect(await drive('turn.complete', { turnId: 'x', agentId: 'a', answer: 'Found' })).toEqual(started)
+  // A queued message's turn begins before the end of this one is told: the session still works.
+  await drive('turn.start', { turnId: 't2' })
+  expect(await drive('turn.complete', { turnId: 't1', answer: 'It is fixed.\r\n\r\nThe tests pass.' })).toMatchObject({ busy: true, since: started.since, said: { text: 'It is fixed.\n\nThe tests pass.' } })
+  // He interrupts it: it rests, and its last answer stays.
+  expect(await drive('turn.complete', { turnId: 't2', reason: 'aborted', answer: '' })).toMatchObject({ busy: false, asked: { text: 'Fix the export' }, said: { text: 'It is fixed.\n\nThe tests pass.' } })
 })
 
 test('a beat writes the deck a minute old or missing, and leaves a younger one', async () => {

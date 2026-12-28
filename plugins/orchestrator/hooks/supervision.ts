@@ -63,7 +63,7 @@ import { heldSuccessions, landFlightsOf, standingDown } from './succession-stand
 import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
-import { isDeckUsage, parseDeck } from '../core/deck.ts'
+import { isDeckTurn, isDeckUsage, parseDeck, type DeckTurn } from '../core/deck.ts'
 import { ciGatePath, ROUND_DIR } from '../core/orchestration.ts'
 import { currentRole, currentSessionName, orchForm } from '../core/names.ts'
 import { fieldsOf, messageOf, type Events, type FsEntry, type Host, type On, type SessionSendResult, type Timer, type UiOpenResult } from './host.ts'
@@ -150,11 +150,13 @@ export type SessionRow = {
   prose?: Shown['prose']
   awaits?: Shown['awaits']
   fast?: Shown['fast']
+  turn?: Shown['turn']
 }
 
 // What a session says of itself for the pane, in its own file (`shown/<id>`).
 // `fast`: the operator's « voie rapide » is on (todo.ts showFast); written only when true.
-export type Shown = { prose?: readonly ProseQuestion[]; awaits?: Awaits | null; fast?: true | undefined }
+// `turn`: whether a turn runs, what the operator asked last and what it answered (turns.ts), for the deck.
+export type Shown = { prose?: readonly ProseQuestion[]; awaits?: Awaits | null; fast?: true | undefined; turn?: DeckTurn }
 export type ProseQuestion = { at: string; text: string }
 // `on`: what would wake it, null when nothing says; `until`: its deadline, null when none is announced.
 export type Awaits = { since: string; on: string | null; until: string | null }
@@ -745,13 +747,14 @@ export function parseShown(text: string): Shown {
     return {}
   }
   if (!isRecord(read)) return {}
-  const { prose, awaits, fast } = read
+  const { prose, awaits, fast, turn } = read
   const isProse = (value: unknown): value is ProseQuestion => isRecord(value) && isText(value['at']) && isText(value['text'])
   const isAwaits = (value: unknown): value is Awaits => isRecord(value) && isText(value['since']) && isTextOrNull(value['on']) && isTextOrNull(value['until'])
   return {
     ...(Array.isArray(prose) ? { prose: prose.filter(isProse) } : {}),
     ...(isAwaits(awaits) ? { awaits } : {}),
     ...(fast === true ? { fast } : {}),
+    ...(isDeckTurn(turn) ? { turn } : {}),
   }
 }
 
@@ -761,7 +764,8 @@ async function withShown($: Host<'env' | 'fs'>, id: string, row: SessionRow): Pr
 }
 
 // A write of the session's own shown file, one at a time; `change` answers null to leave it.
-// An orchestrator's row left for a coordinator on another machine carries it (leaveOwnRow), so a change leaves the row again.
+// An orchestrator's row left for a coordinator on another machine carries it (leaveOwnRow), so a change leaves the row again,
+// but one of the turn alone, which that row does not hold.
 export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, id: string, change: (held: Shown) => Shown | null): Promise<void> {
   let changed = false
   await onOwnRow(async () => {
@@ -769,7 +773,7 @@ export async function publishShown($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
     const held = parseShown(String(await $.fs.read(path).catch(() => '')))
     const patch = change(held)
     if (patch) await writeAtomic($, path, JSON.stringify({ ...held, ...patch }) + '\n')
-    changed = patch !== null
+    changed = Object.keys(patch ?? {}).some(key => key !== 'turn')
   })
   if (!changed) return
   const left = await withDeadline(leaveOwnRow($, id), RELAY_BOUND_MS).catch(err => logLine($, 'supervision', `row: ${messageOf(err)}`))
@@ -4704,7 +4708,8 @@ async function withRemoteWorkersRead($: Host<'env' | 'fs'>, rows: readonly Remot
 export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>): Promise<void> {
   const state = await dataDir($)
   const open = await readOpenSessions($)
-  const { local, remote, sessions } = open
+  const { remote, sessions } = open
+  const local = await withHostStates($, open.local)
   const chainDir = `${state}/chains`
   const listed: readonly { name: string; kind: string; mtimeMs?: number }[] = await $.fs.list(chainDir).catch(() => [])
   const chains = []
@@ -4734,6 +4739,23 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   const path = `${state}/${DECK_FILE}`
   if (!deckIsNews(deck, writtenDeck(String(await $.fs.read(path).catch(() => ''))), now)) return
   await writeAtomic($, path, deckText(deck))
+}
+
+// The rows with what the host's own record says of a turn when it is the later word: a turn that began or ended with no
+// event of the module's (a process killed, a session resumed, one started before the module kept its turns).
+async function withHostStates($: Host<'env' | 'fs'>, rows: Record<string, SessionRow>): Promise<Record<string, SessionRow>> {
+  const own = await configDir($)
+  return Object.fromEntries(await Promise.all(Object.entries(rows).map(async ([key, row]): Promise<[string, SessionRow]> => {
+    const record = row.pid ? hostRecordOf(String(await $.fs.read(`${row.config || own}/sessions/${row.pid}.json`).catch(() => ''))) : null
+    const isDated = row.turn !== undefined && Date.parse(row.turn.since) > 0
+    // Only words were kept of it (turns.ts), and nothing says whether it works.
+    if (!record?.status || record.since === undefined || record.sessionId === null || sessionKey(record.sessionId) !== key) return [key, isDated ? row : { ...row, turn: undefined }]
+    if (row.turn && Date.parse(row.turn.since) >= record.since) return [key, row]
+    const busy = record.status === 'busy'
+    // The two say the same turn: the module's own instant is kept, or the deck would change for nothing.
+    if (isDated && row.turn?.busy === busy) return [key, row]
+    return [key, { ...row, turn: { asked: null, said: null, ...row.turn, busy, since: new Date(record.since).toISOString() } }]
+  })))
 }
 
 // The deck a file holds, with the time it was generated, or null when it holds none of this version.

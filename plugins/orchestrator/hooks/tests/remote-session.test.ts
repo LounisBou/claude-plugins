@@ -61,6 +61,13 @@ test('a wait that ended, a file cut mid-write and a question with no date or no 
   expect(cut?.prose?.[0]?.text).toBe(`a ${'b'.repeat(298)}`)
 })
 
+test('its turn comes with it too, its texts cut and cleared, a date that is none dropping them', () => {
+  const over = (turn: unknown) => remoteSessionsOf([lineOf(), `${SHOWN_LINE}s-1 ${JSON.stringify({ turn })}`], 'server')[0]?.turn
+  const turn = { busy: true, since: AT, asked: { at: AT, text: `Fix\u0007${'b'.repeat(400)}` }, said: { at: 'x', text: 'Done' } }
+  expect(over(turn)).toEqual({ busy: true, since: AT, asked: { at: AT, text: `Fix ${'b'.repeat(295)}…` }, said: null })
+  expect([over({ ...turn, since: 'x' }), over({ busy: 1 })]).toEqual([undefined, undefined])
+})
+
 function hostOver(files: Map<string, string>): Host<'clock' | 'env' | 'fs' | 'process'> {
   return {
     env: { get: async (name: string) => (name === 'ORCHESTRATOR_MODULE_DIR' ? '/m' : undefined) },

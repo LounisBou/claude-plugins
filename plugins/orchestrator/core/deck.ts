@@ -17,6 +17,10 @@ export type DeckWait = { kind: Extract<WaitKind, 'operator' | 'done'>; blocks: s
 export type DeckTokens = { input: number; output: number; cache_read: number; cache_write: number }
 export type DeckPeriod = { from: string; tokens: DeckTokens; cost_usd: number | null }   // from: the period's start, ISO UTC
 export type DeckUsage = { day: DeckPeriod; week: DeckPeriod; at: string }                // at: when the sums were read, ISO UTC
+// A text said in a session, cut, on one line for his request and with its paragraphs for its answer.
+export type DeckWords = { at: string; text: string }
+// Whether a turn of the session runs, since when it does or rests; the last thing the operator asked it, and its last answer.
+export type DeckTurn = { busy: boolean; since: string; asked: DeckWords | null; said: DeckWords | null }
 export type DeckSession = {
   key: string                   // the store key, stable for the session's life
   name: string
@@ -27,6 +31,7 @@ export type DeckSession = {
   waiting: DeckWait | null
   updated_at: string
   usage: DeckUsage | null       // null for a remote session, or a local one whose transcript is not found
+  turn?: DeckTurn               // absent when nothing tells it: a remote orchestrator, or a session no turn of which ran since it was kept
 }
 export type DeckAgent = DeckSession & {
   machine?: string | null       // the machine of a session of no role that runs on another one; absent when local
@@ -82,11 +87,13 @@ const period = shape<DeckPeriod>({
   from: text, tokens: shape<DeckTokens>({ input: figure, output: figure, cache_read: figure, cache_write: figure }), cost_usd: orNull(figure),
 })
 const usage = shape<DeckUsage>({ day: period, week: period, at: text })
+const words = orNull(shape<DeckWords>({ at: text, text }))
+const turn = shape<DeckTurn>({ busy: flag, since: text, asked: words, said: words })
 const session = {
   key: text, name: text, tty: orNull(text), tmux: orNull(text), repo: orNull(text),
   context: shape<DeckContext>({ percent: figure, tokens: figure, window: figure, past_gate: flag }),
   waiting: orNull(shape<DeckWait>({ kind: one('operator', 'done'), blocks: orNull(text), since: orNull(text), urgent: flag })),
-  updated_at: text, usage: orNull(usage),
+  updated_at: text, usage: orNull(usage), turn: orAbsent(turn),
 }
 const agent = shape<DeckAgent>({ ...session, machine: orAbsent(orNull(text)) } as { [K in keyof DeckAgent]: Check<DeckAgent[K]> })
 const deck = shape<Deck>({
@@ -107,6 +114,11 @@ const deck = shape<Deck>({
 /** Whether a value is a period's usage as the deck holds it: a session row carries one. */
 export function isDeckUsage(value: unknown): value is DeckUsage {
   return usage(value)
+}
+
+/** Whether a value is a session's turn as the deck holds it: its shown file carries one. */
+export function isDeckTurn(value: unknown): value is DeckTurn {
+  return turn(value)
 }
 
 /** The deck a file's text holds, or null: no JSON (a file caught mid-write), another version, or a field of another shape. */

@@ -23,6 +23,7 @@ import { OPQ_DIR, parseRemoteCopy, remoteCopyFile } from './op-question-format.t
 import { parseAsked, type Asked } from './question.ts'
 import { readdressReplica, receiveAsked } from './remote-asked.ts'
 import { isRemoteStale, parseLeftShown, parseLeftWorkers, parseRemoteRow, REMOTE_STALE_AFTER_MS, ROW_MARKER, ROWS_LEFT_DIR, seenKey, SHOWN_LEFT_DIR, WORKERS_LEFT_DIR } from './remote-row.ts'
+import { ASKED_CAP, SAID_CAP, wordsOf } from './turns.ts'
 import { keepRemoteSessions, parseSessionLine, SESSION_LINE, SESSIONS_READ, SHOWN_LINE as SESSION_SHOWN_LINE, WAIT_LINE as SESSION_WAIT_LINE, type RemoteSession, type SessionAsks } from './remote-session.ts'
 import { endGoneRows, enterLeftEntry, keepRemoteRow, keepRemoteShown, keepRemoteWorkers, parseShown, parseWaitRecord, storeOf, withdrawTakenBack } from './supervision.ts'
 import { askedId, SSH_ADDRESS } from './remote-round.ts'
@@ -423,11 +424,13 @@ const isInstant = (at: string | null | undefined): at is string => typeof at ===
 // the questions it wrote in its tab.
 function asksOf(wait: string, shown: string): SessionAsks {
   const { waiting, blocks, waiting_since } = parseWaitRecord(wait) ?? {}
-  const prose = (parseShown(shown).prose ?? []).filter(one => isInstant(one.at))
+  const { prose: written, turn } = parseShown(shown)
+  const prose = (written ?? []).filter(one => isInstant(one.at))
     .map(one => ({ at: one.at, text: askText(one.text) })).filter(one => one.text !== '').slice(-ASKS_KEPT)
   return {
     ...(waiting === 'operator' || waiting === 'done' ? { waiting, blocks: blocks ? askText(blocks) : null, waiting_since: isInstant(waiting_since) ? waiting_since : null } : {}),
     ...(prose.length > 0 ? { prose } : {}),
+    ...(turn && Date.parse(turn.since) > 0 ? { turn: { busy: turn.busy, since: turn.since, asked: wordsOf(turn.asked, ASKED_CAP), said: wordsOf(turn.said, SAID_CAP) } } : {}),
   }
 }
 
