@@ -316,8 +316,8 @@ class Delivery(Sessions):
         class Bare(desk.Pane):
             dims = False
 
-            def screen(self):
-                return desk.vv.SGR.sub("", super().screen())
+            def look(self):
+                return desk.vv.SGR.sub("", super().look())
 
         return mock.patch.object(desk, "place_of", lambda _: Bare(target.tty, target.pane))
 
@@ -525,6 +525,28 @@ class Delivery(Sessions):
         with self.far(pane):
             self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False), text), ("delivered", None))
         self.assertEqual((self.sent(), self.clipboard), ([text], []))
+
+    def test_a_session_of_another_machine_is_gone_to_three_times_and_a_tab_as_often(self):
+        gone, run = [], desk.Far.run
+
+        def counted(place, args, text=None):
+            gone.append(args)
+            return run(place, args, text)
+
+        with self.far(self.session().pane), mock.patch.object(desk.Far, "run", counted):
+            self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("delivered", None))
+        self.assertEqual(len(gone), 3)
+
+        shown, asked = {"text": ""}, []
+
+        def iterm(script):
+            asked.append(script)
+            shown["text"] = "bonjour" if "[200~" in script else "" if "character id 13" in script else shown["text"]
+            return RULE + "\n❯\u00a0" + shown["text"] + "\n" + RULE + "\n"
+
+        with mock.patch.object(desk, "osascript", iterm):
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("delivered", None))
+        self.assertEqual(len(asked), 3)
 
     def test_a_draft_on_another_machine_is_never_written_over(self):
         with self.far(self.session("brouillon").pane):
