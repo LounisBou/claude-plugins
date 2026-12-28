@@ -197,6 +197,7 @@ hooks/stop-gate.ts                   the turn end's pure parts: the listing, the
 hooks/wait.ts                        the declared wait: the `declare_wait` tool, its validator and its hand-on to the turn's end
 hooks/wait-deadline.ts               the deadline of a launched session's wait: the default one over its background work, and the send to its orchestrator once passed; and what each session waits on, noted for the pane
 hooks/prose.ts                       a question or a need written to the operator in a turn's answer instead of asked with `ask`, refused once at its stop and raised in the « Questions » tab
+hooks/turns.ts                       each session's turn (at work or at rest, the operator's last request, its last answer), kept in its shown file for the deck
 hooks/succession-hold.ts             his hold on a succession and the succession in flight, pure: the files the scripts and the module read
 hooks/succession-standing.ts         where this session stands under that hold: a held successor rests, its predecessor keeps the orchestration
 hooks/succession-quiet.ts            the guard on a successor's spawn: refused while an agent's delivery has no verdict, reply or close

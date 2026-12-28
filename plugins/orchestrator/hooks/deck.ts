@@ -62,6 +62,7 @@ export function deckOf(input: DeckInput): Deck {
       : null,
     updated_at: row.updated_at,
     usage: row.machine ? null : rowUsageOf(row.usage, starts),
+    ...(row.turn ? { turn: row.turn } : {}),
   })
 
   const entries = Object.entries(input.local)
@@ -102,6 +103,7 @@ export function deckOf(input: DeckInput): Deck {
       key: `remote/${one.machine}/${one.id}`, name: one.name, tty: null, tmux: null, machine: one.machine, repo: one.repo,
       context: contextOf(one), updated_at: one.updated_at, usage: null,
       waiting: one.waiting === 'operator' || one.waiting === 'done' ? { kind: one.waiting, blocks: one.blocks ?? null, since: one.waiting_since ?? null, urgent: false } : null,
+      ...(one.turn ? { turn: one.turn } : {}),
     })
   }
 

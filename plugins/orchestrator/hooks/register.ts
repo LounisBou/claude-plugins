@@ -19,6 +19,7 @@ import { endIfBackground, warnOfTwin, register as registerBackground } from './b
 import { register as registerWait } from './wait.ts'
 import { register as registerWaitDeadline } from './wait-deadline.ts'
 import { register as registerProse } from './prose.ts'
+import { register as registerTurns } from './turns.ts'
 import { register as registerUnattended } from './unattended.ts'
 import { register as registerLedger } from './ledger.ts'
 import { register as registerGateRecheck } from './gate-recheck.ts'
@@ -68,6 +69,8 @@ export function register(on: On<Mod>): void {
   registerBackground(on)
   // Ahead of the supervision: its turn end sends the row and writes the deck, which carry the pull requests this turn end publishes.
   registerUnattended(on)
+  // Ahead of it too: the deck it writes at a turn's end says the session rests, and what it answered.
+  registerTurns(on)
   registerSupervision(on)
   // Behind the supervision: it reads the wait the turn's end just wrote.
   registerWaitDeadline(on)
