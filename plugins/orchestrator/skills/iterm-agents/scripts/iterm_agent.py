@@ -7534,14 +7534,14 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             use_config(slept_on)
     elif routed is not None:
         use_config(routed)
-    if args.resume and not (args.wake or args.open_):
+    if args.resume and not args.wake:
         # An auditor resumed at its orchestrator's wake is woken as its orchestrator is: past
-        # the hour of its cache too.
-        if not args.auditor:
+        # the hour of its cache too. So is a session of no role opened again, his own to carry on.
+        if not (args.auditor or args.open_):
             refuse_stale_resume(args.resume)
         elif transcript_of_session(args.resume, any_plan=True) is None:
-            die("spawn: refused: no transcript for the auditor's session %s under %s: nothing "
-                "to resume" % (args.resume, PROJECTS_DIR))
+            die("spawn: refused: no transcript for the %ssession %s under %s: nothing "
+                "to resume" % ("auditor's " if args.auditor else "", args.resume, PROJECTS_DIR))
         settle_resume_plan(args.resume, routed)
     # Routed to an account, by --plan or by a move across plans: before anything is written.
     config = os.environ.get("CLAUDE_CONFIG_DIR", "")

@@ -4695,6 +4695,14 @@ check "an opening with --title-free opens a primary session of no role: a home s
   "$(printf '%s\n' "$OPFREE" | sed -n 's/^chain=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^remote_control=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^home_window0=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^name=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Fable: x'")"
 check "and refuses a role's name there: an orchestrator's, a worker's" "1|1|0" \
   "$(opn 'Coord: ops' --open --title-free --title 'Orch: x' | grep -c 'the name of a session of no role')|$(opn 'Coord: ops' --open --title-free --title 'Work: x' | grep -c 'the name of a session of no role')|$(opn 'Coord: ops' --open --title-free --title 'Work: x' | grep -c '^launch=')"
+# The machine's restart of 2026-12-28 ended the operator's session of no role: nothing opened it again on its conversation.
+pair_transcript s-op-free r-model high
+touch -t 202001010000 "$ORCHESTRATOR_PROJECTS_DIR/p/s-op-free.jsonl"
+OPBACK=$(opn 'Coord: ops' --open --title-free --title 'Fable: x' --resume s-op-free)
+check "with --resume it opens that session again: its conversation, its own pair, past the hour, in a home of its own" "1|1|none|yes|Fable: x" \
+  "$(printf '%s\n' "$OPBACK" | sed -n 's/^launch=//p' | grep -cE "'--resume' s-op-free ")|$(printf '%s\n' "$OPBACK" | sed -n 's/^launch=//p' | grep -c -- '--model r-model --effort high')|$(printf '%s\n' "$OPBACK" | sed -n 's/^chain=//p')|$(printf '%s\n' "$OPBACK" | sed -n 's/^remote_control=//p')|$(printf '%s\n' "$OPBACK" | sed -n 's/^home_window0=//p')"
+check "with no transcript it is refused, and so is the resume of an orchestrator, which is its wake's" "1|0|1" \
+  "$(opn 'Coord: ops' --open --title-free --title 'Fable: x' --resume s-op-none | grep -c 'no transcript for the session s-op-none')|$(opn 'Coord: ops' --open --title-free --title 'Fable: x' --resume s-op-none | grep -c '^launch=')|$(opn 'Coord: ops' --open --title 'Orch: x' --resume s-op-free | grep -c "is a wake's or a closed session's")"
 for OPFLAG in --successor --auditor --wake '--right-of self' '--left-of /dev/ttys555' --resident --no-remote-control; do
   # shellcheck disable=SC2086 # the flag and its value are two words on purpose
   check "an opening refuses $OPFLAG" "1|0" "$(opn 'Coord: ops' --open --title 'Orch: x' $OPFLAG >/dev/null 2>&1; echo $?)|$(opn 'Coord: ops' --open --title 'Orch: x' $OPFLAG | grep -c '^launch=')"

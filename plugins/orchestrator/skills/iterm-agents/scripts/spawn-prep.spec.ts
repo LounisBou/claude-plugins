@@ -104,6 +104,7 @@ describe('a spawn prepared from its line', () => {
       [['--open', '--brief', 'b'], /--brief is not an opening's/],
       [['--open', '--model', 'm'], /an opening types the model/],
       [['--open', '--title', 'x'], /--open needs the new orchestrator's name/],
+      [['--open', '--title', 'Orch: o', '--resume', 'x'], /--resume is a wake's or a closed session's/],
       [['--open', '--title-free', '--title', 'Work: x'], /with --title-free the name of a session of no role, got 'Work: x'/],
       [['--open', '--title-free', '--title', 'Orch: x'], /with --title-free the name of a session of no role/],
       [['--open', '--title-free', '--title', 'Audit neutre : x'], /with --title-free the name of a session of no role/],
@@ -159,6 +160,7 @@ describe('a spawn prepared from its line', () => {
   })
 
   it('opens a primary session of no role with --open --title-free, under the name the line gives', async () => {
+    assert.equal(await refusal(['--open', '--title-free', '--title', 'Fable: migration', '--resume', 'abc-1', '--prompt', 'p']), 'prepared')
     const o = await prepareSpawn(spawnOf('--open', '--title-free', '--title', 'Fable: migration', '--prompt', 'p'), deps())
     assert.deepEqual([o['open_'], o['title_free'], o['title']], [true, true, 'Fable: migration'])
   })
