@@ -992,6 +992,7 @@ test('the host\'s limit and error texts read as stops, the model\'s words as non
   expect(hostStopOf('Credit balance is too low')?.kind).toBe('limit')
   expect(hostStopOf('API Error: 500 Internal server error.')).toEqual({ kind: 'error', text: 'API Error: 500 Internal server error.' })
   expect(hostStopOf('Not logged in · Please run /login')?.kind).toBe('error')
+  expect(hostStopOf('Login expired · Please run /login')?.kind).toBe('error')
   expect(hostStopOf('I hit an API error in the test, fixing it.\nstatus: done — PR #3')).toBeNull()
   expect(stopText(AGENT, { kind: 'limit', text: LIMIT })).toBe(LIMIT_LINE)
   expect(stopText(AGENT, { kind: 'error', text: 'API Error: Connection lost mid-response.' })).toBe(`[module] ${AGENT} stopped: API error — Connection lost mid-response.`)

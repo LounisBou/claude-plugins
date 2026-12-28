@@ -12,7 +12,7 @@
 import { expect, test, type Reply } from 'claude-code/testing'
 import { capture, hostOf, type Captured } from '../../core/capture.ts'
 import { fieldsOf, type Events, type FsEntry, type Host, type Noun, type On, type ProcessRunInit, type UiElements } from '../../core/host.ts'
-import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, wrapWords, register as registerSupervision, registerWake, registerPaneTool, registerStartState, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
+import { agentPaneRows, paneRows, parseSessionRow, readRound, scrollTrack, standstillLines, wrapWords, register as registerSupervision, registerWake, registerPaneTool, registerStartState, forgetViews, SUPERVISION_TOOL, PANE_MAIN_THREAD_ONLY, type SessionRow } from '../supervision.ts'
 import { askedInTurn, readAsked, settle } from '../question.ts'
 import { receiveAsked, resendReplies } from '../remote-asked.ts'
 import { forgetPulls, PULL_BOUND_MS, PULL_COMMAND } from '../remote-pull.ts'
@@ -4883,6 +4883,24 @@ test('a turn end that runs after the next turn started notes no wait, and still 
   const held = JSON.parse(String(fx.files.get(file)))
   expect(held.awaits ?? null).toBeNull()
   expect(held.prose).toEqual([])
+})
+
+// 2026-12-28: an orchestrator opened again on an expired login ended its four turns on it, and its line said that
+// no session said what would wake it.
+test('a turn the host ended on an error leaves what it failed on, and a turn answered next takes it away', async () => {
+  const chains = composedChains()
+  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
+  const file = SESSIONS.replace('/sessions', '/shown/s-one')
+  const ends = async (turnId: string, end: Record<string, unknown>) => {
+    await drive(chains, 'turn.start', fx.dollar, { turnId, text: '' })
+    await drive(chains, 'turn.complete', fx.dollar, { ...firstTurn, turnId, ...end })
+    return JSON.parse(String(fx.files.get(file))).awaits
+  }
+  const failed = await ends('first', { answer: 'Login expired · Please run /login', reason: 'error' })
+  expect(failed).toMatchObject({ on: 'its last turn failed: Login expired · Please run /login', until: null })
+  expect(standstillLines({ name: 'Orch: phase-3', waiting: null, awaits: failed } as SessionRow, [])?.[0]).toMatch(/^Orch: phase-3 · its last turn failed: Login expired · Please run \/login · no end announced, since /)
+  expect((await ends('second', { answer: '', reason: 'error' })).on).toBe('its last turn failed: an API error')
+  expect((await ends('third', { answer: 'Fait.' })).on).toBeNull()
 })
 
 test('a question taken out of the answer after a stop the gate refused is no notice; one the answer still holds is', async () => {

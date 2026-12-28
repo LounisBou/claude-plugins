@@ -10,7 +10,7 @@ import { reportStatus } from '../core/method.ts'
 import { fieldsOf, messageOf, type Host, type On } from './host.ts'
 import { logLine } from './module-io.ts'
 import { roleOf } from './session-name.ts'
-import { orchestratorOn, parseWaitRecord, publishShown, selfOf, storeOf, waitKey, writeWait, type Awaits, type WaitRecord } from './supervision.ts'
+import { orchestratorOn, parseWaitRecord, publishShown, selfOf, stopAtTail, storeOf, waitKey, writeWait, type Awaits, type WaitRecord } from './supervision.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock'>
 
@@ -65,9 +65,18 @@ function latestEnd(memory: Memory, now: number): number | null {
 
 const UNTIL_TAIL = /\s*[—–;]\s*until\s+\S+$/i
 
-// What a turn that ended waits on: its status line's own words and deadline, else the work still running.
-function awaitsOf(memory: Memory, answer: string, now: number): Awaits {
+// What ended a turn that no answer did: the host's own line on the transcript, else the text of the end. Null for an answer.
+async function failureOf($: Held, sessionId: string, reason: unknown, answer: string): Promise<string | null> {
+  if (reason !== 'error') return null
+  const stop = await stopAtTail($, sessionId).catch(() => null) ?? hostStopOf(answer)
+  return stop?.text ?? 'an API error'
+}
+
+// What a turn that ended waits on: what made it fail, its status line's own words and deadline, else the work still running.
+function awaitsOf(memory: Memory, answer: string, now: number, failure: string | null): Awaits {
   const since = new Date(now).toISOString()
+  // Nothing resumes it: without this line an orchestrator logged out was said to wait on nothing (2026-12-28).
+  if (failure !== null) return { since, on: `its last turn failed: ${failure}`.replace(/\s+/g, ' ').slice(0, WAKES_SHOWN), until: null }
   const status = reportStatus(answer)
   if (status !== null && status.status !== 'done') {
     const until = waitDeadline(status.reason)
@@ -178,8 +187,10 @@ export function register(on: On<Held>): void {
     // Every end leaves the session at rest, an interrupted one too.
     if (!e.agentId) {
       try {
-        const awaits = awaitsOf(memory, String(e.answer ?? ''), Date.now())
-        await publishShown($, await $.session.id(), () => (memory.turn === null || memory.turn === e.turnId ? { awaits } : null))
+        const sessionId = await $.session.id()
+        const answer = String(e.answer ?? '')
+        const awaits = awaitsOf(memory, answer, Date.now(), await failureOf($, sessionId, e.reason, answer))
+        await publishShown($, sessionId, () => (memory.turn === null || memory.turn === e.turnId ? { awaits } : null))
       } catch (err) {
         await logLine($, 'wait-deadline', `what it waits on is not noted: ${messageOf(err)}`)
       }

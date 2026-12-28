@@ -3972,7 +3972,7 @@ const STOP_TAIL_BYTES = 65536
 
 // The stop the session's transcript ends on (relay.ts stopInTail), null when it ends on none.
 // Undefined when the transcript could not be read.
-async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
+export async function stopAtTail($: Host<'env' | 'fs' | 'process'>, sessionId: string): Promise<HostStop | null | undefined> {
   const path = await transcriptPathOf($, sessionId)
   if (path === '') return undefined
   const tail = await $.process.run(['tail', '-c', String(STOP_TAIL_BYTES), path], { timeoutMs: FACTS_BOUND_MS, cwd: CHILD_CWD }).catch(() => null)

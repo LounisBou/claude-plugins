@@ -443,7 +443,7 @@ export type HostStop = { kind: 'limit' | 'error'; text: string }
 // « …team's shared budget », a credit balance too low.
 const LIMIT_TEXT = /^(?:You['’]ve hit your\b|Credit balance is too low\b)/i
 // The host's error texts: « API Error: … », and a session logged out of the API.
-const ERROR_TEXT = /^(?:API Error\b|Please run \/login\b|Not logged in\b)/i
+const ERROR_TEXT = /^(?:API Error\b|Please run \/login\b|Not logged in\b|Login expired\b)/i
 
 // The stop a turn's text is worded as, read on its first line. The wording does not say who wrote it:
 // the transcript's line does (stopInTail).
