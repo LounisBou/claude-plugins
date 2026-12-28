@@ -522,7 +522,7 @@ describe('round questions: the orchestrator settles, core reads', () => {
     ]
     for (const [entry, status, by, withdrawn, letter] of closes) {
       const read = parseRoundQuestion(entry)
-      assert.deepEqual([read?.status, read?.session, read?.asker, read?.answer], [status, SESSION, 'Orch: demo [a1b2c3]', { at: AT, by, withdrawn, letter }], JSON.stringify(entry))
+      assert.deepEqual([read?.status, read?.session, read?.asker, read?.answer], [status, SESSION, 'Orch: demo [a1b2c3]', { at: AT, by, withdrawn, letter, opening: null }], JSON.stringify(entry))
     }
   })
 })

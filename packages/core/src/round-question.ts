@@ -4,7 +4,9 @@
 // file has two writers in the orchestrator, read here as one: the object its `ask` tool stores
 // (`v: 2`, the asker under `sender`) and the entry its relay writes out of a turn that ended on a
 // wait (no `v`, the asker under `from` and `session`). Nothing of the question's or the answer's
-// words is part of this contract: a reader gets the letter the answer names, never its text.
+// words is part of this contract: a reader gets the letter the answer names and the work the
+// question names (pull requests, rows of the dispatch record), never its text.
+import { namedPulls, namedRows } from './named-work.ts'
 import { ROUND_DIR } from './orchestration.ts'
 
 export const ROUND_STATUSES = ['open', 'answered', 'withdrawn', 'closed'] as const
@@ -29,12 +31,16 @@ export interface RoundQuestion {
   /** The recommended choice's letter. */
   readonly recommended: string | null
   readonly urgent: boolean
+  /** The work it names, in any of its texts: pull requests as written, and rows of the dispatch record. */
+  readonly pulls: readonly string[]
+  readonly rows: readonly string[]
   /**
    * How it was settled; null while it is open. `withdrawn` when no answer of his settled it (its
    * asker withdrew it, or the coordinator did on evidence); else `letter` is the choice the answer
-   * names, null for any other words.
+   * names, null for any other words. Words that open on a choice's letter and go on (« A, but
+   * later ») name no choice: `opening` is that letter, null when `letter` is set.
    */
-  readonly answer: { readonly at: string; readonly by: RoundAnswerer; readonly withdrawn: boolean; readonly letter: string | null } | null
+  readonly answer: { readonly at: string; readonly by: RoundAnswerer; readonly withdrawn: boolean; readonly letter: string | null; readonly opening: string | null } | null
 }
 
 type Fields = Record<string, unknown>
@@ -42,6 +48,9 @@ const fields = (value: unknown): Fields | undefined => (typeof value === 'object
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
 const instant = (value: unknown): string | undefined => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined)
 const letterOf = (value: unknown): string | null => (typeof value === 'string' && /^[A-E]$/.test(value) ? value : null)
+
+// A choice's letter opening an answer that goes on: a capital, as « A » opens many a French or English sentence only when it is one.
+const OPENING = /^\s*([A-E])(?=\s*[,.:;)—–-]|\s+(?:mais|but|et|and|avec|with|sauf|except)\b)/
 
 /** The round question a parsed file holds, or undefined when it is neither of the two forms. */
 export function parseRoundQuestion(value: unknown): RoundQuestion | undefined {
@@ -71,14 +80,19 @@ export function parseRoundQuestion(value: unknown): RoundQuestion | undefined {
   const said = text(given?.['typed']) ?? text(given?.['text']) ?? ''
   // A relayed entry is `closed` by its answer as by its withdrawal: the coordinator's withdrawal keeps its evidence, the asker's is its own.
   const withdrawn = status === 'withdrawn' || given?.['evidence'] !== undefined || (status === 'closed' && by === 'sender')
+  const letter = withdrawn ? null : answersChoice(said, choices)?.letter ?? null
+  const opened = withdrawn || letter !== null ? undefined : OPENING.exec(said)?.[1]
+  const named = [entry['subject'], entry['context'], entry['ask'], entry['question'], entry['why'], entry['blocks'], ...choices.map(choice => choice.text)].map(value => text(value) ?? '').join('\n')
   return {
     id, session, asker, kind, at, status,
     options: choices.length,
     recommended: letterOf(asked ? entry['recommended'] : entry['recommendation']),
     urgent: entry['urgent'] === true,
+    pulls: namedPulls(named),
+    rows: namedRows(named),
     answer: status === 'open' || by === undefined || answeredAt === undefined
       ? null
-      : { at: answeredAt, by, withdrawn, letter: withdrawn ? null : answersChoice(said, choices)?.letter ?? null },
+      : { at: answeredAt, by, withdrawn, letter, opening: choices.find(choice => choice.letter === opened)?.letter ?? null },
   }
 }
 
