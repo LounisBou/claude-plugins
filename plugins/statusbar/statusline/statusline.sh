@@ -273,23 +273,26 @@ plan_name() {
 }
 
 # The number of the account a session runs on: 1 for the home's .claude, 2 for its .claude-bis,
-# nothing for any other, trailing slashes aside. The second directory signed in to the account of the
-# first (the same `oauthAccount.accountUuid` in both `.claude.json`, each kept in `.account-<directory>`
-# by host_value) spends the first's quota, and is 1. An account that cannot be read, or no
-# orchestrator state to keep it in, leaves the directory's number. The plugin reads no file of
+# nothing for any other, trailing slashes aside: the number the supervision pane gives. The two
+# directories signed in to one account (the same `oauthAccount.accountUuid` in both `.claude.json`,
+# each kept in `.account-<directory>` by host_value) spend one quota: the number is followed by that
+# mix-up, in either. An account that cannot be read, or no orchestrator state to keep it in, says none.
+# The plugin reads no file of
 # another one, so the rule of the directories is written here too; its two other copies are
 # planOfConfig (packages/core/src/quota.ts) and plan_of_config
 # (plugins/orchestrator/skills/iterm-agents/scripts/iterm_agent.py).
 account_number() {
-  local path=${CLAUDE_CONFIG_DIR:-$HOME/.claude} own first
+  local path=${CLAUDE_CONFIG_DIR:-$HOME/.claude} number other first second
   while [[ $path == */ ]]; do path=${path%/}; done
   case $path in
-    "$HOME/.claude")     printf 1 ;;
-    "$HOME/.claude-bis")
-      own=$(host_value account "$path" "$path/.claude.json" '.oauthAccount.accountUuid // empty')
-      first=$(host_value account "$HOME/.claude" "$HOME/.claude.json" '.oauthAccount.accountUuid // empty')
-      case "$own" in ''|*[!A-Za-z0-9-]*) printf 2 ;; "$first") printf 1 ;; *) printf 2 ;; esac ;;
+    "$HOME/.claude")     number=1 other=2 ;;
+    "$HOME/.claude-bis") number=2 other=1 ;;
+    *) return 0 ;;
   esac
+  printf %s "$number"
+  first=$(host_value account "$HOME/.claude" "$HOME/.claude.json" '.oauthAccount.accountUuid // empty')
+  second=$(host_value account "$HOME/.claude-bis" "$HOME/.claude-bis/.claude.json" '.oauthAccount.accountUuid // empty')
+  case "$first" in ''|*[!A-Za-z0-9-]*) ;; "$second") printf ' ⚠ même connexion que le %s' "$other" ;; esac
 }
 
 # --- line 1: context --------------------------------------------------------

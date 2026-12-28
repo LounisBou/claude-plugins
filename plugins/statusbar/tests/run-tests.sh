@@ -1003,7 +1003,8 @@ mp_check "another plan takes the same form" "Orch: build │ $MP_MACHINE │ Max
 printf '{"oauthAccount":{"organizationType":"team"}}' > "$AC_HOME/.claude-bis/.claude.json"
 mp_check "an account with no plan draws no bare number" "Orch: build │ $MP_MACHINE" "$(ac_line "$AC_HOME/.claude-bis")"
 
-# The second directory signed in to the first's account spends the first's quota: it is « Compte 1 ».
+# The number is the directory's, as in the supervision pane; the two signed in to one account are said mixed up
+# (2026-12-28: a session on .claude-bis read « Compte 1 », .claude being signed in to the second account).
 # The account is `oauthAccount.accountUuid` of each directory's own file (the home's `.claude.json` for
 # the first), kept in `.account-<directory>` beside the quota's markers.
 as_home() { # <name> <account of the first directory> <account of the second>: a fixture home, "" writes no account
@@ -1021,13 +1022,13 @@ as_line() { # <fixture home> [state directory]: line 1 of a session on its .clau
     STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p
 }
 AS_SAME=$(as_home same account-one account-one)
-mp_check "the second directory signed in to the first's account is account 1" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$(as_line "$AS_SAME")"
+mp_check "the second directory signed in to the first's account stays account 2, the mix-up said" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2 ⚠ même connexion que le 1" "$(as_line "$AS_SAME")"
 mp_check "each directory's account is kept in a marker of its own" "account-one account-one" \
   "$(awk '{print $2}' "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude-bis" "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude" 2>&1 | tr '\n' ' ' | sed 's/ $//')"
 printf '{"oauthAccount":{"planDisplayName":"Ultra","accountUuid":"account-two"}}' > "$AS_SAME/.claude-bis/.claude.json"
-mp_check "a fresh account marker is not read again at each render" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" "$(as_line "$AS_SAME")"
+mp_check "a fresh account marker is not read again at each render" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2 ⚠ même connexion que le 1" "$(as_line "$AS_SAME")"
 printf '%s account-one\n' "$((NOW - 400))" > "$AS_SAME/state/quota/.account-${AS_SAME//[!A-Za-z0-9._-]/_}_.claude-bis"
-mp_check "an account marker a refresh old is read again: signed in to its own account, the directory is account 2 again" \
+mp_check "an account marker a refresh old is read again: signed in to its own account, the directory is mixed up no more" \
   "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" "$(as_line "$AS_SAME")"
 mp_check "two directories on two accounts: the second is account 2" "Orch: build │ $MP_MACHINE │ Ultra - Compte 2" \
   "$(as_line "$(as_home two account-one account-two)")"
@@ -1045,6 +1046,10 @@ mp_check "with no orchestrator state no account is read, the directory names it,
   "Orch: build │ $MP_MACHINE │ Ultra - Compte 2|no" "$(as_line "$AS_BARE" "$WORK/as-no-state")|$([ -e "$WORK/as-no-state" ] && echo yes || echo no)"
 mp_check "the first directory is account 1 whatever its account" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1" \
   "$(printf '%s' "$MP_PAYLOAD" | env -u CLAUDE_CONFIG_DIR HOME="$AS_SAME" ORCHESTRATOR_STATE_DIR="$AS_SAME/state" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)"
+
+AS_MIXED=$(as_home mixed account-one account-one)
+mp_check "a session on the first directory says the mix-up too" "Orch: build │ $MP_MACHINE │ Ultra - Compte 1 ⚠ même connexion que le 2" \
+  "$(printf '%s' "$MP_PAYLOAD" | env -u CLAUDE_CONFIG_DIR HOME="$AS_MIXED" ORCHESTRATOR_STATE_DIR="$AS_MIXED/state" STATUSBAR_CONFIG="$MP_ONLY" bash "$SCRIPT" | strip_ansi | sed -n 1p)"
 
 echo "== settings are data, dates are portable, git takes no lock =="
 
