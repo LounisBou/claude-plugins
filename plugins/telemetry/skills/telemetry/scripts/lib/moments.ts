@@ -79,6 +79,21 @@ export interface Moments {
 
 type Fields = Record<string, unknown>
 
+/**
+ * Puts a turn's own cost right in place, `costs` holding each session's highest cumulative figure so
+ * far: until 2026-12-23 a turn that ended after the module was loaded again carried the whole
+ * session's cost as its own. Its own is what it adds to that figure. With no figure read before, the
+ * turn may be the session's first, so its cost stands.
+ */
+export function correctTurnCost(e: Fields, costs: Map<string, number>): void {
+  const session = text(e['session'])
+  const whole = num(e['cost_usd'])
+  if (session === undefined || whole === undefined) return
+  const before = costs.get(session)
+  if (before !== undefined && before > 0 && whole >= before && num(e['turn_cost_usd']) === whole) e['turn_cost_usd'] = Math.round((whole - before) * 1e9) / 1e9
+  costs.set(session, Math.max(before ?? 0, whole))
+}
+
 interface Timed {
   readonly at: number
   readonly e: Fields
@@ -287,6 +302,7 @@ export function moments(input: MomentsInput): Moments {
   const dir = eventsDir(input.stateDir)
   const bySession = new Map<string, Timed[]>()
   const projects = new Map<string, string>()
+  const costs = new Map<string, number>()
   for (const name of dayFiles(dir).filter(day => day.slice(0, 10) >= iso(since).slice(0, 10))) {
     for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
       const e = line === '' ? '' : parseEvent(line)
@@ -294,6 +310,7 @@ export function moments(input: MomentsInput): Moments {
       const project = text(e['project'])
       if (project !== undefined) projects.set(e.session, project)
       const at = Date.parse(e.ts)
+      if (e['event'] === 'turn_end') correctTurnCost(e, costs)
       if (!(at >= since && at <= input.now)) continue
       const events = bySession.get(e.session)
       if (events === undefined) bySession.set(e.session, [{ at, e }])

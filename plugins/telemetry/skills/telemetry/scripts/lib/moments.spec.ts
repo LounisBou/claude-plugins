@@ -61,6 +61,11 @@ test('a turn at three times the median of the others is dear, a cheap one or one
   assert.deepEqual(kinds(read([turn('01:00', 0.5), turn('04:00', 4)])), [])
 })
 
+test('a turn that carries the whole session as its own cost, its module loaded again, is read at what it adds', () => {
+  const m = read([turn('01:00', 1, { cost_usd: 1 }), turn('02:00', 1, { cost_usd: 2 }), turn('03:00', 1, { cost_usd: 3 }), turn('04:00', 4.5, { cost_usd: 4.5 }), event('05:00', 'turn_end', { context_tokens: 9, window: 10 })])
+  assert.deepEqual([m.sessions[0]?.cost_usd, kinds(m).map(([kind]) => kind)], [4.5, ['full']])
+})
+
 test('a permission or a question answered late is a wait, and so is a permission with no answer', () => {
   const m = read([
     event('01:00', 'permission_ask', { tool: 'Write', tool_use_id: 'one' }),
