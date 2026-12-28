@@ -8,9 +8,6 @@
 #   dispatch-record.sh review  <record> <id> --head <sha> [--norms tool|none]
 #   dispatch-record.sh verdict <record> <id> --head <sha> --result <pass|fail|accepted> --words "<a few words>" [--findings <index path>] [--reviewed]
 #   dispatch-record.sh fixed   <record> <id> --head <sha>   (the correction round, verified)
-#   dispatch-record.sh surface <record> <id> (--ui <owner/repo>#<n> | --minor <reason> | --none)
-#   dispatch-record.sh audit   <record> <id> --head <sha> --images <n> [--defect "<text>"]...
-#   dispatch-record.sh ready   <record> <id> --head <sha>
 #   dispatch-record.sh close   <record> <id> --verdict <text> [--from <owner/name>#<n>|none]
 #   dispatch-record.sh defer   <record> <id> --ruling "<his words, dated>"   (the operator deferred this open row; its blocker is first its revisit date, `until <ISO UTC time> — <reason>`)
 #   dispatch-record.sh undefer <record> <id>
@@ -103,8 +100,7 @@
 # `review` records the head a review session read, and `fixed` the correction round the
 # orchestrator verified on the artifact (with no review, or at another head, it records what it was
 # given and warns; the same head again records nothing). Whether a pull request is ready at its
-# head is the github ready gate's, never this script's: `ready` checks the surface and the
-# screenshots' audit only, and prints no label command.
+# head is the github ready gate's, never this script's.
 #
 # `verdict` keeps level 1 of a review, the only one the orchestrator reads: the verdict, a few
 # words, the rounds the row counted then, and the path of the review session's findings index (level 2, one line per finding, each
@@ -113,34 +109,6 @@
 # call; `summary --open` prints it, at its head, on the row's line. A new review round voids it.
 # A verdict, an acceptance too, is refused unless github holds, at that head, a review pass or fail posted by another session than
 # the one writing (a review session's): the orchestrator's own word never lifts the succession guard.
-#
-# `surface` and `ready` carry one rule: a pull request that changes what a user sees carries
-# screenshots of it. The rule was in the rulebook, the phase brief and the review brief, and
-# five front-office pull requests were still declared ready without one image - two
-# « skipped, no data on the reference account », three never shot at all. So the row says,
-# once, whether its pull request changes a frontend surface (`--ui`, naming the pull
-# request), makes a change the orchestrator ruled minor (`--minor`, with the reason the
-# operator will read), or changes none (`--none`); `ready` refuses a row that says nothing,
-# and on a `--ui` row reads the pull request's description and refuses it when no image is
-# there. The surface lives beside the review, not in it: a new review round must not erase
-# it. This is a default refusal, unlike the warning of `fixed`; a project with no frontend
-# says `--none` on its rows.
-#
-# `audit` and `ready` carry another: an image is looked at, not only counted. On one day three
-# captures showing a defect - an off-centre icon in a control unlike its neighbours, a button
-# pushed onto its own row past the edge of the controls above, an « after » image with stray
-# text left in a search field - were each read by an orchestrator and passed, because every
-# check asked only whether the images were there and showed the surface. So the orchestrator
-# records the audit of the images at a head, made by the screenshots agent (a read-only agent
-# that opens each image on its own, so the orchestrator's context never carries them): how many
-# images it audited (`--images`) and each defect it reported (`--defect`, once per defect; none
-# means every image is clean). A new audit replaces the previous one, and a review round does
-# not erase it. On a `--ui` row, `ready`
-# refuses when no audit is recorded at the head in front of it or at the reviewed or fixed
-# head, when the audit covers fewer images than the description
-# carries, and when it recorded any defect: the defect is fixed, the capture retaken, and the
-# images audited again. `--minor` and `--none` rows are not held to it. Whether the audit was
-# honest stays the orchestrator's; the record makes it a step nobody can skip by forgetting.
 #
 # A pair row names the model alias and the effort it ran on, and `cost` adds each session's
 # measured cost to it - the corrective rounds of a dispatch are part of what it cost. A

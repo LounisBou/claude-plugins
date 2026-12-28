@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { countShots, groupBy, keyOf, main, nextId, openLine, order, parseId, parseRecord, stateRoot, summaryLines, text, withoutCode, type Deps } from './dispatch-record.ts'
+import { groupBy, keyOf, main, nextId, openLine, order, parseId, parseRecord, stateRoot, summaryLines, text, type Deps } from './dispatch-record.ts'
 import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
@@ -107,12 +107,6 @@ test('the jq readings: text, order, groups, ids', () => {
   assert.equal(keyOf({ tier: null }), 'tier=')
   assert.equal(openLine({ id: 2, label: 'x', deferred: 'later' }), 'deferred=2 label=x ruling=later')
   assert.equal(stateRoot({ HOME: '/h' }), '/h/.claude/claude-orchestrator')
-})
-
-test('Markdown code is no image', () => {
-  assert.deepEqual(withoutCode('a `x` b\n```\ncode\n```\n~~~~\n~~~\nstill\n~~~~\nc ``unclosed\n\\`x` d'), ['a   b', 'c ``unclosed', '\\`x` d'])
-  assert.deepEqual(withoutCode('``` lang ` x\nkept'), ['``` lang ` x', 'kept'])
-  assert.equal(countShots('![a](x.png) ![b](y.png)\n<img src=1>\n`<img src=2>`\n```\n<IMG src=3>\n```\n<IMG\tsrc=4>'), 4)
 })
 
 test('the command line: a subcommand and a record, or a refusal', async () => {
@@ -516,71 +510,6 @@ test('verdict: PR_RECORDS_DIR moves the records it reads, the config dir\'s no l
   assert.match(await pass(), /^0\|row 1: pass/)
 })
 
-test('surface and audit', async () => {
-  await withGoals()
-  const r = rec()
-  await cli(['open', r, '--class', 'c', '--tier', 'deep'])
-  assert.match(await cli(['surface', r, '1']), /give one of --ui <owner\/repo>#<n>/)
-  assert.match(await cli(['surface', r, '1', '--ui', 'bad']), /got: bad/)
-  assert.match(await cli(['surface', r, '1', '--ui']), /got: nothing/)
-  assert.equal(await cli(['surface', r, '1', '--none', '--none']), '1||ERROR: surface: give one of --ui, --minor or --none\n')
-  assert.equal(await cli(['surface', r, '1', '--bogus']), '1||ERROR: surface: unknown option --bogus\n')
-  assert.match(await cli(['surface', r, '1', '--minor', '']), /--minor needs the reason/)
-  assert.equal(await cli(['surface', r, '1', '--ui', 'o/r#12']), '0||')
-  assert.equal(await cli(['audit', r, '1']), '1||ERROR: audit: --head is required\n')
-  assert.match(await cli(['audit', r, '1', '--head', 'abc']), /too short/)
-  assert.match(await cli(['audit', r, '1', '--head', 'abc1234', '--images', '0']), /got: 0/)
-  assert.match(await cli(['audit', r, '1', '--head', 'abc1234']), /got: nothing/)
-  assert.match(await cli(['audit', r, '1', '--head', 'abc1234', '--images', '2', '--defect', '']), /--defect needs the defect/)
-  assert.equal(await cli(['audit', r, '1', '--bogus', 'x']), '1||ERROR: audit: unknown option --bogus\n')
-  assert.equal(await cli(['audit', r, '1', '--head', 'abc1234', '--images', '2', '--defect', 'a', '--defect', 'b']), '0||')
-  assert.deepEqual(rows()[0]?.['audit'], { head: 'abc1234', images: 2, defects: ['a', 'b'], at: '2026-11-08T10:11:12Z' })
-  assert.deepEqual(rows()[0]?.['surface'], { kind: 'ui', pr: 'o/r#12', reason: '', at: '2026-11-08T10:11:12Z' })
-})
-
-test('ready: the surface and the audit only; the head, the review and the label are the gate\'s', async () => {
-  await withGoals()
-  const r = rec()
-  const two = '![a](x.png)\n<img src=y>'
-  for (let k = 0; k < 4; k++) await cli(['open', r, '--class', 'c', '--tier', 'deep'])
-  assert.equal(await cli(['ready', r, '1']), '1||ERROR: ready: --head is required\n')
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234']), /does not say whether its pull request changes a frontend surface/)
-  await cli(['surface', r, '1', '--ui', 'o/r#12'])
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234']), /could not read the description of o\/r#12/)
-  const d = (body: string): Deps & World => deps({}, { body })
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234'], d('`<img src=x>`')), /carries no screenshot: not ready/)
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234'], d(two)), /no audit of the images on o\/r#12 is recorded/)
-  await cli(['audit', r, '1', '--head', 'abc1234', '--images', '1'])
-  assert.match(await cli(['ready', r, '1', '--head', 'fff9999'], d(two)), /audited at abc1234, head is fff9999/)
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234'], d(two)), /the audit covers 1 image\(s\), the description of o\/r#12 carries 2/)
-  await cli(['audit', r, '1', '--head', 'abc1234', '--images', '2', '--defect', 'icon off', '--defect', 'stray text'])
-  assert.match(await cli(['ready', r, '1', '--head', 'abc1234'], d(two)), /recorded 2 defect\(s\): icon off; stray text\. Fix each one/)
-  await cli(['audit', r, '1', '--head', 'abc1234', '--images', '2'])
-  // The E2E line is the github gate's, not this pre-check's: none is asked, none is refused.
-  assert.equal(await cli(['ready', r, '1', '--head', 'abc1234', '--e2e', 'E2E: none — x'], d(two)), '1||ERROR: ready: unknown option --e2e\n')
-  // The review at the head and the `Ready` label are the github gate's: a row no review touched,
-  // or one read at another head (a rebase), is neither refused here nor handed a label command.
-  assert.equal(await cli(['ready', r, '1', '--head', 'abc1234'], d(two)), '0|ready: row 1: 2 screenshot(s) on o/r#12, audited clean at abc1234\n|')
-  await cli(['review', r, '1', '--head', 'abc1234', '--norms', 'tool'])
-  assert.equal(await cli(['ready', r, '1', '--head', 'abc1234ffff'], d(two)), '0|ready: row 1: 2 screenshot(s) on o/r#12, audited clean at abc1234\n|')
-  assert.equal(await cli(['ready', r, '1', '--head', '9999999'], d(two)), '0|ready: row 1: 2 screenshot(s) on o/r#12, audited clean at abc1234\n|')
-  assert.match(await cli(['ready', r, '1', '--head', '99'], d(two)), /head 99 is too short/)
-
-  // A minor row: no review, a review, its correction and a head neither read: the same line.
-  await cli(['surface', r, '2', '--minor', 'a tooltip'])
-  const minor = '0|ready: row 2: frontend change ruled minor: a tooltip - tell the operator this reason with the ready\n|'
-  assert.equal(await cli(['ready', r, '2', '--head', 'aaaaaaa']), minor)
-  await cli(['review', r, '2', '--head', 'aaaaaaa', '--norms', 'none'])
-  await cli(['fixed', r, '2', '--head', 'bbbbbbb'])
-  assert.equal(await cli(['ready', r, '2', '--head', 'ccccccc']), minor)
-
-  // A row of no surface, with no E2E line: ready, and no E2E field written.
-  await cli(['surface', r, '3', '--none'])
-  assert.equal(await cli(['ready', r, '3', '--head', 'abc1234']), '0|ready: row 3: no frontend surface\n|')
-  assert.equal(rows()[2]?.['e2e'], undefined)
-  assert.match(await cli(['exempt', r, '--e2e', 'fine 2026-11-02']), /unknown subcommand: exempt/)
-})
-
 test('cost: measured, counted once, recounted when priced, named on a legacy row', async () => {
   await withGoals()
   const r = rec()
@@ -815,11 +744,10 @@ test('a verdict --reviewed is the review of its head: it leaves the review step 
 
 test('a row is linked to the sessions that worked it, its pull request and the goals it met, by names alone', async () => {
   await withGoals()
-  const d = journaled({}, { body: '![shot](https://x/y.png)' })
+  const d = journaled({})
   await cli(['open', rec(), '--class', 'feature', '--tier', 'deep'], d)
   d.events.length = 0
   await cli(['cost', rec(), '1', '--session', 'agent-7'], d)
-  await cli(['surface', rec(), '1', '--ui', 'acme/thing#12'], d)
   await cli(['close', rec(), '1', '--verdict', 'thing#12 merged 87586ec, the operator said « fine »'], d)
   await cli(['goals', rec(), 'met', 'G2', '--evidence', 'commit:abc1234', '--evidence', 'acme/thing#12'], d)
   const record = 'p/r.jsonl'
@@ -827,7 +755,6 @@ test('a row is linked to the sessions that worked it, its pull request and the g
   const none = { repo: null, pr: null, head: null }
   assert.deepEqual(factsOf(d.events), [
     ['link', 'orchestrator.dispatch.cost', link({ session: 'agent-7' }), none],
-    ['link', 'orchestrator.dispatch.surface', link({}), { ...none, repo: 'acme/thing', pr: 12 }],
     ['link', 'orchestrator.dispatch.close', link({ prs: ['thing#12'] }), none],
     ['link', 'orchestrator.goals.met', link({ row: null, goal: 'G2', prs: ['acme/thing#12'] }), none],
   ])
@@ -1042,7 +969,8 @@ test('yield: each step writes what sizing the review is decided on, and the tabl
 
   // Row 2: a pull request a record reviewed with no plan noted took the contract's own review, whatever its size.
   await open('study')
-  await cli(['surface', r, '2', '--ui', 'o/r#4'], d)
+  // `surface`: how a row named its pull request before 2026-12-28.
+  writeFileSync(r, readFileSync(r, 'utf8').split('\n').map(l => l !== '' && JSON.parse(l).id === 2 ? JSON.stringify({ ...JSON.parse(l), surface: { kind: 'ui', pr: 'o/r#4' } }) : l).join('\n'))
   await cli(['close', r, '2', '--verdict', 'done'], d)
   assert.deepEqual([row(2)['lines'], row(2)['lane']], [2, 'full'])
 

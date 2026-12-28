@@ -28,10 +28,10 @@ import { parsePrRecord } from '../../../core/pr-record.ts'
 import { parseQuota, planOfConfig, QUOTA_DIR } from '../../../core/quota.ts'
 
 export const USAGE =
-  'usage: dispatch-record.sh {open|round|review|verdict|fixed|surface|audit|ready|close|defer|undefer|seen|finish|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
+  'usage: dispatch-record.sh {open|round|review|verdict|fixed|close|defer|undefer|seen|finish|blocker|note|agent|escaped|cost|facts|summary|yield|goals|pr|pr-archive} <record> [...] (see header)'
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'surface', 'audit', 'ready', 'close', 'defer', 'undefer', 'seen', 'finish', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
+const WRITES = new Set(['open', 'round', 'review', 'verdict', 'fixed', 'close', 'defer', 'undefer', 'seen', 'finish', 'blocker', 'note', 'agent', 'escaped', 'cost', 'facts'])
 
 /**
  * What an open row waits on before it can start: nothing; a pull request merged, another row closed,
@@ -209,85 +209,6 @@ const isDir = (path: string): boolean => {
   }
 }
 
-// ----- Markdown, minus its code -----
-
-/** The length of the run of `ch` at `i` (0-based). */
-function runOf(s: string, i: number, ch: string): number {
-  let j = i
-  while (s.charAt(j) === ch) j++
-  return j - i
-}
-
-/** A line without its inline code spans, each replaced by a blank; an unmatched run stays literal. */
-function stripSpans(s: string): string {
-  let out = ''
-  let i = 0
-  while (i < s.length) {
-    // A backtick preceded by a backslash is an escaped literal, and opens no span.
-    if (s.charAt(i) !== '`' || (i > 0 && s.charAt(i - 1) === '\\')) {
-      out += s.charAt(i)
-      i++
-      continue
-    }
-    const n = runOf(s, i, '`')
-    let k = i + n
-    let found = false
-    while (k < s.length) {
-      if (s.charAt(k) === '`') {
-        const m = runOf(s, k, '`')
-        if (m === n) {
-          found = true
-          break
-        }
-        k += m
-      } else k++
-    }
-    if (found) {
-      out += ' '
-      i = k + n
-    } else {
-      out += s.slice(i, i + n)
-      i += n
-    }
-  }
-  return out
-}
-
-/**
- * The text minus what Markdown renders as code: fenced blocks (``` or ~~~, closed by a fence of
- * the same character at least as long, or by the end of the text) and inline code spans. Indented
- * code blocks are not handled, nor a fence inside a list item or a blockquote, nor a code span
- * running over two lines: an `<img` in those still counts.
- */
-export function withoutCode(markdown: string): string[] {
-  const out: string[] = []
-  let fence: { ch: string; len: number } | undefined
-  for (const line of markdown.split('\n')) {
-    const t = line.replace(/^ ? ? ?/, '')
-    const c = t.charAt(0)
-    if (fence !== undefined) {
-      const n = runOf(t, 0, fence.ch)
-      if (c === fence.ch && n >= fence.len && /^[ \t\r]*$/.test(t.slice(n))) fence = undefined
-      continue
-    }
-    if (c === '`' || c === '~') {
-      const n = runOf(t, 0, c)
-      if (n >= 3 && !(c === '`' && t.slice(n).includes('`'))) {
-        fence = { ch: c, len: n }
-        continue
-      }
-    }
-    out.push(stripSpans(line))
-  }
-  return out
-}
-
-/** The images a pull request's description carries: Markdown ones and HTML ones, code left out. */
-export function countShots(body: string): number {
-  const image = /!\[[^\]\n]*\]\([^)\n]+\)|<img[ \t\r\v\f]/gi
-  return withoutCode(body).reduce((n, line) => n + (line.match(image)?.length ?? 0), 0)
-}
-
 // ----- the command -----
 
 interface Context {
@@ -436,7 +357,7 @@ const last = (found: readonly [string, string][], flag: string): string => found
 /** Either side may abbreviate the other; the shorter one must still identify a commit. */
 function sameCommit(ctx: Context, a: string, b: string): boolean {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a]
-  if (short.length < 7) die(ctx, `ready: head ${short} is too short to identify a commit (7 characters at least)`)
+  if (short.length < 7) die(ctx, `head ${short} is too short to identify a commit (7 characters at least)`)
   return long.startsWith(short)
 }
 
@@ -796,7 +717,7 @@ function review(ctx: Context, id: string, args: readonly string[]): void {
   // Norms is on demand: --norms is given only when a norms check ran, `tool`, or the project ships
   // none, `none`, and nothing else: `none` is a fact about the PROJECT.
   if (norms !== '' && norms !== 'tool' && norms !== 'none') die(ctx, `review: unknown norms value: ${norms} (expected tool, or none when the project ships no norms check)`)
-  // Only the LAST review is kept: the question `ready` asks is about the head in front of it now.
+  // Only the LAST review is kept.
   // It raises no `rounds`: the review verdict tool counts the round, once, on the row naming the pull request.
   const at = stamp(ctx)
   rewrite(ctx, id, row => {
@@ -838,7 +759,7 @@ function verdict(ctx: Context, id: string, args: readonly string[]): void {
   const unreviewed = reviewedHead === ''
   // `--reviewed`: the verdict is the review of its head (the review tool's), so a row whose review
   // is of another head, or of none, gets a review at this one, as `review` would write it.
-  // The same commit either side may abbreviate, as `ready` reads it: a stored head too short to name one is another head.
+  // The same commit either side may abbreviate: a stored head too short to name one is another head.
   const replaced = reviewed && !(reviewedHead.length >= 7 && sameCommit(ctx, reviewedHead, head))
   if (unreviewed && !reviewed) warn(ctx, `verdict: row ${id} has no review recorded: recording the verdict anyway`)
   const at = stamp(ctx)
@@ -884,90 +805,6 @@ function fixed(ctx: Context, id: string, args: readonly string[]): void {
     r['review'] = object
   })
   noteStep(ctx, 'fixed', id, 'correction', 'end', head)
-}
-
-function surface(ctx: Context, id: string, args: readonly string[]): void {
-  let kind = ''
-  let pr = ''
-  let reason = ''
-  for (let k = 0; k < args.length; k++) {
-    const flag = args[k] ?? ''
-    if (flag !== '--ui' && flag !== '--minor' && flag !== '--none') die(ctx, `surface: unknown option ${flag}`)
-    if (kind !== '') die(ctx, 'surface: give one of --ui, --minor or --none')
-    if (flag === '--ui') [kind, pr] = ['ui', args[++k] ?? '']
-    else if (flag === '--minor') [kind, reason] = ['minor', args[++k] ?? '']
-    else kind = 'none'
-  }
-  if (kind === '') die(ctx, 'surface: give one of --ui <owner/repo>#<n>, --minor <reason> or --none')
-  if (kind === 'ui' && !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+$/.test(pr)) die(ctx, `surface: --ui takes the pull request as <owner/repo>#<number>, got: ${pr || 'nothing'}`)
-  if (kind === 'minor' && reason === '') die(ctx, 'surface: --minor needs the reason the operator will read')
-  const at = stamp(ctx)
-  rewrite(ctx, id, row => { row['surface'] = { kind, pr, reason, at } })
-  if (kind === 'ui') noteLink(ctx, 'orchestrator.dispatch.surface', id, {}, { repo: pr.slice(0, pr.indexOf('#')), pr: Number(pr.slice(pr.indexOf('#') + 1)) })
-}
-
-function audit(ctx: Context, id: string, args: readonly string[]): void {
-  let head = ''
-  let images = ''
-  const defects: string[] = []
-  for (let k = 0; k < args.length; k++) {
-    const flag = args[k] ?? ''
-    const value = args[k + 1] ?? ''
-    if (flag === '--head') head = value
-    else if (flag === '--images') images = value
-    else if (flag === '--defect') {
-      if (value === '') die(ctx, 'audit: --defect needs the defect, as the operator will read it')
-      defects.push(value)
-    } else die(ctx, `audit: unknown option ${flag}`)
-    k++
-  }
-  if (head === '') die(ctx, 'audit: --head is required')
-  if (head.length < 7) die(ctx, `audit: head ${head} is too short to identify a commit (7 characters at least)`)
-  if (!/^[1-9][0-9]*$/.test(images)) die(ctx, `audit: --images takes the number of images the screenshots agent audited, got: ${images || 'nothing'}`)
-  const at = stamp(ctx)
-  rewrite(ctx, id, row => { row['audit'] = { head, images: Number(images), defects, at } })
-}
-
-async function ready(ctx: Context, id: string, args: readonly string[]): Promise<void> {
-  const head = last(options(ctx, 'ready', args, ['--head']), '--head')
-  if (head === '') die(ctx, 'ready: --head is required')
-  const row = rowOf(ctx, id)
-  const reviewed = text(or(field(row['review'], 'head'), ''))
-  const fixedHead = text(or(field(field(row['review'], 'fixed'), 'head'), ''))
-  // The surface first, before any reading of the heads: a pull request with no screenshot is not
-  // ready whatever was reviewed, and the no-review warning below must not let it by.
-  const surfaceOf = row['surface']
-  const kind = text(or(field(surfaceOf, 'kind'), ''))
-  const pr = text(field(surfaceOf, 'pr'))
-  let surfaceLine = ''
-  if (kind === '') die(ctx, `ready: row ${id} does not say whether its pull request changes a frontend surface: record it with \`surface\` (--ui <owner/repo>#<n>, --minor <reason> or --none)`)
-  if (kind === 'ui') {
-    const at = pr.lastIndexOf('#')
-    const read = await ctx.deps.run(['gh', 'pr', 'view', pr.slice(at + 1), '-R', at === -1 ? pr : pr.slice(0, at), '--json', 'body', '-q', '.body'])
-    if (read.status !== 0) die(ctx, `ready: could not read the description of ${pr}: its screenshots are unverified, not ready`)
-    // A markdown image or an HTML one, which is what an uploaded attachment becomes; code is text.
-    const shots = countShots(read.stdout.replace(/\n+$/, ''))
-    if (shots === 0) die(ctx, `ready: ${pr} changes a frontend surface and its description carries no screenshot: not ready`)
-    // Counted is not looked at: the screenshots agent's audit of every image, at a head the rules
-    // below accept, with no defect seen.
-    const recorded = row['audit']
-    if (!truthy(recorded)) die(ctx, `ready: no audit of the images on ${pr} is recorded: the screenshots agent audits each one, and the audit is recorded with \`audit <record> ${id} --head <sha> --images <n>\`: not ready`)
-    const aHead = text(field(recorded, 'head'))
-    const aImages = asNumber(field(recorded, 'images'))
-    if (![head, reviewed, fixedHead].some(h => h !== '' && sameCommit(ctx, aHead, h))) {
-      die(ctx, `ready: the images on ${pr} were audited at ${aHead}, head is ${head}: audit them again at the head in front of you`)
-    }
-    if (aImages < shots) die(ctx, `ready: the audit covers ${aImages} image(s), the description of ${pr} carries ${shots}: audit every image`)
-    const defects = asList(field(recorded, 'defects'))
-    if (defects.length > 0) die(ctx, `ready: the audit of ${pr} recorded ${defects.length} defect(s): ${defects.map(text).join('; ')}. Fix each one, retake the capture, and audit again: not ready`)
-    surfaceLine = `${shots} screenshot(s) on ${pr}, audited clean at ${aHead}`
-  } else if (kind === 'minor') {
-    surfaceLine = `frontend change ruled minor: ${text(field(surfaceOf, 'reason'))} - tell the operator this reason with the ready`
-  } else if (kind === 'none') {
-    surfaceLine = 'no frontend surface'
-  }
-  // The review at the head and the `Ready` label are the github ready gate's, never this pre-check's.
-  say(ctx, `ready: row ${id}: ${surfaceLine}`)
 }
 
 async function cost(ctx: Context, id: string, args: readonly string[]): Promise<void> {
@@ -1332,7 +1169,7 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'summary') return summary(ctx, rest)
   if (cmd === 'yield') return yieldReport(ctx, rest)
   if (cmd === 'goals') return goals(ctx, rest)
-  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, surface, audit, ready, close, defer, undefer, seen, finish, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
+  if (!WRITES.has(cmd)) die(ctx, `unknown subcommand: ${cmd} (expected open, round, review, verdict, fixed, close, defer, undefer, seen, finish, blocker, note, agent, escaped, cost, summary, goals, pr or pr-archive)`)
   const id = argv[2] ?? ''
   if (id === '') die(ctx, `${cmd}: a row id is required`)
   requireRow(ctx, cmd, id)
@@ -1349,9 +1186,6 @@ async function dispatch(ctx: Context, argv: readonly string[]): Promise<void> {
   if (cmd === 'review') return review(ctx, id, args)
   if (cmd === 'verdict') return verdict(ctx, id, args)
   if (cmd === 'fixed') return fixed(ctx, id, args)
-  if (cmd === 'surface') return surface(ctx, id, args)
-  if (cmd === 'audit') return audit(ctx, id, args)
-  if (cmd === 'ready') return ready(ctx, id, args)
   if (cmd === 'cost') return cost(ctx, id, args)
   if (cmd === 'facts') return facts(ctx, id, args)
   if (cmd === 'close') return close(ctx, id, args)
