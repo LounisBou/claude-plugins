@@ -28,6 +28,7 @@ import argparse
 import collections
 import fcntl
 import glob
+import contextlib
 import json
 import os
 import queue
@@ -66,6 +67,8 @@ CLONE_MAX = 20 * 60  # above a clone and its project's own setup (workspace.ts S
 LAUNCH_MAX = 300  # the launcher waits for the tab, the host and the mode in turn
 END_MAX = 10  # what a script stopped has to end what it started
 TITLE_MAX = 40
+UNSEEN = ("Cc", "Cf", "Zs", "Zl", "Zp")
+FILLERS = "\uf000\uf001\uf002\uf003"  # the private signs iTerm2 fills the cells of a tab or a wide sign with
 STRANGE_MAX = 10  # codes told of a box that is not as expected
 READY_MAX = 30  # until a session just opened shows its prompt; PROMPT_MAX for one already open
 ABOUT_MAX = 12  # facts of a subject, and the length of one
@@ -476,10 +479,10 @@ def until(place, wanted, most):
 
 
 def seen(text):
-    """The signs of a text that show: neither its blanks nor those a terminal keeps for itself (fillers, zero-width ones),
-    an apostrophe the same whichever way it is drawn."""
+    """The signs of a text that show: neither its blanks nor the controls, zero-width signs and fillers of a terminal, an
+    apostrophe the same whichever way it is drawn. A sign this Python does not know, a recent emoji, is one that shows."""
     signs = unicodedata.normalize("NFKC", text).replace("\u2019", "'")
-    return "".join(sign for sign in signs if unicodedata.category(sign)[0] not in "CZ")
+    return "".join(sign for sign in signs if sign not in FILLERS and unicodedata.category(sign) not in UNSEEN)
 
 
 def alone(held, text):
@@ -529,9 +532,11 @@ def typed(target, text, kept):
 
     now = until(place, came, max(PROMPT_MAX, place.wait))
     if not came(now):
+        ended = kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
         if now:
-            print(apart(now, text), file=sys.stderr)
-        return kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
+            with contextlib.suppress(OSError):  # a caller that is gone reads no log
+                print(apart(now, text), file=sys.stderr, flush=True)
+        return ended
     if not place.enter():
         return kept("clipboard", "no-prompt")
 

@@ -341,12 +341,25 @@ class Delivery(Sessions):
     def test_a_text_is_alone_whatever_the_terminal_keeps_for_itself(self):
         for held in ("m'entends\u0000\u0000", "\u200bm\u2019entends", "m'en\n  tends\uf001"):
             self.assertTrue(desk.alone(held, "m'entends"), held)
-        for held in ("m'entends-tu", "brouillon m'entends", ""):
+        for held in ("m'entends-tu", "brouillon m'entends", "\U0001fae1 m'entends", "\uf8ff m'entends", ""):
             self.assertFalse(desk.alone(held, "m'entends"), held)
 
     def test_a_box_not_as_expected_is_told_without_its_words(self):
         said = desk.apart("brouillon\uf001 → bonjour", "bonjour")
         self.assertEqual(said, "the box shows 17 signs for 7, U+0020, U+2192, U+F001")
+
+    def test_a_text_not_sent_is_copied_even_when_no_one_reads_the_log(self):
+        class Gone:
+            def write(self, _):
+                raise BrokenPipeError
+
+            def flush(self):
+                raise BrokenPipeError
+
+        target = self.session("brouillon ")
+        with self.bare(target), mock.patch.object(sys, "stderr", Gone()):
+            self.assertEqual(self.give(target), ("clipboard", "added"))
+        self.assertEqual(self.clipboard, ["bonjour"])
 
     def test_a_question_on_the_screen_receives_no_key(self):
         self.assertEqual(self.give(self.session(mode="menu")), ("clipboard", "no-prompt"))
