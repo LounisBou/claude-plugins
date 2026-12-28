@@ -58,6 +58,7 @@ BORN_MAX = 10.0  # iTerm2's tab, its shell and tmux
 PROMPT_MAX = 3.0  # a session's box after a paste
 SENT_MAX = 10.0  # the same after Enter, on a loaded Mac
 LOOK = 0.1
+DRAWN = 0.2  # what a box takes to show a key, as a rule: the look that comes with the key waits that long
 RUN_MAX = 10
 VIEW_MAX = 20  # the plugin's own files
 KEPT = 24 * 3600  # an answered id
@@ -328,7 +329,19 @@ def pane_on(tty):
     return None
 
 
-class Pane:
+class Place:
+    """Where a session types. Each way to it costs far more than what is done there, a second on another machine: what
+    finds it, pastes or presses Enter brings the screen back too, in `shown`, for the next look."""
+
+    shown = None
+
+    def look(self):
+        """The screen the last act brought back, once, else a new one."""
+        shown, self.shown = self.shown, None
+        return self.screen() if shown is None else shown
+
+
+class Pane(Place):
     """A session in a pane of tmux, which says what is dimmed."""
 
     dims = True
@@ -355,31 +368,38 @@ class Pane:
     def there(self):
         return self.server is not None
 
+    def captured(self):
+        return ["capture-pane", "-p", "-e", "-t", self.pane]
+
     def screen(self):
-        done = self.run(["-S", self.server, "capture-pane", "-p", "-e", "-t", self.pane])
+        done = self.run(["-S", self.server] + self.captured())
         return done.stdout.decode("utf-8", "replace") if done and done.returncode == 0 else ""
 
     def paste(self, text):
         name = "desk-%d" % os.getpid()
-        loaded = self.run(["-S", self.server, "load-buffer", "-b", name, "-"], text.encode())
-        if not loaded or loaded.returncode != 0:
-            return False
-        # Its scrolled-back view would take the paste and swallow Enter. Not in it, this says no and changes nothing.
-        self.run(["-S", self.server, "send-keys", "-t", self.pane, "-X", "cancel"])
-        done = self.run(["-S", self.server, "paste-buffer", "-p", "-r", "-d", "-b", name, "-t", self.pane])
+        # Its scrolled-back view would take the paste and swallow Enter. tmux stops at the first command that fails.
+        done = self.run(["-S", self.server, "load-buffer", "-b", name, "-", ";",
+                         "if-shell", "-F", "-t", self.pane, "#{pane_in_mode}", "send-keys -t %s -X cancel" % self.pane, ";",
+                         "paste-buffer", "-p", "-r", "-d", "-b", name, "-t", self.pane, ";",
+                         "run-shell", "-d", str(DRAWN), ";"] + self.captured(), text.encode())
         if done and done.returncode == 0:
+            self.shown = done.stdout.decode("utf-8", "replace")
             return True
         self.run(["-S", self.server, "delete-buffer", "-b", name])
         return False
 
     def enter(self):
         """Presses Enter where the box still shows, in one command: False when it no longer did."""
-        done = self.run(["-S", self.server, "if-shell", "-F", "-t", self.pane, BOX_SHOWS,
-                         "send-keys -t %s Enter" % self.pane, "display-message -p " + REFUSED])
-        return done is None or done.stdout.decode("utf-8", "replace").strip() != REFUSED
+        pressed = "send-keys -t %s Enter ; run-shell -d %s ; %s" % (self.pane, DRAWN, " ".join(self.captured()))
+        done = self.run(["-S", self.server, "if-shell", "-F", "-t", self.pane, BOX_SHOWS, pressed, "display-message -p " + REFUSED])
+        said = done.stdout.decode("utf-8", "replace") if done and done.returncode == 0 else None
+        if said is not None and said.strip() == REFUSED:
+            return False
+        self.shown = said
+        return True
 
 
-class Tab:
+class Tab(Place):
     """A session in a tab of iTerm2, whose text comes without its dimming: a hint reads as typed text."""
 
     dims = False
@@ -396,22 +416,30 @@ class Tab:
             "      end repeat", "    end repeat", "  end repeat", 'end tell', 'return "missing"']))
         return None if said is None or said.strip() == "missing" else said
 
+    CONTENTS = "return (contents of s) as text"
+    DRAWN_CONTENTS = "delay %s\n%s" % (DRAWN, CONTENTS)
+
     def there(self):
-        return self.ask('return "here"') is not None
+        self.shown = self.ask(self.CONTENTS)
+        return self.shown is not None
 
     def screen(self):
-        return self.ask("return (contents of s) as text") or ""
+        return self.ask(self.CONTENTS) or ""
 
     def paste(self, text):
-        return self.ask('tell s to write text (character id 27) & "[200~" & %s & (character id 27) & "[201~" newline no\n'
-                        'return "done"' % applescript(text)) is not None
+        self.shown = self.ask('tell s to write text (character id 27) & "[200~" & %s & (character id 27) & "[201~" newline no\n'
+                              '%s' % (applescript(text), self.DRAWN_CONTENTS))
+        return self.shown is not None
 
     def enter(self):
         """The same, in one script. The signs are compared by their codes: AppleScript takes one space for another."""
         said = self.ask('set shown to (contents of s) as text\n'
                        'if (id of shown) does not contain {%s} then return "%s"\n'
-                       'tell s to write text (character id 13) newline no\nreturn "done"' % (", ".join(str(ord(sign)) for sign in BOX), REFUSED))
-        return said is None or said.strip() != REFUSED
+                       'tell s to write text (character id 13) newline no\n%s' % (", ".join(str(ord(sign)) for sign in BOX), REFUSED, self.DRAWN_CONTENTS))
+        if said is not None and said.strip() == REFUSED:
+            return False
+        self.shown = said
+        return True
 
 
 class Far(Pane):
@@ -431,8 +459,11 @@ class Far(Pane):
             return None
 
     def there(self):
-        done = self.run(["-S", self.server, "list-panes", "-t", self.pane])
-        return done is not None and done.returncode == 0
+        done = self.run(["-S", self.server] + self.captured())
+        if done is None or done.returncode != 0:
+            return False
+        self.shown = done.stdout.decode("utf-8", "replace")
+        return True
 
 
 def far(key):
@@ -472,7 +503,7 @@ def until(place, wanted, most):
     """What a box holds once it is as wanted, else what the last look found: one look at least."""
     end = time.monotonic() + most
     while True:
-        now = prompt(place.screen())
+        now = prompt(place.look())
         if wanted(now) or time.monotonic() >= end:
             return now
         time.sleep(LOOK)
@@ -518,7 +549,7 @@ def typed(target, text, kept):
     place = place_of(target)
     if place is None:
         return kept("failed", "gone")
-    held = prompt(place.screen())
+    held = prompt(place.look())
     if held is None:
         return kept("clipboard", "no-prompt")
     # Where a hint reads as typed text, a box that already looks as it would after the paste cannot tell the paste came.
