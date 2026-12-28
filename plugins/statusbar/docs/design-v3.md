@@ -5,8 +5,7 @@
 > is `statusline/statusline.sh`, installed as `statusbar/statusline-core.sh`
 > behind the entry point `statusbar/statusline.sh` (the former
 > `~/.claude/statusline-command.sh` is archived by the installer); a quota at
-> 80 % or more also carries `⚠`; the tokens are shown against the orchestrator's
-> context gate in an orchestration session; the settings file is read as data.
+> 80 % or more also carries `⚠`; the settings file is read as data.
 
 Date: 2026-07-28 · Status: shipped.
 
@@ -47,8 +46,7 @@ ctx: 26% │ 5h: 47% ▓▓▓▓▓░░░░░ → 2h13 │ 7d: 50% ▓▓�
 
 ## Settings (new toggles, default 1)
 
-`SHOW_CONTEXT`, `SHOW_CONTEXT_TOKENS` (tokens beside the percentage, against the
-gate in an orchestration session), `SHOW_GIT_STATUS` (the `*↑↓{}` extras only — `SHOW_BRANCH`
+`SHOW_CONTEXT`, `SHOW_CONTEXT_TOKENS` (tokens beside the percentage), `SHOW_GIT_STATUS` (the `*↑↓{}` extras only — `SHOW_BRANCH`
 still governs the whole segment), `SHOW_SESSION_NAME`, `SHOW_LINES_CHANGED`,
 `RESET_COUNTDOWN`.
 

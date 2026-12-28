@@ -93,7 +93,7 @@ A pull request's rounds are its check plan's `review` max.
 Triggers, each a thing you have read:
 
 - the worker STOPs twice on the same ambiguity;
-- the worker crosses the context gate without a single push.
+- the worker is compacted without a single push.
 
 An escalation IS a rotation — fresh session, resume brief, one notch up the class's ladder, the brief carrying the evidence that triggered it. **Never de-escalate inside a phase**: a drop applies to the next dispatch of that class.
 

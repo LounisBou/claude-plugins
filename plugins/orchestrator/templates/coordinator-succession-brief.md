@@ -4,7 +4,7 @@
 
 ## The takeover
 
-You are the SUCCESSOR COORDINATOR of this machine. Your predecessor, `{{PREDECESSOR}}` on the tty {{PREDECESSOR_TTY}}, reached its gate. `brief.sh coordinator-takeover` printed this text from the state; nothing of it is a file. Load `orchestrator:coordination` FIRST: it is the rulebook.
+You are the SUCCESSOR COORDINATOR of this machine. Your predecessor, `{{PREDECESSOR}}` on the tty {{PREDECESSOR_TTY}}, hands over on the operator's word. `brief.sh coordinator-takeover` printed this text from the state; nothing of it is a file. Load `orchestrator:coordination` FIRST: it is the rulebook.
 
 ## The state at the takeover
 

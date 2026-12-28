@@ -213,8 +213,7 @@ join_sep() {
   if [ -n "$1" ]; then printf '%s%s%s' "$1" "$separator" "$2"; else printf '%s' "$2"; fi
 }
 
-# Core's contracts as data: where the measure files lie (orchestration.ts) and the prefixes of
-# the session names (names.ts). Read before the first line: the plan is named on line 1.
+# Core's contract as data: the module's directory (orchestration.ts). Read before the first line: the plan is named on line 1.
 case ${BASH_SOURCE[0]} in */*) here=${BASH_SOURCE[0]%/*} ;; *) here=. ;; esac
 contract="$here/../core/orchestration.json"
 
@@ -399,24 +398,6 @@ data_root() {
   printf '%s\n' "${dir:-$1}"
 }
 
-# The session's context gate, in tokens: the figure the orchestrator's module writes in the
-# session's measure file at each turn, so the bar shows the gate the session is held to.
-# Prints nothing without a measure file.
-# The gate only applies to orchestration sessions: a name of one of core's prefixes, a blank
-# before its colon or none.
-ctx_gate_tokens() {
-  local name=${session_name#\"} module dir file
-  case "$session_id" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
-  [ -f "$contract" ] || return 0
-  IFS=' ' read -r module dir <<<"$(jq -r --arg name "$name" --slurpfile names "$here/../core/names.json" 'select(($names[0].roles + $names[0].former + $names[0].review) | keys
-    | any(. as $w | $name | startswith($w + ":") or startswith($w + " :"))) | .measure | "\(.module_dir) \(.dir)"' "$contract" 2>/dev/null)"
-  [ -n "$dir" ] || return 0
-  # The module's directory is the data root of the config dir's, as the module writes it.
-  file="$(data_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/$module")/$dir/$session_id.json"
-  [ -f "$file" ] || return 0
-  jq -r '.gate_tokens // empty' "$file" 2>/dev/null
-}
-
 # The operator's open questions, for the sessions that handle them: an orchestrator, a coordinator
 # or an auditor (a name of those prefixes, a blank before its colon or none); any other session
 # prints nothing. Core's contracts say where the orchestrator's state lies (the data root of the
@@ -520,8 +501,6 @@ if [ "$show_ctx" = "1" ]; then
     ctx_text="ctx: ${cpct}%"
     if [ "$show_ctx_tokens" = "1" ] && is_number "$ctx_used"; then
       ctx_text="${ctx_text} · $(fmt_tokens "$ctx_used")"
-      gate=$(ctx_gate_tokens)
-      is_number "$gate" && ctx_text="${ctx_text}/$(fmt_tokens "$gate")"
     fi
     if [ "$cpct" -ge 80 ]; then
       line2=$(join_sep "$line2" "${RED}⚠ ${ctx_text}${RESET}")

@@ -24,7 +24,7 @@ $SCRIPT list
     # each listed as a session of its own, and is no session.
 
 $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --effort <low|medium|high|xhigh|max> | --inherit-model) [--permission-mode auto] \
-    --title "Work: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] [--gate-tokens <N>] \
+    --title "Work: <subject>" --brief <brief-path> --orchestrator "<name [ref]>" [--right-of self | --successor] [--mcp <name>] \
     [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
     # --brief lints the brief (skills/orchestrator/scripts/brief-lint.sh) before any tab
     # exists; a finding no longer refuses the spawn — it is printed on stderr as a warning
@@ -54,16 +54,6 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     # servers?" dialog, which strict otherwise makes moot, is pre-answered so the session
     # never parks on it. Off unless asked — the default launch is byte-for-byte unchanged
     # without it. `rotate` forwards it like any other spawn option.
-    # --gate-tokens <N>: THIS session's context gate, a positive integer of tokens; zero,
-    # a negative, a fraction or a non-number is refused before a tab exists. The launch then
-    # exports ORCHESTRATOR_CONTEXT_GATE_TOKENS=<N> beside ORCHESTRATOR_SPAWNED=1, so the
-    # module's context gate and its band, which both read it from their environment, use
-    # it. The gate is the
-    # smaller of the option and the window's percentage gate. With --brief, the startup
-    # prompt adds « Your context gate is the smaller of <N> tokens and the percentage of the
-    # reported window » (a --prompt or --prompt-file spawn gets the export, not that line); a brief
-    # that says 300,000 is not rewritten. A successor does not inherit
-    # the predecessor's gate: it carries one only if the option is given. `rotate` forwards it.
     # --keep-tool <name> / --drop-tool <name>: the session's tools are CHOSEN too (§65). Every
     # launched session is started with `--disallowedTools` naming the tools no session has
     # called: Artifact, SendFeedback, Workflow, ScheduleWakeup and ReportFindings; a `Work:` title also loses the three
@@ -204,7 +194,7 @@ $SCRIPT move --tty /dev/ttysNNN (--right-of self | --right-of /dev/ttysMMM | --l
     # walking up the process tree.
 
 $SCRIPT rotate --dir <workdir> --old-tty <tty> [--trust] [--tier <tier> | --model <name> --effort <level>] [--expect-title <s>] \
-    [--title <t>] [--prompt <text> | --prompt-file <path>] [--right-of self | --left-of <tty>] [--mcp <name>] [--gate-tokens <N>] \
+    [--title <t>] [--prompt <text> | --prompt-file <path>] [--right-of self | --left-of <tty>] [--mcp <name>] \
     [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
     # spawns the replacement FIRST and verifies it is running, then closes the old tab
     # Before any spawn it refuses (`rotate: refused: …`, exit 1, nothing spawned) whatever

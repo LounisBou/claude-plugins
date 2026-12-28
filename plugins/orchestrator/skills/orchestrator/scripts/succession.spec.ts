@@ -94,11 +94,11 @@ test('takeover prints the fixed instructions filled from the state, and writes n
   assert.deepEqual(['succession-brief.md', 'state.md'].filter(f => existsSync(join(w.briefs, f))), [])
 })
 
-test('state prints the live state alone for a session compacted in place: no predecessor, no step, no owner passed', () => {
+test('state prints the live state alone for a session compacted: no predecessor, no step, no owner passed', () => {
   const w = world()
   assert.equal(w.inPlace(), 0)
   const text = w.text()
-  assert.ok(text.startsWith('# State of belt, read after a compaction in place\n\n'))
+  assert.ok(text.startsWith('# State of belt, read after a compaction\n\n'))
   assert.ok(text.includes('no predecessor, nothing to confirm, close or announce'))
   assert.ok(text.includes('\n## Live state'))
   assert.ok(text.includes(`State directory: \`${w.state}\``))

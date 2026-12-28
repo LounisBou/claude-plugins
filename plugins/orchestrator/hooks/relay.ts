@@ -1,7 +1,7 @@
 // hooks/relay.ts
 // The end of an orchestrator's turn, read by the module: the wait it declared (declare_wait)
 // says whether the turn waits on the operator or reports its work done. An agent's turn ends the same way on its status line, reported to its
-// orchestrator instead, and its gate crossing too (supervision.ts). The wait lands in the session's store row (supervision.ts), where the
+// orchestrator instead (supervision.ts). The wait lands in the session's store row (supervision.ts), where the
 // pane, /orchestrator:status and the coordinator's facts read it, and once in the
 // coordinator's hands: an entry of its round when it runs on this machine (round.ts), the
 // closing proposal left for its pull when it runs on another (supervision.ts leaveProposal).
@@ -402,12 +402,6 @@ export function openQuestions(prior: RelayedWait | null): HeldQuestion[] | null 
   if (typeof prior?.blocks !== 'string' || prior.blocks === '') return null
   const held = heldQuestion(prior) ?? heldQuestion({ ...prior, relayed: prior?.pending_key ?? null })
   return held && held.since !== null ? [{ since: held.since, blocks: held.blocks }] : []
-}
-
-// An agent's measure crossing the gate its session runs under, the one line sent to its
-// orchestrator once per crossing: the figures, never an instruction.
-export function gateText(name: string, tokens: number, percent: number): string {
-  return `[module] ${name} context ${tokens.toLocaleString('en-US')} (${percent}%) — at the gate`
 }
 
 // The deduplication key of an agent's turn that ended without its status line, kept in the

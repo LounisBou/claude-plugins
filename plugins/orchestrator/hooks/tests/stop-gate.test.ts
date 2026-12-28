@@ -13,7 +13,7 @@ import {
   orchestrationOf, ownerOf, isOwnRecord, recordsWithOpenRows,
   waitLine, unansweredQuestions, questionsLeft, launchRefusal, refusedLaunchLeft, proseQuestionLeft,
 } from '../stop-gate.ts'
-import { gateAnnouncement, register as registerGuards } from '../guards.ts'
+import { register as registerGuards } from '../guards.ts'
 import { deleteSession } from '../supervision.ts'
 import { oweRound, owedOf, settleOwed } from '../review-close.ts'
 import { register as registerRedTests, LIGHT_CI } from '../red-tests.ts'
@@ -2856,10 +2856,6 @@ test('a hold listed but unreadable still rests the successor', async () => {
   const { dollar } = fakeDollar({ launchName: 'Orch: belt' })
   const files = { 'Orch: belt.hold.json': JSON.stringify(CANCELLED), 'Orch: belt.flight.json': JSON.stringify(SUCCESSOR_FLIGHT) }
   expect((await endTurn(mounted().handlers, successionDir(dollar, files, ['Orch: belt.hold.json']))).block).toBeUndefined()
-})
-
-test('past the gate, an orchestrator is told nothing: the module compacts it in place', () => {
-  expect(gateAnnouncement({ tripped: true, words: '315k/300k' }, 'orchestrator')).toBe('')
 })
 
 test('right after a predecessor records his hold, it holds its work again; a hold command that failed changes nothing', async () => {

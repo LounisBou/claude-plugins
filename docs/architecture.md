@@ -60,7 +60,7 @@ The lifecycle, the definition of done and the artifact formats belong to the `me
 (decision 0008). The others are roles in it and point at it: implement runs it alone, the
 orchestrator runs it with implementer sessions for work ending in a pull request, norms and
 pr-review supply reviews to github's ready gate, bugs-bot turns
-reports into its inputs, statusbar shows a session's context against the orchestrator's gate.
+reports into its inputs, statusbar shows an orchestration's voie rapide.
 cloudflare stands outside it, and preview, which serves a project's PoCs and pull requests at one address, beside it; telemetry observes every role and changes only what it has archived (the files of closed rows, below the orchestrator's module directory, removed once the logs repository holds them); learning reads what the roles journal and changes none.
 
 A session of no role is primary or secondary (the operator's words, 2026-12-25). A primary one is a

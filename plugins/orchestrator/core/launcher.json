@@ -156,12 +156,6 @@
           "kind": "flag"
         },
         {
-          "flag": "--gate-tokens",
-          "dest": "gate_tokens",
-          "kind": "value",
-          "default": null
-        },
-        {
           "flag": "--compact-window",
           "dest": "compact_window",
           "kind": "value",

@@ -184,12 +184,10 @@ test('an agent whose tty a newer chain of a dead owner also names stays under th
   expect(deck.unattached_agents.map(a => a.name)).toEqual(['Agent: loose'])
 })
 
-test('the gate is the gauge\'s own: tokens past 300,000 on a wide window, the env\'s when given', () => {
+test('a context past 300,000 tokens on a wide window is marked for the deck\'s reader', () => {
   const deck = deckOf(input())
   expect(deck.orchestrators[0]!.agents[0]!.context.past_gate).toBe(true)
   expect(deck.orchestrators[0]!.context.past_gate).toBe(false)
-  const raised = deckOf(input({ gate: { gateTokens: 400000 } }))
-  expect(raised.orchestrators[0]!.agents[0]!.context.past_gate).toBe(false)
 })
 
 test('a wait is carried with what it blocks, urgent when its open round entry is', () => {
@@ -221,7 +219,7 @@ test('the deck is byte for byte the format the Stream Deck reads', () => {
     at: AT,
   }
   const withUsage = { ...local, 'sessions/s-orch': { ...local['sessions/s-orch']!, usage } }
-  expect(deckText(deckOf(input({ local: withUsage, gate: { gate: 40 } })))).toBe(GOLDEN_DECK)
+  expect(deckText(deckOf(input({ local: withUsage })))).toBe(GOLDEN_DECK)
 })
 
 test('the text is one line of JSON', () => {

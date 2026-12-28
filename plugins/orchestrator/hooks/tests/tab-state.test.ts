@@ -3,7 +3,7 @@
 // (tab-state.ts, wired in supervision.ts): one word per state, written only when it changes,
 // only inside a home session, and a failing tmux call never fails the hook.
 import { expect, test } from 'claude-code/testing'
-import { homeArgv, stateArgv, windowOf, panesArgv, panesOf, pullRequestsRead, stateAfterPr, stateAfterTurn, stateAfterMeasure, targetOf } from '../tab-state.ts'
+import { homeArgv, stateArgv, windowOf, panesArgv, panesOf, pullRequestsRead, stateAfterPr, stateAfterTurn, targetOf } from '../tab-state.ts'
 import { register } from '../register.ts'
 import { setSessionWindow } from '../supervision.ts'
 import { logLineOf, lockRun } from './fakes.ts'
@@ -44,7 +44,7 @@ test('the panes of the server are listed with their ttys and the state each wind
 
 test('a merged or closed pull request puts its agent over, once; an open one moves only a delivery, by its Ready label', () => {
   for (const state of ['MERGED', 'CLOSED']) {
-    for (const shown of ['', 'idle', 'held', 'review', 'done', 'gate']) expect(stateAfterPr(shown, { state, ready: true })).toBe('over')
+    for (const shown of ['', 'idle', 'held', 'review', 'done']) expect(stateAfterPr(shown, { state, ready: true })).toBe('over')
     // The operator's pending question stays visible, and a turn begun since the read is left alone.
     for (const shown of ['asks', 'busy']) expect(stateAfterPr(shown, { state })).toBeNull()
     expect(stateAfterPr('over', { state })).toBeNull()
@@ -52,7 +52,7 @@ test('a merged or closed pull request puts its agent over, once; an open one mov
   expect(stateAfterPr('review', { state: 'OPEN', ready: true })).toBe('done')
   expect(stateAfterPr('done', { state: 'OPEN', ready: false })).toBe('review')
   // Nothing moves a window that shows no delivery, one already right, or one whose labels were not read.
-  for (const shown of ['', 'idle', 'busy', 'asks', 'gate', 'over']) {
+  for (const shown of ['', 'idle', 'busy', 'asks', 'over']) {
     expect(stateAfterPr(shown, { state: 'OPEN', ready: true })).toBeNull()
     expect(stateAfterPr(shown, { state: 'OPEN', ready: false })).toBeNull()
   }
@@ -88,36 +88,20 @@ test('the window is the answer when the session carries the mark, else none', ()
   expect(windowOf('\n')).toBeNull()
 })
 
-test('a turn ends on the wait it wrote, else the gate, else idle', () => {
+test('a turn ends on the wait it wrote, else idle', () => {
   // An operator wait shows ✋ only while the round holds an open entry of the session; with none, it is at rest.
-  expect(stateAfterTurn('operator', false, true)).toBe('asks')
-  expect(stateAfterTurn('operator', false, false)).toBe('idle')
-  expect(stateAfterTurn('operator', true, false)).toBe('gate')
-  expect(stateAfterTurn('question', true)).toBe('held')
-  expect(stateAfterTurn('blocked', false)).toBe('held')
+  expect(stateAfterTurn('operator', true)).toBe('asks')
+  expect(stateAfterTurn('operator', false)).toBe('idle')
+  expect(stateAfterTurn('question')).toBe('held')
+  expect(stateAfterTurn('blocked')).toBe('held')
   // An orchestrator's own done wait names no pull request: at rest, never ✓ (done is the Ready read's alone).
-  expect(stateAfterTurn('done', true)).toBe('gate')
-  expect(stateAfterTurn('done', false)).toBe('idle')
+  expect(stateAfterTurn('done')).toBe('idle')
   for (const waiting of ['operator', 'question', 'blocked', 'waiting', 'delivered', 'done', null] as const) {
-    expect(stateAfterTurn(waiting, false)).not.toBe('done')
-    expect(stateAfterTurn(waiting, true)).not.toBe('done')
+    expect(stateAfterTurn(waiting)).not.toBe('done')
   }
   // A delivery is under review until the orchestrator's read of its pull request finds it Ready.
-  expect(stateAfterTurn('delivered', false)).toBe('review')
-  expect(stateAfterTurn(null, true)).toBe('gate')
-  expect(stateAfterTurn(null, false)).toBe('idle')
-})
-
-test('a measure moves only a window at rest, onto the gate and back', () => {
-  expect(stateAfterMeasure('idle', true)).toBe('gate')
-  expect(stateAfterMeasure(null, true)).toBe('gate')
-  expect(stateAfterMeasure('gate', true)).toBeNull()
-  expect(stateAfterMeasure('gate', false)).toBe('idle')
-  expect(stateAfterMeasure('idle', false)).toBeNull()
-  for (const held of ['busy', 'asks', 'held', 'review', 'done', 'over'] as const) {
-    expect(stateAfterMeasure(held, true)).toBeNull()
-    expect(stateAfterMeasure(held, false)).toBeNull()
-  }
+  expect(stateAfterTurn('delivered')).toBe('review')
+  expect(stateAfterTurn(null)).toBe('idle')
 })
 
 // --- the wiring over a faked $ ------------------------------------------------------------
@@ -241,23 +225,6 @@ test('review when a delivery is written: done only once its pull request is read
   expect(fx.states()).toEqual(['busy', 'review'])
 })
 
-test('gate when a measure puts a window at rest past its gate, idle when it is back under', async () => {
-  const chains = mounted()
-  const fx = fake({ pane: '%14' })
-  await drive(chains, 'turn.start', fx.dollar, {})
-  fx.usage.context.tokens = 310000
-  await drive(chains, 'session.measure', fx.dollar, measured)
-  // Working: the measure is remembered, the turn's end shows it.
-  expect(fx.states()).toEqual(['busy'])
-  await drive(chains, 'turn.complete', fx.dollar, turnEnd('Still working.'))
-  expect(fx.states()).toEqual(['busy', 'gate'])
-  await drive(chains, 'session.measure', fx.dollar, measured)
-  expect(fx.states()).toEqual(['busy', 'gate'])
-  fx.usage.context.tokens = 40000
-  await drive(chains, 'session.measure', fx.dollar, measured)
-  expect(fx.states()).toEqual(['busy', 'gate', 'idle'])
-})
-
 test('the row names the window in a home session, and nothing outside one', async () => {
   const chains = mounted()
   const home = fake({ pane: '%18' })
@@ -362,11 +329,11 @@ test('a state whose write failed leaves nothing remembered, so the last one is w
 })
 
 test('held for a wait on the orchestrator, asks stays the operator\'s alone', () => {
-  expect(stateAfterTurn('operator', false, true)).toBe('asks')
-  expect(stateAfterTurn('operator', false, false)).toBe('idle')
-  expect(stateAfterTurn('blocked', false)).toBe('held')
-  expect(stateAfterTurn('question', false)).toBe('held')
-  expect(stateAfterTurn('waiting', true)).toBe('held')
+  expect(stateAfterTurn('operator', true)).toBe('asks')
+  expect(stateAfterTurn('operator', false)).toBe('idle')
+  expect(stateAfterTurn('blocked')).toBe('held')
+  expect(stateAfterTurn('question')).toBe('held')
+  expect(stateAfterTurn('waiting')).toBe('held')
 })
 
 test('held when a wait on the orchestrator is written, and asks is not shown for it', async () => {
@@ -453,15 +420,6 @@ for (const fail of ['set', 'home'] as const) {
   })
 }
 
-test('a start that finds the window with no state, then a measure past the gate, shows the gate', async () => {
-  const chains = mounted()
-  const fx = fake({ pane: '%49' })
-  await drive(chains, 'session.start', fx.dollar, started)
-  fx.usage.context.tokens = 310000
-  await drive(chains, 'session.measure', fx.dollar, measured)
-  expect(fx.states()).toEqual(['idle', 'gate'])
-})
-
 test('a start leaves a window that already shows a state as it is: a reload in a turn keeps busy', async () => {
   for (const shown of ['busy', 'review', 'over']) {
     const chains = mounted()
@@ -469,14 +427,6 @@ test('a start leaves a window that already shows a state as it is: a reload in a
     await drive(chains, 'session.start', fx.dollar, started)
     expect(fx.states()).toEqual([])
   }
-})
-
-test('a measure past the gate with the memory empty, as after a reload, keeps asks while a question is open', async () => {
-  const chains = mounted()
-  const fx = fake({ pane: '%51', tokens: 310000, shown: 'asks' })
-  fx.files.set(`${STATE}/round/q-s-one-1.json`, askedFile('s-one', 'open'))
-  await drive(chains, 'session.measure', fx.dollar, measured)
-  expect(fx.states()).toEqual(['asks'])
 })
 
 // Each orchestration has its own home server, every one with a session named `home`, and pane ids

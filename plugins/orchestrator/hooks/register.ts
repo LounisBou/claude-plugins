@@ -35,7 +35,7 @@ import { register as registerCommands, registerEnd as registerCommandsEnd, regis
 import { register as registerNaming } from './naming.ts'
 import { register as registerShortCommands } from './short-commands.ts'
 import { register as registerTerminal } from './terminal.ts'
-import { register as registerRelief } from './relief.ts'
+import { register as registerCompaction } from './compaction.ts'
 import { register as registerRemoteControl } from './remote-control.ts'
 import { logLine } from './module-io.ts'
 import type { Host, On, OnStream } from './host.ts'
@@ -97,7 +97,7 @@ export function register(on: On<Mod>): void {
   registerNaming(on)
   registerShortCommands(on)
   registerTerminal(on)
-  registerRelief(on)
+  registerCompaction(on)
   registerRemoteControl(on)
   registerLedger(on)
   registerGateRecheck(on)

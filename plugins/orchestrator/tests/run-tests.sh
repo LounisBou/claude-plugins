@@ -59,13 +59,13 @@ unset CLAUDE_CODE_SESSION_ID TMUX TMUX_PANE
 
 # The role a session carries is read by the hooks and the launcher from its environment, and a
 # session started from one inherits it. A launch's export lines carry these variables, each
-# where the launch has it, apart from those the last line of this comment names: the hooks'
-# context gate in percent, and two stand-ins a case hands the launcher. A suite run from inside
+# where the launch has it, apart from those the last line of this comment names: two
+# stand-ins a case hands the launcher. A suite run from inside
 # an auditor, an agent or a spawned orchestrator must read none of them; a case that needs one
 # sets it on its own command. `--role-probe` prints the names of the role variables the suite
 # still sees at its start, none when it cleared them all.
-# No export line of the launcher carries: ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID
-ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_PROMPT_FILE ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_SUCCEEDS ORCHESTRATOR_CONTEXT_GATE ORCHESTRATOR_CONTEXT_GATE_TOKENS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
+# No export line of the launcher carries: ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID
+ROLE_VARS='ORCHESTRATOR_SPAWNED ORCHESTRATOR_PROMPT_FILE ORCHESTRATOR_AUDITOR ORCHESTRATOR_REPORTS_TO ORCHESTRATOR_BRIEF ORCHESTRATOR_TIER ORCHESTRATOR_SUCCEEDS ORCHESTRATOR_SELF_ID ORCHESTRATOR_NEW_SESSION_ID'
 # shellcheck disable=SC2086
 unset $ROLE_VARS
 if [ "${1:-}" = --role-probe ]; then
@@ -647,12 +647,12 @@ bash "$ROOT/tests/fixtures/spawn-dry-run.sh" > "$DRYNOW" 2>&1
 check "the dry run of every spawn form is byte-identical to the recorded one" "same" \
   "$(cmp -s "$DRYGOLD" "$DRYNOW" && echo same || diff "$DRYGOLD" "$DRYNOW" | head -5)"
 # A `Work:` launch carries a compaction window (the operator's answer of 2026-12-12T09:39:15Z);
-# a review, an orchestrator, an auditor and the coordinator compact where his settings say. No line of
-# the recorded dry run, nor of this run's, that names one of those carries the host's key, and
-# one script alone writes it. The name is split here so this line is not its own finding.
+# a review and the coordinator compact where his settings say, an orchestrator and an auditor where the
+# module does (hooks/compaction.ts, his ruling of 2026-12-28). No line of the recorded dry run, nor of this
+# run's, that names one of those carries the host's key, and one script and that hook alone write it. The name is split here so this line is not its own finding.
 COMPACT_KEY="AUTO_COMPACT""_WINDOW"
-check "only a worker's launch carries a compaction window by default: the recorded dry run, this run's, and the one script that writes it" "0|0|skills/iterm-agents/scripts/iterm_agent.py" \
-  "$(grep -F "$COMPACT_KEY" "$DRYGOLD" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(grep -F "$COMPACT_KEY" "$DRYNOW" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(cd "$ROOT" && git grep -l -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' 2>/dev/null)"
+check "only a worker's launch carries a compaction window by default: the recorded dry run, this run's, and the script and the hook that write it" "0|0|hooks/compaction.ts skills/iterm-agents/scripts/iterm_agent.py" \
+  "$(grep -F "$COMPACT_KEY" "$DRYGOLD" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(grep -F "$COMPACT_KEY" "$DRYNOW" | grep -cE -- "--name .(Orch|Audit|Coord)")|$(cd "$ROOT" && git grep -l -F "$COMPACT_KEY" -- 'skills/*/scripts/*' 'hooks/*.ts' ':!hooks/tests' 2>/dev/null | paste -sd' ' -)"
 check "and the recording covers the forms: successor, auditor, coordinator, wake, open, chain, close, rotate, move" "1|1|1|1|1|1|1|1|1" \
   "$(for h in '### successor, derived name' '### auditor$' '### coordinator successor' '### wake' '### open$' '### agent, right of self, chain of two' '### close$' '### rotate$' '### move, leftmost'; do grep -c -- "$h" "$DRYGOLD"; done | paste -sd'|' -)"
 
@@ -770,10 +770,10 @@ printf '%s\n' "$other_before" > "$CHAINS/ttys898.jsonl"
 check "the predecessor's close afterwards removes nothing" "2" "$(dropt; wc -l < "$CHAINS/ttys899.jsonl" | tr -d ' ')"
 rm -f "$CHAINS/ttys899.jsonl" "$CHAINS/ttys898.jsonl"
 
-# An orchestrator keeps its version to its context gate: the module no longer tells it to hand over at
-# each install (hooks/tests/context-gate.test.ts), and a defect of its running version that blocks it
+# An orchestrator keeps its version: the module does not tell it to hand over at
+# each install (hooks/tests/prompt-lines.test.ts), and a defect of its running version that blocks it
 # is its own reason, said in its succession rule, with the newer install alone named as none.
-check "the predecessor's succession rule hands over at the gate or at once on a blocking defect whose fix is installed, a newer install alone is no reason" "yes|yes|yes|no" \
+check "the predecessor's succession rule hands over at once on a blocking defect whose fix is installed, a newer install alone is no reason" "yes|yes|yes|no" \
   "$(spells "$ORCH_REFS/succession-predecessor.md" 'a newer install alone is no reason')|$(spells "$ORCH_REFS/succession-predecessor.md" 'at once when a defect of your running version blocks you and its fix is installed')|$(spells "$ORCH_REFS/succession-predecessor.md" '`<config>/deploys/lounisbou/installed.json` tells it, its installed commit counting only when `pending` is false')|$(spells "$ORCH_REFS/succession-predecessor.md" 'at the next quiet boundary, you SPAWN')"
 
 check "an existing test's assertion is never edited to pass: brief rule, template, review item" "1|1|1" \
@@ -5213,34 +5213,11 @@ out=$(cd "$B" && ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" bash "$
 check "a relative brief path resolves absolute in the prompt" "1" \
   "$(printf '%s\n' "$out" | grep -Fc "prompt=Read and execute $BPHYS/good.md.")"
 
-# `--gate-tokens <N>` sets ONE session's context gate at launch: the launch exports the
-# variable beside ORCHESTRATOR_SPAWNED, so the hooks and the status line the host starts
-# inherit it. Without the option an agent's launch exports 240,000; any other role exports
-# nothing and the 300,000 default holds.
-gspawn() { CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID-s-suite}" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" bash "$AGENT" spawn --dir "$WORK" --title "Agent: gate" $(needs_tier "$@") "$@" 2>&1; }
-out=$(gspawn --prompt p --gate-tokens 200000)
-check "--gate-tokens exports the gate in the launch" "1" "$(printf '%s\n' "$out" | grep -c '^launch=.*export ORCHESTRATOR_CONTEXT_GATE_TOKENS=200000 && ')"
-check "without --gate-tokens an agent's launch exports the 240000 gate" "1" "$(gspawn --prompt p | grep -c '^launch=.*export ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000 && ')"
+gspawn() { CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID-s-suite}" ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" bash "$AGENT" spawn --dir "$WORK" --title "Agent: dry" $(needs_tier "$@") "$@" 2>&1; }
 # The tier a session is launched on is exported by its name, for what records its events; a
 # launch by a model's name exports none.
 check "--tier exports the tier's name in the launch, --model none" "1|0" \
   "$(gspawn --prompt p --tier light | grep -c '^launch=.*export ORCHESTRATOR_TIER=light && ')|$(gspawn --prompt p --model a-model --effort medium | grep -c 'ORCHESTRATOR_TIER=')"
-check "--gate-tokens on an agent wins over the 240000 default" "1|0" \
-  "$(gspawn --prompt p --gate-tokens 150000 | grep -c '^launch=.*export ORCHESTRATOR_CONTEXT_GATE_TOKENS=150000 && ')|$(gspawn --prompt p --gate-tokens 150000 | grep -c 'GATE_TOKENS=240000')"
-check "an orchestrator's, an auditor's and a coordinator's launch export no gate" "0|0|0" \
-  "$(orchv gspawn --title 'Orch: gate' --successor --no-remote-control --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE_TOKENS')|$(gspawn --title 'Audit: gate' --auditor --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE_TOKENS')|$(gspawn --title 'Coord: gate' --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE_TOKENS')"
-for bad in 0 -5 abc 1.5 ""; do
-  badout=$(gspawn --prompt p --gate-tokens "$bad"); badcode=$?
-  check "--gate-tokens '$bad' is refused, nothing launched" "1|0|1" \
-    "$(printf '%s\n' "$badout" | grep -c 'spawn: --gate-tokens must be a positive integer')|$(printf '%s\n' "$badout" | grep -c '^launch=')|$([ "$badcode" != 0 ] && echo 1 || echo 0)"
-done
-out=$(gspawn --brief "$B/good.md" --orchestrator "$ORCHREF" --gate-tokens 200000)
-check "with --brief the startup prompt says the gate" "1" \
-  "$(printf '%s\n' "$out" | grep -Fc "prompt=Read and execute $BABS/good.md. Your orchestrator is $ORCHREF. Your context gate is the smaller of 200000 tokens and 80 % of the reported window.")"
-check "without --gate-tokens the startup prompt says no gate" "0" \
-  "$(gspawn --brief "$B/good.md" --orchestrator "$ORCHREF" | grep -c 'Your context gate')"
-out=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_PS_TABLE=/dev/null bash "$AGENT" rotate --tier light --old-tty /dev/ttys901 --dir "$WORK" --title "Agent: gate" --prompt p --gate-tokens 200000 2>&1)
-check "rotate passes --gate-tokens to the replacement" "1" "$(printf '%s\n' "$out" | grep -c '^launch=.*export ORCHESTRATOR_CONTEXT_GATE_TOKENS=200000 && ')"
 # A rotation's replacement is given the tools its old agent was launched with: what the old
 # launch kept or dropped beyond its role's default set is read on its host's launch line.
 res=$("$py" -c "
@@ -5821,78 +5798,6 @@ rot=$(ORCHESTRATOR_DRY_RUN=1 ORCHESTRATOR_STATE_DIR="$ISTATE" ORCHESTRATOR_MODEL
   bash "$AGENT" rotate --dir "$WORK" --old-tty /dev/ttys999 --tier bogus --prompt p 2>&1 || true)
 check "an unresolvable tier stops the rotation, and nothing runs after it" \
   "ERROR: resolve-tier: unknown tier: bogus (expected deep, standard or light)" "$(printf '%s' "$rot" | tail -1)"
-
-# The context gate's hook cases — the role lines verbatim, the unmeasured-once rule, the
-# model drift and its marker, the name reading both gates share, the wiring over a faked $ —
-# moved module-side with the gate itself: hooks/tests/context-gate.test.ts,
-# session-name.test.ts and gauge-core.test.ts, run by the host's plugin
-# test. The threshold sweep below stays: the numbers are the rulebook's, not the gate's
-# implementation, and they bind the module's gate the same as they bound the script's.
-
-echo "== context threshold sweep =="
-# The operator's ruling: every context limit is 80 %, the previous figure nowhere left as a
-# context threshold, none at all. Same pattern as the repository-policy sweeps above, its
-# \b rewritten as a portable non-digit lookaround: this git's -E engine does not honor \b
-# (confirmed: it drops every \b-anchored match silently instead of erroring). This file is
-# excluded from the swept tree: it necessarily carries the retired figure in the pattern
-# below and in its own fixture. The three keywords (gate, threshold, context) are matched in
-# both orders around the figure, and a bash default-value assignment on a GATE-named variable
-# is matched in its three common spellings (:-, :=, =), case-insensitively, since a stray env
-# default is as live a threshold as prose is.
-OLD_FIGURE=60
-THRESHOLD_RE="([^0-9]|^)${OLD_FIGURE} ?%|~${OLD_FIGURE}|sixty|(gate|threshold|context).{0,20}${OLD_FIGURE}|${OLD_FIGURE}.{0,20}(gate|threshold|context)|GATE ?(:-|:=|=) ?${OLD_FIGURE}"
-check "no context threshold other than the gate's rule remains in the tracked tree" "" \
-  "$(cd "$ROOT" && git grep -n -E -i "$THRESHOLD_RE" -- . ':!tests/run-tests.sh' 2>/dev/null)"
-
-# The gate is the smaller of 300,000 tokens (30 %) and 80 % of the reported window. A line
-# that states 80 % without the token half is a gate a large-window session would read as its own: every such line carries the rule
-# whole, in the same words.
-GATE_RULE='the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000'
-BARE_RE='([^0-9,.]|^)80 ?%|~ ?80([^0-9]|$)'
-check "every line stating the 80 % gate states the token gate with it" "" \
-  "$(cd "$ROOT" && git grep -n -E "$BARE_RE" -- skills hooks templates commands README.md docs/design.md | grep -v -F "$GATE_RULE")"
-
-# Compaction is the operator's, the gates the plugin's, in the same words in every text that
-# states them.
-WINDOW_RULE="The host compacts where the operator's settings say; the plugin sets only the gates: agent 240,000"
-
-# The gate reads no window variable: the name of the one that was removed is read by nothing
-# and mentioned nowhere. The name is split here so this line is not its own finding.
-GONE_VAR="ORCHESTRATOR_LARGE""_WINDOW"
-check "no window variable the gate no longer reads is left in the tracked tree" "" \
-  "$(cd "$ROOT" && git grep -n -F "$GONE_VAR" 2>/dev/null)"
-
-# Proof the sweep still catches a stale figure, planted only into a scratch copy — one file
-# per spelling it must catch.
-SWEEP="$(mktemp -d "${TMPDIR:-/tmp}/orchestrator-sweep-XXXXXX")"
-printf 'Mark sessions past %s%%\n' "$OLD_FIGURE" > "$SWEEP/note.md"
-printf 'the threshold sits above %s still\n' "$OLD_FIGURE" > "$SWEEP/threshold-first.md"
-printf 'the context reads %s during setup\n' "$OLD_FIGURE" > "$SWEEP/context-first.md"
-printf 'GATE:-%s\n' "$OLD_FIGURE" > "$SWEEP/gate-default.sh"
-printf 'export GATE:=%s\n' "$OLD_FIGURE" > "$SWEEP/gate-walrus.sh"
-printf 'export GATE=%s\n' "$OLD_FIGURE" > "$SWEEP/gate-eq.sh"
-printf 'export gate=%s\n' "$OLD_FIGURE" > "$SWEEP/gate-lower.sh"
-printf 'the gate is %s\n' "$GATE_RULE" > "$SWEEP/new-rule.md"
-printf 'Mark sessions past 80%%\n' > "$SWEEP/bare-eighty.md"
-check "the sweep catches a figure planted in a scratch copy" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c "past $OLD_FIGURE")"
-check "the sweep catches the threshold-before-figure order" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'threshold sits above')"
-check "the sweep catches the context-before-figure order" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'context reads')"
-check "the sweep catches a GATE:- default" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'GATE:-60')"
-check "the sweep catches a GATE:= assignment" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'GATE:=60')"
-check "the sweep catches a GATE= assignment" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'export GATE=60')"
-check "the sweep catches a lowercase gate= assignment" "1" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP" | grep -c 'export gate=60')"
-check "the sweep lets the new rule's figures through" "" \
-  "$(grep -rn -E -i "$THRESHOLD_RE" "$SWEEP/new-rule.md")"
-check "a bare 80 % is caught, the rule stated whole is not" "1" \
-  "$(grep -rn -E "$BARE_RE" "$SWEEP" | grep -v -F "$GATE_RULE" | grep -c 'bare-eighty')"
-rm -rf "$SWEEP"
 
 echo "== draft guard =="
 # A failing check of a draft pull request is a draft guard when the job that produced it tests
@@ -12834,12 +12739,12 @@ if command -v tmux >/dev/null 2>&1; then
   # Each of the seven states renders its own icon after the name, in the inactive block and in
   # the current one; a state the module never writes renders none.
   stateicons=""
-  for st in busy idle asks review done over gate bogus; do
+  for st in busy idle asks review done over bogus; do
     tmux -L "$CONFSRV" set -w -t home:1 @state "$st" 2>/dev/null
     stateicons="$stateicons$(tmux -u -L "$CONFSRV" display -p -t home:1 '#{E:window-status-format}|#{E:window-status-current-format}' 2>/dev/null | sed 's/#\[[^]]*\]//g; s/second//g; s/  */ /g')/"
   done
   check "each state renders its icon in both blocks, an unknown state none" \
-    " ▶ | ▶ / ● | ● / ✋ | ✋ / ⧖ | ⧖ / ✓ | ✓ / ⏹ | ⏹ / ⚠ | ⚠ / | /" "$stateicons"
+    " ▶ | ▶ / ● | ● / ✋ | ✋ / ⧖ | ⧖ / ✓ | ✓ / ⏹ | ⏹ / | /" "$stateicons"
   # The current tab's yellow block ends its label with a space before the icon, in every state
   # branch, so the label does not touch the icon's block: the branch starts with that space.
   check "the current tab's highlighted label ends with a space before its state icon, in every state" "ok" \
@@ -12850,7 +12755,7 @@ current = re.search(r"^set -g window-status-current-format '(.*)'$", conf, re.M)
 branches = dict(re.findall(r"\{==:#\{@state\},(\w+)\},( ?#\[)", current))
 states = sorted(branches)
 bad = []
-if states != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate']): bad.append('states %s' % states)
+if states != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over']): bad.append('states %s' % states)
 for state in states:
     if branches[state] != ' #[': bad.append('%s has no space before its icon' % state)
 print('ok' if not bad else '; '.join(bad))
@@ -12866,7 +12771,7 @@ bad = []
 for name in ('window-status-format', 'window-status-current-format'):
     text = re.search(r"^set -g %s '(.*)'$" % name, conf, re.M).group(1)
     branches = dict(re.findall(r"\{==:#\{@state\},(\w+)\},( ?#\[)", text))
-    if sorted(branches) != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate']): bad.append('%s states %s' % (name, sorted(branches)))
+    if sorted(branches) != sorted(['busy', 'idle', 'asks', 'held', 'review', 'done', 'over']): bad.append('%s states %s' % (name, sorted(branches)))
     for state in branches:
         if branches[state] != ' #[': bad.append('%s %s has no space before its icon' % (name, state))
 print('ok' if not bad else '; '.join(bad))
@@ -12900,7 +12805,7 @@ def icons(text, tab_bg):
 inactive = icons(formats('window-status-format'), '#303030')
 current = icons(formats('window-status-current-format'), '#ffd75f')
 bad = []
-if set(inactive) != {'busy', 'idle', 'asks', 'held', 'review', 'done', 'over', 'gate'}: bad.append('states %s' % sorted(inactive))
+if set(inactive) != {'busy', 'idle', 'asks', 'held', 'review', 'done', 'over'}: bad.append('states %s' % sorted(inactive))
 for state in inactive:
     if inactive[state] != current.get(state): bad.append('%s differs between tabs: %s / %s' % (state, inactive[state], current.get(state)))
     fg, bg, _ = inactive[state]
@@ -16994,8 +16899,6 @@ check "an explicit --compact-window wins over a worker's default" "1|0" \
   "$(leanl --title 'Agent: x' --compact-window 150000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"150000"')|$(leanl --title 'Agent: x' --compact-window 150000 | grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"')"
 check "of the roles' settings only a worker's carry a compaction window by default" "0|0|0|0|1" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | grep -c 'AUTO_COMPACT_WINDOW')|$(succ "$PSTAB" --successor | grep -c 'AUTO_COMPACT_WINDOW')|$(audl --auditor --title 'Audit: tm' | grep -c 'AUTO_COMPACT_WINDOW')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'AUTO_COMPACT_WINDOW')|$(leanl --title 'Agent: x' | grep -c 'AUTO_COMPACT_WINDOW')"
-check "no role exports a percentage gate: the gate is a token count" "0|0|0|0|0" \
-  "$(orchv gspawn --title 'Orch: gate' --successor --no-remote-control --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(gspawn --title 'Audit: gate' --auditor --prompt p | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(succ "$PSTAB" --successor | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')|$(crdl --coordinator-successor --title 'Coord: ops' | grep -c 'ORCHESTRATOR_CONTEXT_GATE=')"
 check "an orchestrator's settings cut the synced skills, the plugins it never uses and the countdown" '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leansettings)"
 check "a successor, an auditor and the coordinator's successor carry the cuts and no setting for remote control" '{"disableAgentView":true,"syncClaudeAiSkills":false,'"$LEANOFFORCH"',"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}|{"disableAgentView":true,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' \

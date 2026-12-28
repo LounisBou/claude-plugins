@@ -25,8 +25,6 @@ const CAUSES: readonly (readonly [string, RegExp])[] = [
   ['worker-closing', /^\[module\] (Work|Review|Agent|Audit): .{0,120}?\((\/dev\/ttys|row \d+ )/],
   ['row-closed', /^\[module\] row \d+ \(.{0,60}\) is closed/],
   ['auditor-watch', /^\[module\] You watch /],
-  ['context-gate', /^\[module\] Your context is/],
-  ['relief', /^\[orchestrator module\] Your context was compacted in place/],
   ['question', /^\[orchestrator module\] Your operator asks you, by \//],
   ['takeover', /^Your takeover is done/],
   ['api-error-resume', /^\[module\] Your last turn died/],
