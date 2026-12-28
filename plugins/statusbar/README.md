@@ -11,9 +11,9 @@ ctx: 26% │ 5h: 47% ▓▓▓▓▓░░░░░ → 2h13 │ 7d: 50% ▓▓�
 **Line 1** — current directory · enriched git branch · open PR · model · session name · machine · plan · open questions
 **Line 2** — context consumed · 5-hour quota · 7-day quota · lines added/removed. A quota is green under 75 %, orange under 95 %, red with a `⚠` from there.
 **Line 3** — only while a quota window, at its pace so far, is used up before it resets. When the
-window's projected use at its reset is 150 % of its quota or more, in red:
-`⚠ at this rate the 5h window is exhausted before its reset (at 14:30)`; when it is under that,
-in orange and as information, without the `⚠`:
+window's projected use at its reset is 150 % of its quota or more, a quarter
+of it gone, in red:
+`⚠ at this rate the 5h window is exhausted before its reset (at 14:30)`; otherwise as information, without a colour nor the `⚠`:
 `at this pace the 5h window ends before its reset (at 14:30)`. It reads the `rate_limits`
 the host already sends (the percentage used and the reset; the window is 5 hours or 7 days long) and
 nothing else: no call, no file. A window says nothing during its first tenth. It follows `SHOW_USAGE`

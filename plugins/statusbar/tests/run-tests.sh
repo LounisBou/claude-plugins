@@ -648,7 +648,7 @@ check_all_lines "5h over its pace says it runs out before its reset" "$ALL_ON" \
 "plain
 5h: 85% ▓▓▓▓▓▓▓▓▓░ → 2h13
 ⚠ at this rate the 5h window is exhausted before its reset (at $CLOCK_2H)"
-# Under one and a half times the quota at the reset, the line is orange and informative. At 2h13m30
+# Under one and a half times the quota at the reset, the line is informative and has no colour. At 2h13m30
 # left, 58 % used is 104.5 % at the reset, 83 % is 149.6 % and 84 % is 151.4 %.
 check_all_lines "5h a little over its pace says it ends before its reset" "$ALL_ON" \
   "${H5}{\"used_percentage\":58,\"resets_at\":$IN_2H}}}" \
@@ -675,6 +675,12 @@ check_all_lines "the first tenth of a window says nothing" "$ALL_ON" \
   "${H5}{\"used_percentage\":9,\"resets_at\":$((NOW + 16830))}}}" \
 "plain
 5h: 9% ▓░░░░░░░░░ → 4h40"
+# Under a quarter of the window gone, a busy start is no alarm: 40 % in the first hour is 200 %.
+check_all_lines "the first quarter of a window is never in red" "$ALL_ON" \
+  "${H5}{\"used_percentage\":40,\"resets_at\":$((NOW + 14430))}}}" \
+"plain
+5h: 40% ▓▓▓▓░░░░░░ → 4h00
+at this pace the 5h window ends before its reset (at $(reset_clock $((NOW + 14430))))"
 # A reset in the past or beyond the window's length is no window.
 check_all_lines "a reset already past gives no line" "$ALL_ON" \
   "${H5}{\"used_percentage\":90,\"resets_at\":$((NOW - 60))}}}" \
@@ -704,8 +710,8 @@ case "$RED_LINE" in
 esac
 MILD_LINE=$(printf '%s' "${H5}{\"used_percentage\":58,\"resets_at\":$IN_2H}}}" | STATUSBAR_CONFIG="$ALL_ON" bash "$SCRIPT" | sed -n 3p)
 case "$MILD_LINE" in
-  "${ESC}[38;5;208mat this pace"*"${ESC}[0m") printf '  ok   the mild pace line is orange\n'; pass=$((pass + 1)) ;;
-  *) printf '  FAIL the mild pace line is orange\n       actual: %q\n' "$MILD_LINE"; fail=$((fail + 1)) ;;
+  "at this pace"*"(at $CLOCK_2H)") printf '  ok   the mild pace line has no colour\n'; pass=$((pass + 1)) ;;
+  *) printf '  FAIL the mild pace line has no colour\n       actual: %q\n' "$MILD_LINE"; fail=$((fail + 1)) ;;
 esac
 # The 7-day window follows the same rule: 3d left of 7d (4d gone), 58 % is 101.5 %, 85 % is 148.75 %.
 check_all_lines "7d a little over its pace says it ends before its reset" "$ALL_ON" \
