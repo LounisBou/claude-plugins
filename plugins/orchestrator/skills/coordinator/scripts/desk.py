@@ -40,6 +40,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -65,6 +66,7 @@ CLONE_MAX = 20 * 60  # above a clone and its project's own setup (workspace.ts S
 LAUNCH_MAX = 300  # the launcher waits for the tab, the host and the mode in turn
 END_MAX = 10  # what a script stopped has to end what it started
 TITLE_MAX = 40
+STRANGE_MAX = 10  # codes told of a box that is not as expected
 READY_MAX = 30  # until a session just opened shows its prompt; PROMPT_MAX for one already open
 ABOUT_MAX = 12  # facts of a subject, and the length of one
 FACT_MAX = 400
@@ -378,7 +380,7 @@ class Tab:
     """A session in a tab of iTerm2, whose text comes without its dimming: a hint reads as typed text."""
 
     dims = False
-    wait = 0.0
+    wait = 10.0  # a tab out of sight is drawn late
 
     def __init__(self, tty):
         self.tty = tty
@@ -464,17 +466,32 @@ def copy(text):
 
 
 def until(place, wanted, most):
+    """What a box holds once it is as wanted, else what the last look found: one look at least."""
     end = time.monotonic() + most
-    while time.monotonic() < end:
-        if wanted(prompt(place.screen())):
-            return True
+    while True:
+        now = prompt(place.screen())
+        if wanted(now) or time.monotonic() >= end:
+            return now
         time.sleep(LOOK)
-    return False
+
+
+def seen(text):
+    """The signs of a text that show: neither its blanks nor those a terminal keeps for itself (fillers, zero-width ones),
+    an apostrophe the same whichever way it is drawn."""
+    signs = unicodedata.normalize("NFKC", text).replace("\u2019", "'")
+    return "".join(sign for sign in signs if unicodedata.category(sign)[0] not in "CZ")
 
 
 def alone(held, text):
     """Whether a box holds a pasted text and nothing else: whole, wrapped by the box, or told by its size."""
-    return "".join(held.split()) == "".join(text.split()) or bool(PASTED.fullmatch(held))
+    return seen(held) == seen(text) or bool(PASTED.fullmatch(held))
+
+
+def apart(held, text):
+    """How a box differs from the text it was given, for the caller's log: how many signs, and the codes of those that are
+    no letter or figure. Never the words."""
+    strange = sorted({"U+%04X" % ord(sign) for sign in held if not sign.isalnum() and sign not in text})
+    return "the box shows %d signs for %d%s" % (len(seen(held)), len(seen(text)), "".join(", " + code for code in strange[:STRANGE_MAX]))
 
 
 def deliver(target, text):
@@ -506,13 +523,22 @@ def typed(target, text, kept):
         return kept("clipboard", "typed")
     if not place.paste(text):
         return kept("failed", "gone")
-    if not until(place, lambda now: now and now != held and alone(now, text), max(PROMPT_MAX, place.wait)):
-        now = prompt(place.screen())
+
+    def came(now):
+        return bool(now) and now != held and alone(now, text)
+
+    now = until(place, came, max(PROMPT_MAX, place.wait))
+    if not came(now):
+        if now:
+            print(apart(now, text), file=sys.stderr)
         return kept("clipboard", "no-prompt" if now is None else "not-sent" if now == held else "added")
     if not place.enter():
         return kept("clipboard", "no-prompt")
-    left = until(place, lambda now: now is not None and not alone(now, text), max(SENT_MAX, place.wait))
-    return Outcome("delivered", None) if left else kept("clipboard", "unsure")
+
+    def left(now):
+        return now is not None and not alone(now, text)
+
+    return Outcome("delivered", None) if left(until(place, left, max(SENT_MAX, place.wait))) else kept("clipboard", "unsure")
 
 
 def clean(text):

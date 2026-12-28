@@ -338,6 +338,16 @@ class Delivery(Sessions):
         self.assertTrue(desk.alone("[Pasted text #2 +12 lines]", "a"))
         self.assertFalse(desk.alone("fix [Pasted text #2 +12 lines]", "a"))
 
+    def test_a_text_is_alone_whatever_the_terminal_keeps_for_itself(self):
+        for held in ("m'entends\u0000\u0000", "\u200bm\u2019entends", "m'en\n  tends\uf001"):
+            self.assertTrue(desk.alone(held, "m'entends"), held)
+        for held in ("m'entends-tu", "brouillon m'entends", ""):
+            self.assertFalse(desk.alone(held, "m'entends"), held)
+
+    def test_a_box_not_as_expected_is_told_without_its_words(self):
+        said = desk.apart("brouillon\uf001 → bonjour", "bonjour")
+        self.assertEqual(said, "the box shows 17 signs for 7, U+0020, U+2192, U+F001")
+
     def test_a_question_on_the_screen_receives_no_key(self):
         self.assertEqual(self.give(self.session(mode="menu")), ("clipboard", "no-prompt"))
         self.assertEqual((self.sent(), self.clipboard), ([], ["bonjour"]))
@@ -365,7 +375,7 @@ class Delivery(Sessions):
         target = self.session(mode="asks")
         place = desk.place_of(target)
         place.paste("bonjour")
-        self.assertTrue(desk.until(place, lambda now: now is None, 5))
+        self.assertIsNone(desk.until(place, lambda now: now is None, 5))
         self.assertFalse(place.enter())
         self.assertEqual(self.sent(), [])
         with mock.patch.object(desk.Pane, "enter", return_value=False):
@@ -515,6 +525,23 @@ class Delivery(Sessions):
                 self.assertEqual(self.give(desk.Target("remote", KEY, None, None, False)), ("failed", "gone"))
         self.assertEqual(desk.Far(["/nowhere/ssh", "{}"], "%0").there(), False)
 
+    def test_a_tab_sends_a_text_shown_among_signs_that_do_not_show_and_drawn_late(self):
+        shown = {"box": "Try", "looks": 0, "sent": False}
+
+        def iterm(script):
+            if "[200~" in script:
+                shown["box"] = "bonjour\u0000\uf001"
+            elif "character id 13" in script:
+                shown.update(box="", sent=True)
+            elif shown["box"].startswith("bonjour"):
+                shown["looks"] += 1
+            box = "Try" if shown["box"].startswith("bonjour") and shown["looks"] < 5 else shown["box"]
+            return RULE + "\n❯\u00a0" + box + "\n" + RULE + "\n"
+
+        with mock.patch.object(desk, "osascript", iterm), mock.patch.object(desk, "PROMPT_MAX", 0.1):
+            self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("delivered", None))
+        self.assertEqual((shown["sent"], self.clipboard), (True, []))
+
     def test_a_draft_is_not_sent_by_a_tab_that_shows_the_paste_late(self):
         for draft, reason in (("[Pasted text #1 +30 lines]", "typed"), ("bonjour", "typed"), ("brouillon", "added")):
             shown = {"box": draft, "late": 0, "entered": 0}
@@ -528,7 +555,7 @@ class Delivery(Sessions):
                 box = draft if shown["late"] > 0 else shown["box"]
                 return RULE + "\n❯\u00a0" + box + "\n" + RULE + "\n"
 
-            with mock.patch.object(desk, "osascript", iterm):
+            with mock.patch.object(desk, "osascript", iterm), mock.patch.object(desk.Tab, "wait", 1.0):
                 self.assertEqual(self.give(desk.Target("tab", KEY, "/dev/ttys009", None, False)), ("clipboard", reason))
             self.assertEqual(shown["entered"], 0)
 
