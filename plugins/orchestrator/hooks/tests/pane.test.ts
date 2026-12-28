@@ -69,21 +69,7 @@ function row(over: {
   }
 }
 
-test('a row past the token gate outranks a fuller row still below the percent gate', () => {
-  // 35% of a 1,000,000 window is 350,000 tokens: past the gate the token half
-  // trips, so it leads a session holding 50% of a 100,000 window.
-  const rows = paneRows({
-    'sessions/big': row({ context_percent: 35, context_tokens: 350000, window: 1000000 }),
-    'sessions/small': row({ context_percent: 50, context_tokens: 50000, window: 100000 }),
-  })
-  expect(rows[0]!.label).toContain('35%')
-  expect(rows[0]!.label).toContain('past the gate')
-  expect(rows[1]!.label).toContain('50%')
-  expect(rows[1]!.label).not.toContain('past the gate')
-  expect(rows[0]!.urgency).toBeGreaterThan(rows[1]!.urgency)
-})
-
-test('on each side of the gate the fill descends', () => {
+test('the fill descends', () => {
   const rows = paneRows({
     'sessions/low': row({ context_percent: 30 }),
     'sessions/mid': row({ context_percent: 50 }),
@@ -94,7 +80,7 @@ test('on each side of the gate the fill descends', () => {
   expect(fills).toEqual(['95', '85', '50', '30'])
 })
 
-test('the label carries the name, the role, the fill against the gate and the reading age', () => {
+test('the label carries the name, the role, the fill and the reading age', () => {
   const rows = paneRows({
     'sessions/named': row({ name: 'Agent: one', context_percent: 30, updated_at: new Date(Date.now() - 65000).toISOString() }),
     'sessions/quiet': row({ role: null, updated_at: 't' }),
@@ -117,7 +103,7 @@ test('an orchestrator\'s agents sort like the store rows, an unmeasured one last
     { name: 'Agent: full', status: 'busy', row: row({ context_percent: 35, context_tokens: 350000, window: 1000000 }) },
   ])
   expect(rows.map(r => r.label.split(' · ')[0])).toEqual(['Agent: full', 'Agent: low', 'Agent: fresh'])
-  expect(rows[0]!.label).toContain('busy · 35% past the gate')
+  expect(rows[0]!.label).toContain('busy · 35%')
   expect(rows[2]!.label).toBe('Agent: fresh · busy · not measured yet')
 })
 
@@ -991,7 +977,7 @@ const renderEvent = { surface: 'terminal', component: 'Pane', requestId: 'superv
 const askedEvent = { ...renderEvent, requestId: 'questions' }
 const supervisionRun = { command: 'supervision', args: '' }
 
-test('a coordinator\'s pane lists the live orchestrators alone, the urgent first and warned', async () => {
+test('a coordinator\'s pane lists the live orchestrators alone, the fullest first', async () => {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ launchName: 'Coord: main' })
   fx.files.set(`${SESSIONS}/low`, JSON.stringify(row({ role: 'orchestrator', name: 'Orch: low', context_percent: 30 })) + '\n')
@@ -1001,9 +987,6 @@ test('a coordinator\'s pane lists the live orchestrators alone, the urgent first
   const text = JSON.stringify(await handlers['ui.render'](fx.dollar, renderEvent, (x: unknown) => ({ passed: x })))
   expect(text.indexOf('Orch: hot')).toBeLessThan(text.indexOf('Orch: low'))
   expect(text).not.toContain('Agent: belt')
-  // Past the gate, the fill and its words are drawn in the error colour.
-  expect(text.match(/"color":"error"/g)?.length).toBe(1)
-  expect(text.indexOf('"color":"error"')).toBeGreaterThan(text.indexOf('Orch: hot'))
 
   const { handlers: fresh } = mounted(registerSupervision)
   const empty = fakeDollar({ launchName: 'Coord: main' })
@@ -1076,7 +1059,7 @@ test('a row written at the first turn start, with no reading, draws no figure an
   const listed = paneRows({ 'sessions/s-alpha': orch('Orch: alpha', { context_percent: 12 }), 'sessions/s-one': stored! })
   expect(listed.map(pane => pane.name)).toEqual(['Orch: alpha', 'Audit: collecte'])
   expect(listed[1]!.label).toBe('Audit: collecte · auditor')
-  expect(listed[1]!.fill).toBe('')
+  expect(listed[1]!.percent).toBe('')
   expect(listed[1]!.age).toBeNull()
   // Drawn by the coordinator's pane: the row's name and role, and no percentage.
   const fx = fakeDollar({ launchName: 'Coord: main' })
@@ -1743,15 +1726,6 @@ test('a done orchestrator draws a success dot and one Status line in success, wi
   expect(words?.text).toMatch(/^done since \d\d:\d\d, proposes to be closed$/)
 })
 
-test('a row past the gate draws its fill and gate words in the error colour, the rest in the normal colour', async () => {
-  const tree = await paneTree({ hot: orch('Orch: hot', { context_percent: 85, context_tokens: 85000 }) })
-  expect(pieces(elAt(tree, 1, 0)).slice(3)).toEqual([
-    { text: ' · orchestrator · ', bold: false },
-    { text: '85% past the gate', color: 'error', bold: false },
-    { text: ' · 3m', bold: false },
-  ])
-})
-
 test('a remote orchestrator keeps its machine in its line', async () => {
   const tree = await paneTree({ r: orch('Orch: r', { machine: 'mini' }) })
   expect(text(pieces(elAt(tree, 1, 0)))).toBe('● Orch: r · orchestrator · remote mini · 30% · 3m')
@@ -1791,31 +1765,6 @@ test('an orchestrator\'s own pane says no agent running in the default text colo
   fx.env['ITERM_SESSION_ID'] = 'w0t1p0:OWNER-1'
   const tree = await coordinatorRender(fx)
   expect(kidsOf(tree).map(kid => [kid.props.color, kid.props.children])).toEqual([[undefined, 'no worker running']])
-})
-
-test('an orchestrator\'s own pane draws an agent past the gate in warning and the other in the default text colour, each name bold, with no title', async () => {
-  const fx = fakeDollar({ launchName: 'Orch: phase-3' })
-  fx.env['ITERM_SESSION_ID'] = 'w0t1p0:OWNER-1'
-  fx.files.set(`${HOME}/.claude/claude-orchestrator/chains/ttys001.jsonl`, [
-    JSON.stringify({ tab_id: 't-9', tty: '/dev/ttys009', owner: 'OWNER-1' }),
-    JSON.stringify({ tab_id: 't-10', tty: '/dev/ttys010', owner: 'OWNER-1' }),
-  ].join('\n') + '\n')
-  // The fake's ps answers one pid for every agent's tty: each tab gets a pid of its own.
-  const run = fx.dollar.process.run
-  fx.dollar.process.run = async (argv: readonly string[]) =>
-    argv[0] === 'ps' && argv[2] === 'ttys010' ? { exitCode: 0, stdout: '  778 hostcli\n', stderr: '' } : run(argv)
-  fx.files.set(`${HOME}/.claude/sessions/777.json`, JSON.stringify({ sessionId: 's-past', name: 'Agent: past', status: 'busy' }))
-  fx.files.set(`${HOME}/.claude/sessions/778.json`, JSON.stringify({ sessionId: 's-under', name: 'Agent: under', status: 'busy' }))
-  fx.files.set(`${SESSIONS}/s-past`, JSON.stringify(row({ role: 'worker', name: 'Agent: past', context_percent: 35, context_tokens: 350000, window: 1000000 })) + '\n')
-  fx.files.set(`${SESSIONS}/s-under`, JSON.stringify(row({ role: 'worker', name: 'Agent: under', context_percent: 20 })) + '\n')
-  const tree = await coordinatorRender(fx)
-  const [past, under] = [pieces(elAt(tree, 0)), pieces(elAt(tree, 1))]
-  expect(past.map(p => p.text).join('')).toMatch(/^Agent: past · busy · 35% past the gate · /)
-  expect(past.every(p => p.color === 'warning')).toBe(true)
-  expect(past.filter(p => p.bold).map(p => p.text)).toEqual(['Agent: past'])
-  expect(under.map(p => p.text).join('')).toMatch(/^Agent: under · busy · 20% · /)
-  expect(under.some(p => p.color !== undefined)).toBe(false)
-  expect(under.filter(p => p.bold).map(p => p.text)).toEqual(['Agent: under'])
 })
 
 // --- answering from the coordinator's pane ------------------------------------------------------
@@ -4452,16 +4401,6 @@ test('each role counts its own live agents: 2 reads 2 agents, none draws no coun
   expect(await pane.lineOf('Audit: a')).toBe('● Audit: a · auditor · compte 1 · 2 workers · 12% · 3m')
   expect(await pane.lineOf('Coord: main')).toBe('● Coord: main · coordinator (this session) · compte 2 · 1 worker · 21% · 3m')
   expect(await pane.lineOf('Orch: a')).toBe('● Orch: a · orchestrator · compte 2 · 30% · 3m')
-})
-
-test('the context of every role is the measured fill /orchestrator:status prints, past the gate in the error colour', async () => {
-  const rows = { u: orch('Audit: a', { role: 'auditor', context_percent: 85, context_tokens: 82000 }), c: orch('Coord: b', { role: 'coordinator', context_percent: 17, context_tokens: 25000 }) }
-  const tree = await paneTree(rows)
-  expect(pieces(elAt(tree, 1, 0)).slice(-2)).toEqual([{ text: '85% past the gate', color: 'error', bold: false }, { text: ' · 3m', bold: false }])
-  expect(pieces(elAt(tree, 2, 0)).slice(-2)).toEqual([{ text: '17%', bold: false }, { text: ' · 3m', bold: false }])
-  const status = statusText(rows)
-  expect(status).toMatch(/Audit: a +auditor +85% +3m +past the gate/)
-  expect(status).toMatch(/Coord: b +coordinator +17% +3m/)
 })
 
 test('only the orchestrators waiting are counted in the line that names orchestrators', async () => {

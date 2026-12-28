@@ -240,7 +240,7 @@ test('the sweep of a dead row leaves no file of its session in the store', async
   const { dollar, files } = await liveStore({ alive: ['501', '601', '701'] })
   await writeSession(dollar, 'crashed', { role: 'orchestrator', name: 'Orch: crashed', pid: '99999' })
   // What its session wrote beside its row, and its own end would have removed (deleteSession).
-  for (const dir of ['waits', 'gates', 'successors', 'told', 'inherit', 'woken', 'resume', 'refused', 'rested', 'shown', 'due']) files.set(`${STATE}/store/${dir}/crashed`, '{}\n')
+  for (const dir of ['waits', 'successors', 'told', 'inherit', 'woken', 'resume', 'refused', 'rested', 'shown', 'due']) files.set(`${STATE}/store/${dir}/crashed`, '{}\n')
   await readSessions(dollar)
   expect([...files.keys()].filter(path => path.endsWith('/crashed'))).toEqual([])
 })
@@ -258,7 +258,7 @@ for (const psFails of ['reject', 'exit', 'empty'] as const) {
 
 // The ghost: a tab closed under the terminal's session-keeping daemon left its host in the
 // table for hours, exiting and never reaped (`?Es`, tty `??`), and the pane drew it as a live
-// orchestrator past the gate, nine hours stale. Listed is not live.
+// orchestrator, nine hours stale. Listed is not live.
 const GHOST_TABLE = [
   '    1 Ss   ??',
   '  501 Ss+  ttys001',

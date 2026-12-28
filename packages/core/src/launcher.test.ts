@@ -24,7 +24,6 @@ describe('the launcher argument set', () => {
     assert.deepEqual(request.options['mcp'], ['a', 'b'])
     assert.equal(request.options['trust'], true)
     assert.equal(request.options['mode'], 'auto')
-    assert.equal(request.options['gate_tokens'], null)
     assert.equal(request.options['compact_window'], null)
   })
 

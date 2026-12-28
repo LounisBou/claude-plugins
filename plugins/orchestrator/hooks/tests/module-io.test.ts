@@ -3,7 +3,7 @@
 // host's config dir, the scripts' state root, the log line, the atomic write and the context
 // gate's thresholds, each read over a fake $ that answers only the nouns it names.
 import { expect, test } from 'claude-code/testing'
-import { configDir, gateEnv, logLine, stateDir, writeAtomic } from '../module-io.ts'
+import { configDir, logLine, stateDir, writeAtomic } from '../module-io.ts'
 import { logLineOf, lockRun } from './fakes.ts'
 import { hostOf } from '../../core/capture.ts'
 
@@ -71,10 +71,4 @@ test('an atomic write goes through a temporary file beside its target, then one 
   expect([...files.keys()]).toEqual(['/s/deck.json'])
   const rename = runs.find(argv => argv[0] === 'mv')
   expect(String(rename?.[2])).toMatch(/^\/s\/deck\.json\.tmp-/)
-})
-
-test('the gate\'s thresholds are the positive numbers the two variables carry, any other value unset', async () => {
-  expect(await gateEnv(envOf({ ORCHESTRATOR_CONTEXT_GATE: '70', ORCHESTRATOR_CONTEXT_GATE_TOKENS: '200000' }))).toEqual({ gate: 70, gateTokens: 200000 })
-  expect(await gateEnv(envOf({ ORCHESTRATOR_CONTEXT_GATE: 'x', ORCHESTRATOR_CONTEXT_GATE_TOKENS: '-1' }))).toEqual({})
-  expect(await gateEnv(envOf({}))).toEqual({})
 })

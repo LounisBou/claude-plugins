@@ -1,6 +1,6 @@
-// hooks/tests/context-gate.test.ts
+// hooks/tests/prompt-lines.test.ts
 import { expect, test } from 'claude-code/testing'
-import { roleLine, gateAnnouncement, versionAnnouncement, beatReload, register as registerGuards } from '../guards.ts'
+import { versionAnnouncement, beatReload, register as registerGuards } from '../guards.ts'
 import { register as registerGauge, driftAnnouncement } from '../gauge.ts'
 import { logLineOf, blockOf, disk } from './fakes.ts'
 import { capture, hooksOn, hostOf, type Captured } from '../../core/capture.ts'
@@ -8,30 +8,6 @@ import type { Events, Host, Noun } from '../../core/host.ts'
 
 type World = Host<Noun>
 type Prompt = Events['prompt.submit']
-
-test('each role gets its own line, verbatim from the shell gate', () => {
-  expect(roleLine('orchestrator')).toBe('')
-  expect(roleLine('worker')).toBe('Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.')
-  expect(roleLine('coordinator')).toContain('skills/coordination/SKILL.md')
-  expect(roleLine('coordinator', '/plugins/orch-root')).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
-  expect(roleLine('auditor')).toBe('')
-  expect(roleLine('none')).toBe('')
-})
-
-test('the announcement names what was read', () => {
-  const a = gateAnnouncement({ tripped: true, words: '80% (gate 80%)' }, 'worker') // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-  expect(a).toBe('CONTEXT GATE: this session is at 80% (gate 80%). ' + roleLine('worker')) // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-})
-
-test('below the gate nothing is said', () => {
-  expect(gateAnnouncement({ tripped: false, words: '' }, 'orchestrator')).toBe('')
-})
-
-test('an auditor past the gate is told nothing: the module compacts it in place, as it does an orchestrator', () => {
-  // His ruling of 2026-12-07: left to his word, auditors went on to 400,000 and 500,000 tokens. Told to
-  // succeed since, the one audit in service changed session every 23 minutes (median, 2026-12-23).
-  expect(gateAnnouncement({ tripped: true, words: '315k/300k' }, 'auditor', '/plugins/orch-root')).toBe('')
-})
 
 // The wiring half. prompt.submit's input carries no transcript path (the
 // settings hook's payload did), so the gate finds the transcript the gauge's
@@ -176,47 +152,6 @@ async function submit(hooks: ReadonlyArray<Captured<World>>, dollar: World, e: P
   return box.seen
 }
 
-test('past the gate the role line rides the prompt as one context block', async () => {
-  const { dollar } = fakeDollar({ transcript: ANSWERED_RENAMED, measure: MEASURED_84 })
-  const seen = await submit(mounted(), dollar)
-  expect(seen).toMatchObject({
-    text: 'go',
-    context: [`CONTEXT GATE: this session is at 84% (gate 80%). ${roleLine('worker')}`],// the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-  })
-})
-
-test('a session brought back under the gate by a compaction is told once, with the figure re-read', async () => {
-  const MEASURED_20 = JSON.stringify({ context_tokens: 20000, context_window: 100000, context_percent: 20, model: 'a-model', updated_at: 't' })
-  const setup: Setup = { transcript: ANSWERED_RENAMED, measure: MEASURED_84 }
-  const { dollar } = fakeDollar(setup)
-  const hooks = mounted()
-  await submit(hooks, dollar)
-  setup.measure = MEASURED_20
-  const once = await submit(hooks, dollar)
-  expect(once.context).toEqual(['CONTEXT GATE CLEARED: this session is back under the gate at 20,000 tokens (20%). Quote this figure, not an earlier one.'])
-  const again = await submit(hooks, dollar)
-  expect(again.context ?? []).toEqual([])
-})
-
-test('past the gate, an orchestrator reads no word of it, under his hold or not', async () => {
-  const setup = { transcript: '{"type":"assistant","message":{"role":"assistant","content":"an answer"}}\n', measure: MEASURED_84, launchName: 'Orch: belt' }
-  expect((await submit(mounted(), fakeDollar(setup).dollar)).context).toBeUndefined()
-  expect((await submit(mounted(), fakeDollar({ ...setup, hold: 'not before the tests end' }).dollar)).context).toBeUndefined()
-})
-
-test('the gate an env var lowered trips on a fill the default lets by', async () => {
-  const { dollar } = fakeDollar({
-    transcript: ANSWERED_RENAMED,
-    measure: JSON.stringify({ context_tokens: 42000, context_window: 100000, context_percent: 42, model: 'a-model', updated_at: 't' }),
-    env: { ORCHESTRATOR_CONTEXT_GATE: '1' },
-  })
-  const seen = await submit(mounted(), dollar)
-  expect(seen.context?.[0]).toContain('42% (gate 1%)')
-  // Live finding: a session shown a test threshold with no source declined to
-  // rotate, reading it as a fault. The line names the variable and says it binds.
-  expect(seen.context?.[0]).toContain('This threshold is set by ORCHESTRATOR_CONTEXT_GATE=1 in this session\'s environment: it is binding, not a fault.')
-})
-
 test('below the gate the prompt passes on untouched, context included', async () => {
   const { dollar } = fakeDollar({
     transcript: ANSWERED_RENAMED,
@@ -243,48 +178,12 @@ test('a session whose first prompt this is stays silent', async () => {
   expect(seen.context).toBeUndefined()
 })
 
-test('a session no tty names is never spoken to', async () => {
-  const { dollar } = fakeDollar({ noTty: true, transcript: ANSWERED_RENAMED, measure: MEASURED_84 })
-  const e = { text: 'go', wait: false, origin: { kind: 'user' } }
-  expect(await submit(mounted(), dollar, e)).toBe(e)
-})
-
-test('a rename that names nothing leaves the gate silent past the gate itself', async () => {
-  // No launch name, so the session is named by its renames alone; the last one
-  // names nothing, and the walk must not resurrect the Agent: rename before
-  // it — the session is unnamed, and no role is spoken to.
-  const renamedAway = [
-    '{"type":"assistant","message":{"role":"assistant","content":"an answer"}}',
-    '{"type":"custom-title","customTitle":"Agent: earlier"}',
-    '{"type":"custom-title","customTitle":"   "}',
-  ].join('\n') + '\n'
-  const { dollar } = fakeDollar({ transcript: renamedAway, measure: MEASURED_84, noLaunchName: true })
-  const e = { text: 'go', wait: false, origin: { kind: 'user' } }
-  expect(await submit(mounted(), dollar, e)).toBe(e)
-})
-
-test('an auditor past the gate reads no gate line beside its prompt', async () => {
-  const { dollar } = fakeDollar({
-    transcript: ANSWERED_RENAMED,
-    measure: MEASURED_84,
-    launchName: 'Audit: 1712',
-  })
-  const seen = await submit(mounted(), dollar)
-  expect((seen.context ?? []).some(line => line.includes('CONTEXT GATE'))).toBe(false)
-})
-
 test('a handler that fails lets the prompt through and logs one line', async () => {
   const { dollar, written } = fakeDollar({ transcript: ANSWERED_RENAMED, measure: MEASURED_84, noSession: true })
   const e = { text: 'go', wait: false, origin: { kind: 'user' } }
   expect(await submit(mounted(), dollar, e)).toBe(e)
   expect(written.length).toBe(1)
   expect(written[0]).toContain('| guards |')
-})
-
-test("a coordinator past the gate is shown its skill's absolute place", async () => {
-  const { dollar } = fakeDollar({ transcript: ANSWERED_RENAMED, measure: MEASURED_84, launchName: 'Coord: main' })
-  const seen = await submit(mounted(), dollar)
-  expect(seen.context?.[0]).toContain('/plugins/orch-root/skills/coordination/SKILL.md')
 })
 
 test('a model drift the gauge measured rides the next prompt to the model, once, whatever the role', async () => {
@@ -425,16 +324,6 @@ test('a reload that fails for an orchestrator is said in the log, and no line is
   const { dollar, written } = fakeDollar(setup)
   expect((await submit(mounted(), dollar)).context).toBeUndefined()
   expect(written.some(line => line.includes(`the home servers did not all reload ${INSTALLED.slice(0, 7)}'s conf`))).toBe(true)
-})
-
-// What still hands an orchestrator over: its context gate, whatever is installed. A defect of its
-// running version that blocks it is the orchestrator's own judgment, not the module's: its rule is
-// in `succession-predecessor.md`, pinned in tests/run-tests.sh.
-test('an orchestrator at its context gate is told nothing, whatever is installed', async () => {
-  const atGate = JSON.stringify({ context_tokens: 310000, context_window: 1000000, context_percent: 31, model: 'a-model', updated_at: 't' })
-  const { dollar } = fakeDollar({ root: DEPLOYED, installed: installedState(INSTALLED, RUNNING), launchName: 'Orch: belt', measure: atGate })
-  const seen = (await submit(mounted(), dollar)).context ?? []
-  expect(seen).toEqual([])
 })
 
 // The home servers read the installed commit's tmux conf when a session sees it: the installed

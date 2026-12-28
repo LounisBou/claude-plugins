@@ -22,9 +22,9 @@ import { readPrices, UnitCosts, type Merged } from './unitcosts.ts'
 
 
 /* What each figure of the target is held to.
- * `contextTokens` is the context gate, where the orchestrator's module compacts a session in place: a turn that
- * ends above it is one the relief did not hold. Under 200,000 it read about half of an orchestrator's turns every
- * week, by construction (a session relieved at 300,000 lives between 75,000 and 300,000).
+ * `contextTokens` is near where the host compacts an orchestrator and an auditor (the orchestrator plugin lowers their
+ * window). Under 200,000 it read about half of an orchestrator's turns every week, by construction (a session compacted
+ * near 300,000 lives between 40,000 and 300,000).
  * `firstCallTokens` is what a launch loads before the session reads anything. Measured 2026-12-23 on a session
  * with no plugin at all: 27,000 tokens, the host's own; with the plugins an orchestrator is launched with, in
  * service, a median of 48,000. Under 30,000 every launch of every week read above the target.
@@ -454,8 +454,8 @@ const COMPACTED_FROM = 100_000
 const COMPACTED_TO = 0.6
 
 /**
- * The compactions of the week, by role, with the median context before and after: what the relief in place of an
- * orchestrator, the host's own compaction and `/compact` leave in the turn ends, in the order the store holds them.
+ * The compactions of the week, by role, with the median context before and after: what the
+ * host's own compaction and `/compact` leave in the turn ends, in the order the store holds them.
  */
 export function compactionLine(turns: readonly { session: string; tokens: number }[], roleOf: (session: string) => string): string {
   const last = new Map<string, number>()

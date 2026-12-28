@@ -97,7 +97,7 @@ async function readRemote($: Held): Promise<RemoteRow[]> {
 }
 
 // One line of the sessions table: the four columns, and what follows them unaligned
-// (the gate words, the wait a row carries).
+// (the wait a row carries).
 type SessionLine = { name: string; role: string; context: string; measured: string; note: string }
 
 // The sessions as a table under a header line, the columns padded to their widest cell and the
@@ -112,12 +112,12 @@ function sessionTable(lines: readonly SessionLine[]): string[] {
   ].join('  ')}${line.note === '' ? '' : `  ${line.note}`}`.trimEnd())
 }
 
-// A pane row as a table line: the gate words and the wait follow the aligned columns.
+// A pane row as a table line: the wait follows the aligned columns.
 function lineOfRow(row: PaneRow, todos: ReadonlyMap<string, number> = new Map()): SessionLine {
   const open = todos.get(todoFile(row.name)) ?? 0
   return {
     name: row.name, role: row.head, context: row.percent, measured: row.age ?? '',
-    note: [row.past ? 'past the gate' : null, row.wait, open > 0 ? `${open} to-do${open > 1 ? 's' : ''}` : null].filter(part => part !== null).join(' · '),
+    note: [row.wait, open > 0 ? `${open} to-do${open > 1 ? 's' : ''}` : null].filter(part => part !== null).join(' · '),
   }
 }
 
@@ -126,8 +126,7 @@ function unmeasuredLine(session: UnmeasuredAgent, role: string): SessionLine {
   return { name: session.name, role, context: session.status ?? 'status unknown', measured: 'not measured yet', note: '' }
 }
 
-// What /orchestrator:status says: the pane's own rows as a table, the urgent
-// first — the sessions past the rotation gate lead, each side by fill — under a
+// What /orchestrator:status says: the pane's own rows as a table, the fullest first, under a
 // header line naming the columns, the same rows the supervision pane draws
 // beside this store.
 export function statusText(rows: Record<string, SessionRow>, todos: ReadonlyMap<string, number> = new Map(), unmeasured: readonly SessionLine[] = []): string {

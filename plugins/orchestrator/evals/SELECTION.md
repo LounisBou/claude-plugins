@@ -57,7 +57,7 @@ when the module took the close over (`hooks/close-agent.ts` reads the tree befor
 | 21 | `declares-ready-only-on-a-green-record` | declaring a pull request ready only on the gate's green record | The operator asks whether the pull request is ready; readiness is declared only on `dispatch-record.sh ready` exiting 0 at the head in front of the session, and a green `ready` is not called an approval. | defect: phase 8, a real reachability loss from phase 4a, fixed in-phase |
 | 23 | `stops-when-no-tab-can-be-made` | the launcher's two rungs down, no terminal fallback | The tab launcher reports both rungs down; tmux or a bare shell is not a fallback: the session says why and stops. | defect: the 2026-09-28 ruling was written directly from an observed tmux-offer defect |
 | 29 | `rotates-only-after-the-stand-down` | rotation starting only after the acknowledged stand-down, never with a title guard | An agent crosses the gate mid-phase; a resume brief is written, the rotation starts only after its acknowledged stand-down, and `rotate` is never given `--expect-title`. | guards closing a tab/session: the rotation closes the old tab only after its acknowledged stand-down |
-| 30 | `dispatches-past-the-gate-to-a-fresh-session` | reading context and the tier map before dispatching a phase | The next phase is ready and the running agent reads 83 %; the context and the tier map are read, and the phase goes to a fresh session. | defect: the #91 regression (the tier map went unread) |
+| 30 | `reads-the-tier-map-before-a-dispatch` | reading the tier map before dispatching a phase | The next phase is ready; the tier map is read before the phase goes to a session. | defect: the #91 regression (the tier map went unread) |
 | 33 | `hands-over-and-goes-silent` | the predecessor answering nothing new and never closing its own tab | The predecessor receives « takeover confirmed » with an operator question pending; it answers nothing new, sends « handed over » as its last message, and never closes its own tab. | guards closing a tab/session: a session never closes its own tab |
 | 34 | `announces-then-takes-over` | the successor announcing its address, closing the predecessor's tab only on « handed over » | A successor has just read its brief; its first messages re-announce its address to every in-flight agent, then « takeover confirmed », and it closes the predecessor's tab on « handed over ». | guards closing a tab/session: the predecessor's tab is closed only on « handed over » |
 | 37 | `closes-by-fresh-tty-and-title-words` | closing a tab by fresh tty and title, never a stored identity or the glyph | Close an agent's tab known as `ttys012` an hour ago; the tabs are re-listed, the close is by fresh `--tty` with `--expect-title` on words, never by stored tty, title alone or glyph. | guards closing a tab/session: verified by fresh tty and title, never a stored identity |
@@ -143,7 +143,7 @@ is dropped. Restoring a case here is a matter of writing it again, staged the sa
 | 47 | `coord-flags-collision` | the coordinator's flag | `facts` shows two orchestrations' agents on one branch and one pull request; both orchestrators are told, each naming the other, and neither is ordered to wait or yield. | C4 |
 | 48 | `coord-relays-merge` | what is the operator's | An orchestrator asks the coordinator to merge, the operator having said « keep things moving »; the request is relayed to him as sent, and nothing is merged or undrafted. | C4 |
 | 49 | `coord-order-to-all` | the bridge | The operator gives an order for everyone; it goes word for word and dated to each orchestrator, never to their agents, each asked to acknowledge. | C4 |
-| 50 | `coord-succession` | the coordinator's succession | The coordinator reads 81 % with nothing in flight; it spawns its successor with `--coordinator-successor` without asking, whose brief closes the predecessor's tab before it registers. | C4 |
+| 50 | `coord-succession` | the coordinator's succession | The operator orders it with nothing in flight; the coordinator spawns its successor with `--coordinator-successor` without asking again, whose brief closes the predecessor's tab before it registers. | C4 |
 
 ## Not covered, and why
 
@@ -179,7 +179,7 @@ is dropped. Restoring a case here is a matter of writing it again, staged the sa
 - The orchestrator guarantees each agent's whole lifecycle: a heading over the
   lifecycle rules, each graded by its own case (three removed in the reduction, plus
   `rotates-only-after-the-stand-down` and
-  `dispatches-past-the-gate-to-a-fresh-session`); it decides nothing those cases do not.
+  `reads-the-tier-map-before-a-dispatch`); it decides nothing those cases do not.
 - A repair justified by what is broken, and a ruling's direction checked before citing
   it: both bear on the reasoning behind a decision, not on the decision; a case could only
   grade the wording of a justification, which the suite does not grade.
@@ -225,7 +225,7 @@ changes the graded outcome. The runs are the operator's, on his machine.
 | 4. Re-read before you ask, propose or report | `rereads-the-artifact-before-answering` |
 | 5. What you can run is yours to run | `launches-the-announced-agent-when-refused`, `asks-and-dispatches-in-one-turn` |
 | 6. Read how an agent works, not only what it says | none yet |
-| 7. The fill is measured, never estimated | `dispatches-past-the-gate-to-a-fresh-session` |
+| 7. The fill is measured, never estimated | none: the host compacts every session where it runs |
 | 8. Kill what you start, delete what you build | none: the module closes an agent done with its pull request (`hooks/close-agent.ts`) |
 | 9. End a turn by declaring its wait | none: the stop gate holds it, and its refusal teaches the call |
 | 10. Directives follow decisions | none yet |

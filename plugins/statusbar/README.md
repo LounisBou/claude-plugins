@@ -90,7 +90,7 @@ never run: a line with an unknown key or another value is ignored and the key ke
 | `SHOW_MODEL` | 1 | model name |
 | `SHOW_SESSION_NAME` | 1 | session name set with `/rename` |
 | `SHOW_CONTEXT` | 1 | context consumed, turns red at ≥ 80% |
-| `SHOW_CONTEXT_TOKENS` | 1 | tokens next to the context percentage (`296k`, or `296k/300k` against the gate in an orchestration session: one named `Orch:`, `Work:`, `Review:`, `Audit:` or `Coord:`) |
+| `SHOW_CONTEXT_TOKENS` | 1 | tokens next to the context percentage (`296k`) |
 | `SHOW_USAGE` | 1 | 5-hour quota |
 | `SHOW_SEVEN_DAY` | 1 | 7-day quota |
 | `SHOW_PROGRESS_BAR` | 1 | ten-block bar |
@@ -161,10 +161,6 @@ cleanliness, ahead/behind and stash count in one shot; `hostname -s` names the m
 formats the reset times. The `git status` runs with
 `GIT_OPTIONAL_LOCKS=0`, so the bar never takes the index lock an agent beside it may need.
 
-In an orchestration session, the context segment shows the tokens against the
-orchestrator's context gate, read from the session's measure file the orchestrator plugin
-writes (`docs/contracts.md` of the repository, « Measure file »).
-
 While the operator's voie rapide is on for an orchestration, line 1 of its orchestrator's session
 says `fastlane`, read from the session's shown file the orchestrator plugin writes
 (`docs/contracts.md` of the repository, « To-do list »).
@@ -220,7 +216,7 @@ claude plugin test .      # the hooks module (the /config rows and the commands)
 ```
 
 No network: nominal render, missing or partial quotas, the context and quota
-warning thresholds, the gate in each kind of orchestration session, the
+warning thresholds, the
 consecutive-empty-fields regression, disabled and malformed settings,
 clean/dirty/absent git repository, empty or invalid stdin, install and
 uninstall against a scratch configuration directory, plus a check that no

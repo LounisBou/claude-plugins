@@ -9,10 +9,10 @@ import type { WaitKind } from './relay.ts'
 // written, a wait on the orchestrator written (held), a delivery whose pull request is not known
 // Ready (under review), a delivery whose pull request carries Ready (done: it waits for the
 // merge), the delivered pull request merged or closed (the agent's work is over and the
-// module closes it), the context past its gate. `asks` is the operator's alone, and
+// module closes it). `asks` is the operator's alone, and
 // shown only while the session has an open round entry: a window that waits on its orchestrator is
 // `held`, and an operator wait no entry is open for is at rest.
-export type TabState = 'busy' | 'idle' | 'asks' | 'held' | 'review' | 'done' | 'over' | 'gate'
+export type TabState = 'busy' | 'idle' | 'asks' | 'held' | 'review' | 'done' | 'over'
 
 // The session option the home command's conf sets on every session it makes: an agent is a
 // window of a session that carries it.
@@ -69,10 +69,10 @@ export function panesOf(stdout: string): PaneShown[] {
   return panes
 }
 
-// The states a window may leave for `over`: at rest, waiting on its orchestrator, delivered, past
-// its gate, or none. Never the operator's question (`asks`), which stays until answered, nor a turn
+// The states a window may leave for `over`: at rest, waiting on its orchestrator, delivered,
+// or none. Never the operator's question (`asks`), which stays until answered, nor a turn
 // that began since the read (`busy`), nor `over` itself.
-const SETTLED = new Set(['', 'idle', 'held', 'review', 'done', 'gate'])
+const SETTLED = new Set(['', 'idle', 'held', 'review', 'done'])
 
 // What every pull request entrusted to one agent says together, from what was read of each (null:
 // a read that failed). Any open one makes it open, and Ready only when each open one carries the
@@ -104,22 +104,13 @@ export function stateAfterPr(shown: string, pr: { state: string; ready?: boolean
 // What a turn's end leaves on the window: the wait its session wrote (a delivery is in, under
 // review until the orchestrator's read of its pull request finds it Ready; the operator is asked
 // something, shown only when `asked`, that is while the session has an open round entry; or the
-// session waits on its orchestrator), else the gate, else nothing pending. An operator wait no entry
+// session waits on its orchestrator), else nothing pending. An operator wait no entry
 // is open for is at rest. An orchestrator's own `done` wait names no pull request: it is at rest like
 // any session with nothing pending, and `done` (✓) is only ever written by the read of a pull request
 // that carries Ready.
-export function stateAfterTurn(waiting: WaitKind | null | undefined, pastGate: boolean, asked = false): TabState {
+export function stateAfterTurn(waiting: WaitKind | null | undefined, asked = false): TabState {
   if (asked) return 'asks'
   if (waiting === 'delivered') return 'review'
   if (waiting && waiting !== 'done' && waiting !== 'operator') return 'held'
-  return pastGate ? 'gate' : 'idle'
-}
-
-// What a measure changes: only a window at rest takes the gate on, and leaves it when the
-// context is back under. A working window or one that waits keeps its state; the turn's end
-// reads the gate from memory.
-export function stateAfterMeasure(shown: TabState | null, pastGate: boolean): TabState | null {
-  if (shown !== null && shown !== 'idle' && shown !== 'gate') return null
-  if (pastGate) return shown === 'gate' ? null : 'gate'
-  return shown === 'gate' ? 'idle' : null
+  return 'idle'
 }

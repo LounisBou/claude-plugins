@@ -216,9 +216,5 @@ gets the order, a worker's goes to its orchestrator; you too: succeed.
 ## Your context
 
 The module measures it every turn; read the live state with `/orchestrator:status`, your
-own session's row included. At the gate —
-the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000 —
-with no question awaiting his answer, succeed yourself without asking and tell the operator
-after; an open round passes to the successor with its round file. `Work:` agents compact at 300,000 unless told, others per the operator; gates: worker 240,000, others 300,000.
-
-Its steps are `references/succession.md`, read then.
+own session's row included. The host compacts you where you run, as every session. You succeed
+yourself on his word alone, by `references/succession.md`, read then.

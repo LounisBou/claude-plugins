@@ -32,8 +32,7 @@ steps below yourself (the ask, each branch and pull request, the table), as when
    beside it.
 4. Present one table: worker, phase and step, **the tier it was dispatched at**
    (from its brief or the dispatch record, not from the worker), branch and head, commits ahead of main, PR and CI state, blocker,
-   context % and tokens. Mark any worker past its gate with ⚠ — the rotation gate — and
-   say for each what YOU owe it (a verdict, an answer).
+   context % and tokens. Say for each what YOU owe it (a verdict, an answer).
 5. A worker silent fifteen minutes: « no answer, last artifact activity <time> ».
 6. A worker that reports the work needs more judgment than its brief anticipated
    is relayed with its evidence, not summarised: escalating is a rotation at the

@@ -7,7 +7,7 @@ disable-model-invocation: true
 End the COORDINATOR described in `orchestrator:coordination`. Load that skill first.
 
 This command runs ONLY when the operator types it in the coordinator's tab. Neither an idle
-machine nor the coordinator's own context is the word to end: at its gate it succeeds itself.
+machine nor the coordinator's own context is the word to end.
 
 1. **This session is the recorded coordinator.** `ListAgents` names this session
    `Coord: …`, and `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh lookup`

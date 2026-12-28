@@ -1,10 +1,10 @@
 // hooks/gauge-core.ts
 // The measurement rules, pure, with no host API in reach so the boundaries stay testable. The
-// measure file's shape and path and the gate are core's (orchestration.ts), read here.
+// measure file's shape and path are core's (orchestration.ts), read here.
 import { deployedAt, installedOver, parseDeployState } from '../core/deploy-state.ts'
 import { launcherOf, parseMeasure, type MeasureStart } from '../core/orchestration.ts'
 
-export { hasFigures, measureFilePath, parseMeasure, tripGate, type MeasureReading, type MeasureStart } from '../core/orchestration.ts'
+export { hasFigures, measureFilePath, parseMeasure, type MeasureReading, type MeasureStart } from '../core/orchestration.ts'
 
 // The start a measure carries: the one the session already holds, else this measure's own.
 export function startOf(

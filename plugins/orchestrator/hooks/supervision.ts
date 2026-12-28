@@ -26,7 +26,6 @@ import { currentReading } from './gauge.ts'
 import { askerOf, readingOfAgent } from './review-close.ts'
 import { parseChain } from '../core/chain-entries.ts'
 import { verdictOf } from '../core/verdict.ts'
-import { tripGate } from './gauge-core.ts'
 import {
   roleOf, walkName, hostBasenames, hostRecordOf, blockArgv, bytesOfBase64,
   type ReadRecord, type HostNames,
@@ -40,7 +39,7 @@ import { ASKED_PANE, cardsWindow, drawCards, FOR_YOU_PANE, readWaiting, stopCoun
 import { keepOnePane, ownPane, PANE_ID, PANE_IDS, paneTitle, shownTab, underBar, withBar, type TabId } from './tabs.ts'
 import { drawRequests, requestsWindow, stopRequests } from './requests-pane.ts'
 import {
-  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, gateText, noStatusText, noStatusKey, heldReport, deliveryBrief, namesWork, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
+  declaredWait, parseStatus, waitPatch, clearedWait, fingerprint, relayText, deliveredHead, noStatusText, noStatusKey, heldReport, deliveryBrief, namesWork, readDeliveryFacts, factsLine, coordinatorOf, chainOwnerTty, waitLabel, waitParts, localMinute, openQuestions,
   hostStopOf, stopInTail, stopKey, stopText, type HostStop, type KeptGate, type WaitKind,
   confirmsTakeover,
 } from './relay.ts'
@@ -57,11 +56,11 @@ import {
 } from './remote-row.ts'
 import { leftEntry, parseLeftEntry } from './remote-round.ts'
 import { newViewsMemory, openView, syncViews, type ViewHome } from './remote-view.ts'
-import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, stateAfterMeasure, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
+import { targetOf, homeArgv, stateArgv, windowOf, panesArgv, panesOf, stateAfterPr, stateAfterTurn, TMUX_TIMEOUT_MS, type TabState, type TabTarget } from './tab-state.ts'
 import { deckOf, deckLists, deckText, deckIsNews, DECK_FILE, type Deck, type DeckUsage } from './deck.ts'
 import { newBook, settle, ingest, rewind, forget, usageOf, appendedArgv, consumedOf, COST_RULE, type Price, type Prices, type UsageBook } from './usage.ts'
 import { heldSuccessions, landFlightsOf, standingDown } from './succession-standing.ts'
-import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir, storeIo, writeAtomic } from './module-io.ts'
 import { configDirOf } from '../core/env.ts'
 import { unattendedPaneLines, type Unattended, type UnattendedPaneLine } from '../core/pr-ledger.ts'
 import { isDeckUsage, parseDeck } from '../core/deck.ts'
@@ -250,12 +249,6 @@ let commandRefused = false
 export const SUPERVISION_TOOL = 'supervision'
 export const PANE_MAIN_THREAD_ONLY = "only the session's main thread opens or closes the supervision pane"
 const PANE_ROLES_ONLY = 'The supervision pane opens in a coordinator session (« Coord: … ») or an orchestrator session (« Orch: … ») alone.'
-
-// The sort's one law: a row past the rotation gate outranks every row below
-// it, however full each side is; within a side, the fill descends. The floor
-// is any number no honest fill reaches, added to the fill so the order stays
-// one comparison.
-const GATE_URGENCY_FLOOR = 1000
 
 // How often a coordinator's session reads its round for questions just due, urgent or with
 // the pane closed meanwhile, rather than at the operator's next word. A one-shot clock, armed
@@ -496,12 +489,6 @@ export type WaitRecord = Pick<SessionRow, 'waiting' | 'blocks' | 'waiting_since'
 
 export function waitKey(id: string): string {
   return `waits/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
-}
-
-// An agent's gate crossing reported (`gates/<id>`, « reported » or empty): the measure's gate
-// reports are its one writer, one at a time (reportGate), so it never races the relay's wait file.
-export function gateKey(id: string): string {
-  return `gates/${id.replace(/[^A-Za-z0-9._-]/g, '_')}`
 }
 
 // The successor an orchestrator learnt from its « takeover confirmed » (`successors/<id>`,
@@ -815,7 +802,7 @@ export async function readSessions($: Host<'clock' | 'env' | 'fs' | 'plugin' | '
 // its row judged dead (readStore). The successor it learnt is apart: a row not known dead keeps it.
 async function besideRow($: Host<'env'>, id: string): Promise<string[]> {
   const store = await storeOf($)
-  return [waitKey, gateKey, toldKey, inheritKey, wokenKey, resumeKey, refusedKey, restedKey, shownKey, dueKey].map(key => `${store}/${key(id)}`)
+  return [waitKey, toldKey, inheritKey, wokenKey, resumeKey, refusedKey, restedKey, shownKey, dueKey].map(key => `${store}/${key(id)}`)
 }
 
 // The same read, with the process table it judged the rows by beside them (`alive`, null when that
@@ -934,15 +921,13 @@ export type PaneRow = {
   // The store key of the row's session, what a round entry's session is matched to.
   key: string
   // The label's pieces, for the block the coordinator's pane draws: the name, what comes
-  // before the fill, the fill with its gate words, the age and the wait, the wait split into
+  // before the fill, the fill, the age and the wait, the wait split into
   // its status words and what it blocks.
   role: SessionRow['role']
   name: string
   head: string
-  fill: string
-  // The fill alone, « 42% »: the figure the commands' tables align.
+  // The fill, « 42% »; empty when not measured.
   percent: string
-  past: boolean
   age: string | null
   wait: string | null
   status: string | null
@@ -977,12 +962,8 @@ export function unattendedText(line: UnattendedPaneLine, room: number): string {
   return `${line.text}${on}${tail}`
 }
 
-// The pane's rows, the store read end to end and sorted by rotation urgency:
-// the sessions past the gate first (they are the rotation's next moves), then
-// the rest, each side by fill descending. The label carries what the design
-// names — the name, the role, the fill against the gate, the reading's age —
-// with the gate the gauge's own double gate, so a session past it by tokens
-// alone on a wide window is marked past it here too.
+// The pane's rows, the store read end to end and sorted by fill descending. The label carries
+// what the design names: the name, the role, the fill, the reading's age.
 export function paneRows(rows: Record<string, SessionRow>): PaneRow[] {
   const now = Date.now()
   return Object.entries(rows)
@@ -990,20 +971,18 @@ export function paneRows(rows: Record<string, SessionRow>): PaneRow[] {
       // A row with no measure yet (written at its first turn's start, its updated_at empty) draws no
       // figure and no age, and sorts after every measured row, as an unmeasured agent does.
       const measured = row.updated_at !== ''
-      const past = measured && tripGate(row.context_percent, row.context_tokens, row.window).tripped
       const name = row.name ?? 'unnamed'
       const head = [row.role ?? 'no role', ...(row.fast ? [WORDS.fast] : []), ...(row.machine ? [`remote ${row.machine}`] : [])].join(' · ')
       const percent = measured ? `${row.context_percent}%` : ''
-      const fill = measured ? `${percent}${past ? ' past the gate' : ''}` : ''
       const age = measured ? ageLabel(row.updated_at, now) : null
       const wait = waitLabel(row)
       const split = waitParts(row)
-      const parts = [name, head, fill]
+      const parts = [name, head, percent]
       if (age !== null) parts.push(age)
       if (wait !== null) parts.push(wait)
       return {
-        label: parts.filter(part => part !== '').join(' · '), urgency: measured ? (past ? GATE_URGENCY_FLOOR : 0) + row.context_percent : -1,
-        key, role: row.role, name, head, fill, percent, past, age, wait, status: split?.status ?? null, blocked: split?.blocks ?? null,
+        label: parts.filter(part => part !== '').join(' · '), urgency: measured ? row.context_percent : -1,
+        key, role: row.role, name, head, percent, age, wait, status: split?.status ?? null, blocked: split?.blocks ?? null,
         waiting: wait !== null ? row.waiting ?? null : null,
         unattended: unattendedOfRow(row),
       }
@@ -1016,9 +995,9 @@ export function paneRows(rows: Record<string, SessionRow>): PaneRow[] {
 // of that session for the figures, null while no measure has written one.
 export type AgentView = { name: string | null; status: 'idle' | 'busy' | null; row: SessionRow | null }
 
-// The orchestrator's pane rows: its agents under the store rows' own law — past
-// the gate first, then the fill descending, an unmeasured agent last. The label
-// carries the name, the status, the fill against the gate and the reading's age.
+// The orchestrator's pane rows: its agents under the store rows' own law, the fill
+// descending, an unmeasured agent last. The label carries the name, the status, the
+// fill and the reading's age.
 export function agentPaneRows(agents: readonly AgentView[]): { label: string; name: string; rest: string; urgency: number }[] {
   const now = Date.now()
   return agents
@@ -1028,13 +1007,12 @@ export function agentPaneRows(agents: readonly AgentView[]): { label: string; na
       const row = (parts: string[], urgency: number) => ({ label: [name, ...parts].join(' · '), name, rest: ` · ${parts.join(' · ')}`, urgency })
       const parts = [agent.status ?? (agent.row?.awaits ? 'idle' : 'status unknown')]
       if (!agent.row) return row([...parts, 'not measured yet'], -1)
-      const past = tripGate(agent.row.context_percent, agent.row.context_tokens, agent.row.window).tripped
-      parts.push(`${agent.row.context_percent}%${past ? ' past the gate' : ''}`)
+      parts.push(`${agent.row.context_percent}%`)
       const age = ageLabel(agent.row.updated_at, now)
       if (age !== null) parts.push(age)
       const wait = waitLabel(agent.row)
       if (wait !== null) parts.push(wait)
-      return row(parts, (past ? GATE_URGENCY_FLOOR : 0) + agent.row.context_percent)
+      return row(parts, agent.row.context_percent)
     })
     .sort((a, b) => b.urgency - a.urgency)
 }
@@ -2718,22 +2696,14 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
       if (reading) {
         const sessionId = e.sessionId ?? await $.session.id()
         const walked = await writeOwnRow($, sessionId, reading, await originOf($, ownRepo))
-        // The window's tab shows the gate crossed, or left.
-        await showGate($, reading)
         // A successor whose pass left an agent untold goes on with it, only while that holds.
         if (walked.known && walked.tty && walked.pid && roleOf(walked.name) === 'orchestrator' && (await inheritOf($, sessionId))?.done === false) {
           const done = await withDeadline(tellInheritedAgents($, sessionId, walked.name!, walked.pid, walked.tty), RELAY_BOUND_MS)
           if (isDegradedPass(done)) await logLine($, 'supervision', `successor: workers not told within ${RELAY_BOUND_MS} ms`)
         }
-        // An agent's measure past its gate: its orchestrator told once per crossing.
-        if (walked.known && walked.tty && roleOf(walked.name) === 'worker') {
-          const done = await withDeadline(reportGate($, sessionId, walked.name!, walked.tty, reading), RELAY_BOUND_MS)
-          if (isDegradedPass(done)) await logLine($, 'supervision', `gate: did not finish within ${RELAY_BOUND_MS} ms`)
-        }
       }
     } catch (err) {
-      // A row that cannot be written, or a gate report that failed, never blocks the
-      // measure: the next one writes it.
+      // A row that cannot be written never blocks the measure: the next one writes it.
       await logLine($, 'supervision', messageOf(err))
     }
     // The deck follows the row just written (writeDeck): a new fill is what its keys draw.
@@ -3301,12 +3271,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
             ...(ownUnattended !== null ? ownUnattended.map(said => unattendedRow(said, 0, (words, style, outer) => el.Text({ ...style, ...outer, children: words }))) : []),
             ...(rows.length === 0
               ? [el.Text({ children: none })]
-              // The default text colour with the name bold; a row past the gate is warning, each
-              // piece carrying the colour itself.
-              : rows.map(row => {
-                const tint = row.urgency >= GATE_URGENCY_FLOOR ? { color: 'warning' } : {}
-                return el.Text({ children: [el.Text({ ...tint, bold: true, children: row.name }), el.Text({ ...tint, children: row.rest })] })
-              })),
+              // The default text colour with the name bold.
+              : rows.map(row => el.Text({ children: [el.Text({ bold: true, children: row.name }), el.Text({ children: row.rest })] }))),
           ],
         }))
       }
@@ -3348,8 +3314,8 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
             el.Text({ color: state, children: '●' }),
             el.Text({ children: ' ' }),
             el.Text({ bold: true, children: row.name }),
-            el.Text({ children: row.fill === '' ? ` · ${head}` : ` · ${head} · ` }),
-            ...(row.fill === '' ? [] : [el.Text(row.past ? { color: 'error', children: row.fill } : { children: row.fill })]),
+            el.Text({ children: row.percent === '' ? ` · ${head}` : ` · ${head} · ` }),
+            ...(row.percent === '' ? [] : [el.Text({ children: row.percent })]),
             ...(row.age !== null ? [el.Text({ children: ` · ${row.age}` })] : []),
           ],
         })
@@ -3386,7 +3352,7 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
           }),
           rows: (i > 0 ? 1 : 0)
             + (width > 0 ? last?.rows ?? 0 : 0)
-            + rowsOf(`● ${row.name} · ${head}${row.fill === '' ? '' : ` · ${row.fill}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
+            + rowsOf(`● ${row.name} · ${head}${row.percent === '' ? '' : ` · ${row.percent}`}${row.age !== null ? ` · ${row.age}` : ''}`, width)
             + (row.status !== null ? rowsOf(row.status, textWidth) : 0)
             + (row.blocked !== null ? rowsOf(takesRows(row.blocked), textWidth) : 0)
             + (waits ? rowsOf(WORDS.nobodyWorks, width - 2) + waits.reduce((sum, line) => sum + rowsOf(takesRows(line), width - 4), 0) : 0)
@@ -4764,7 +4730,6 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     round: [...entries.map(read => read.entry), ...asked.filter(entry => !entry.claimed).map(askedAsEntry)],
     waiting: (await readWaiting($, { open, asked })).entries,
     sleepingText: String(await $.fs.read(`${await stateDir($)}/sleeping.json`).catch(() => '')),
-    gate: await gateEnv($),
   })
   const path = `${state}/${DECK_FILE}`
   if (!deckIsNews(deck, writtenDeck(String(await $.fs.read(path).catch(() => ''))), now)) return
@@ -5004,65 +4969,10 @@ export async function orchestratorOn($: Host<'env' | 'fs' | 'plugin' | 'process'
   return null
 }
 
-type GateReading = { context_tokens: number; context_percent: number; context_window: number }
-
-// Each session's gate reports, one at a time, each within its bound: two measures never both find
-// the crossing unsent. A report past its bound gives its place to the next one and writes nothing after
-// it: a line it delivers late is sent again, one line twice rather than a crossing left unsaid.
-const gateRuns = new Map<string, Promise<void>>()
-
-const gateMark = async ($: Host<'fs'>, path: string): Promise<string> => String(await $.fs.read(path).catch(() => '')).trim()
-
-function gateRun($: Host<'env' | 'plugin' | 'process'>, sessionId: string, name: string, bound: number, work: (signal: AbortSignal) => Promise<void>): Promise<void> {
-  const run = (gateRuns.get(sessionId) ?? Promise.resolve()).then(() => withDeadline(work, bound))
-  gateRuns.set(sessionId, run.then(() => undefined, () => undefined))
-  return run.then(async done => {
-    if (isDegradedPass(done)) await logLine($, 'supervision', `gate: a report of ${name} did not finish within ${bound} ms: the next one goes on`)
-  })
-}
-
-// An agent's measure against the gate its session runs under (the gauge's thresholds, read from
-// this session's environment): past it, its orchestrator is sent the figures once, marked `reported`
-// when they are delivered, else sent again at the next measure. The agent itself is submitted nothing:
-// the gate's line stands beside its next prompt (guards.ts). Back under it, the mark is cleared for
-// the next crossing. The mark, a fixed name of the data root, is put in place by a rename.
-export async function reportGate($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, tty: string,
-  reading: GateReading, bound = RELAY_BOUND_MS): Promise<void> {
-  await gateRun($, sessionId, name, bound, signal => gateReport($, sessionId, name, tty, reading, signal))
-}
-
-async function gateReport($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session'>, sessionId: string, name: string, tty: string,
-  reading: GateReading, signal: AbortSignal): Promise<void> {
-  const path = `${await storeOf($)}/${gateKey(sessionId)}`
-  const past = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped
-  const mark = await gateMark($, path)
-  if (signal.aborted) return
-  if (!past) {
-    if (mark !== '') await writeAtomic($, path, '')
-    return
-  }
-  // `sent`: the mark of a version that also told the agent.
-  if (mark === 'reported' || mark === 'sent' || !await sendGate($, tty, name, reading) || signal.aborted) return
-  await writeAtomic($, path, 'reported\n')
-}
-
-// The orchestrator's line of an agent's gate crossing; whether it was delivered.
-async function sendGate($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>, tty: string, name: string,
-  reading: { context_tokens: number; context_percent: number }): Promise<boolean> {
-  const to = await orchestratorOn($, tty, name, 'gate')
-  if (!to) {
-    await logLine($, 'supervision', `gate: no orchestrator found for ${name} on ${tty}`)
-    return false
-  }
-  const sent = await $.session.send({ to, text: gateText(name, reading.context_tokens, reading.context_percent) })
-  if (!sent?.isDelivered) await logLine($, 'supervision', `gate: not delivered to ${addressLabel(to)}: ${sent?.reason ?? 'no answer'}`)
-  return sent?.isDelivered === true
-}
-
 // What each window of a home session shows, kept by the window it is written on (the server's
-// socket and the pane): the home mark read once, the state last written, whether the context is
-// past its gate, and whether a failure was already said.
-type TabMemory = { home: boolean | null; window: string | null; shown: TabState | null; past: boolean; said: boolean; misses: number }
+// socket and the pane): the home mark read once, the state last written, and whether a failure
+// was already said.
+type TabMemory = { home: boolean | null; window: string | null; shown: TabState | null; said: boolean; misses: number }
 const tabs = new Map<string, TabMemory>()
 
 // This session's window, when it runs in a home session. The mark is read once per window: a
@@ -5077,7 +4987,7 @@ async function tabOf($: Host<'env' | 'plugin' | 'process'>): Promise<{ target: T
   const key = `${target.socket}|${target.pane}`
   let memory = tabs.get(key)
   if (!memory) {
-    memory = { home: null, window: null, shown: null, past: false, said: false, misses: 0 }
+    memory = { home: null, window: null, shown: null, said: false, misses: 0 }
     tabs.set(key, memory)
   }
   if (memory.home === null) {
@@ -5162,7 +5072,7 @@ async function windowAddress($: Host<'env' | 'plugin' | 'process'>): Promise<str
   }
 }
 
-// A turn ended: the questions the session has open, else the wait it left, else the gate, else rest.
+// A turn ended: the questions the session has open, else the wait it left, else rest.
 async function showTurnEnd($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>): Promise<void> {
   try {
     const tab = await tabOf($)
@@ -5170,7 +5080,7 @@ async function showTurnEnd($: Host<'env' | 'fs' | 'plugin' | 'process' | 'sessio
     const sessionId = await $.session.id()
     const wait = await readWait($, sessionId)
     const asked = (await readAsked($)).some(entry => entry.sender.session === sessionId && entry.status === 'open')
-    await showTabState($, stateAfterTurn(wait?.waiting, tab.memory.past, asked))
+    await showTabState($, stateAfterTurn(wait?.waiting, asked))
   } catch (err) {
     await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
   }
@@ -5185,23 +5095,6 @@ export async function setSessionWindow($: Host<'env' | 'fs' | 'plugin' | 'proces
   if (!row?.tmux || !pane) return
   const bin = (await $.env.get('ORCHESTRATOR_TMUX')) || 'tmux'
   await $.process.run(stateArgv(bin, { socket: pane[1]!, pane: pane[2]! }, state), { timeoutMs: TMUX_TIMEOUT_MS, cwd: CHILD_CWD }).catch(() => undefined)
-}
-
-// A measure: the gate's side remembered for the turn's end, and shown at once on a window at rest.
-// The memory does not say what the window shows (a reload empties it): an open question keeps ✋.
-async function showGate($: Host<'env' | 'fs' | 'plugin' | 'process' | 'session'>, reading: { context_percent: number; context_tokens: number; context_window: number }): Promise<void> {
-  try {
-    const tab = await tabOf($)
-    if (!tab) return
-    tab.memory.past = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, await gateEnv($)).tripped
-    const next = stateAfterMeasure(tab.memory.shown, tab.memory.past)
-    if (!next) return
-    const sessionId = await $.session.id()
-    const asked = (await readAsked($)).some(entry => entry.sender.session === sessionId && entry.status === 'open')
-    await showTabState($, asked ? 'asks' : next)
-  } catch (err) {
-    await logLine($, 'supervision', `tab-state: ${messageOf(err)}`)
-  }
 }
 
 // $.fs.read carries no range and refuses past 4 MiB, so the walk's transcript

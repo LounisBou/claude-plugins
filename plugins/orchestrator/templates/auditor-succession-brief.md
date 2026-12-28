@@ -25,7 +25,7 @@ You are the SUCCESSOR AUDITOR of `{{PREDECESSOR}}` (tty {{PREDECESSOR_TTY}}). `b
 
 ## Standing context
 
-The module compacts you in place at your gate. To hand over, on his word: write what you hold, his work included, as the report's last section (a `## ` heading, forty lines at most), then spawn, no title (it takes yours; `--plan 1|2` moves accounts):
+To hand over, on his word: write what you hold, his work included, as the report's last section (a `## ` heading, forty lines at most), then spawn, no title (it takes yours; `--plan 1|2` moves accounts):
 
 ```
 {{ITERM_AGENT_SH}} spawn --dir {{REPOSITORY}} --successor --permission-mode auto --prompt "Run {{BRIEF_SH}} auditor-takeover --name '<your name, without its reference>' --tty <your tty> --report {{REPORT_PATH}} --repository {{REPOSITORY}} --brief {{BRIEF_PATH}} and execute what it prints."

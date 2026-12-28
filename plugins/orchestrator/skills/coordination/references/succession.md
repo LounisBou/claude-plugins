@@ -1,6 +1,6 @@
 # Succeeding yourself, the coordinator
 
-At your gate, with no question awaiting his answer (`SKILL.md`, « Your context »):
+On his word, with no question awaiting his answer:
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/skills/coordinator/scripts/coordinator.sh round-archive`: it moves the closed entries of the round into `round/archive/`. No brief is written: the successor prints its takeover from the state (the notes, your to-do list, the round).
 2. Spawn the successor at the first place of your window, with your name (without its reference) and your tty:

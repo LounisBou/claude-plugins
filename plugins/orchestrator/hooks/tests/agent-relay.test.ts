@@ -1,12 +1,12 @@
 // hooks/tests/agent-relay.test.ts
-// An agent's end of turn and its gate crossing, reported by the module to its
+// An agent's end of turn, reported by the module to its
 // orchestrator (relay.ts, wired in supervision.ts): the status line parsed, one message
 // per distinct state, none twice, the orchestrator found in the launcher's chain and never
-// in the turn's text, the gate sent once per crossing, nothing from a session that is no
+// in the turn's text, nothing from a session that is no
 // agent, and a send that fails logged without holding the turn.
 import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
-import { parseStatus, relayText, gateText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, deliveryBrief, readDeliveryFacts, keptCi, factsLine, deliveredHead, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
+import { parseStatus, relayText, noStatusText, NO_STATUS_KEY, hostStopOf, stopInTail, stopText, chainOwnerTty, RELAY_CAP, heldReport, deliveryBrief, readDeliveryFacts, keptCi, factsLine, deliveredHead, falseClaims, type DeliveryFacts, type FactsRun, type KeptGate } from '../relay.ts'
 import { VERDICT_LIMIT } from '../../core/verdict.ts'
 import { register } from '../register.ts'
 import { register as registerWaitDeadline } from '../wait-deadline.ts'
@@ -18,7 +18,6 @@ const HOME = '/tmp/h'
 const STATE = `${HOME}/.claude/claude-orchestrator`
 const ROW = `${STATE}/store/sessions/s-one`
 const WAIT = `${STATE}/store/waits/s-one`
-const GATE = `${STATE}/store/gates/s-one`
 const AGENT = 'Agent: belt-p3'
 const ORCH = 'Orch: belt'
 const REPLY = `reply with SendMessage to: ${AGENT}`
@@ -50,9 +49,8 @@ test('the messages: a header, the reply address (none for a delivery, whose agen
     .toBe(`[module] ${AGENT} waits on its background work\n${REPLY}\n\nCI of #12 running.`)
   const long = relayText(AGENT, { kind: 'question', blocks: '', question: 'x'.repeat(RELAY_CAP + 5) }, 'T')
   expect(long).toContain(`[cut at ${RELAY_CAP} of ${RELAY_CAP + 5} characters]`)
-  expect(gateText(AGENT, 312000, 31)).toBe(`[module] ${AGENT} context 312,000 (31%) — at the gate`)
   // Never an order.
-  for (const text of [long, gateText(AGENT, 1, 1), relayText(AGENT, { kind: 'delivered', blocks: '', question: '' }, 'T')]) {
+  for (const text of [long, relayText(AGENT, { kind: 'delivered', blocks: '', question: '' }, 'T')]) {
     expect(/\b(approve|merge it|undraft|stand down)\b/i.test(text)).toBe(false)
   }
 })
@@ -410,7 +408,7 @@ test('a chain whose owner is not live is not counted, however recently it was wr
 // agent's record carrying another.
 // `reportsTo`: the orchestrator the launch recorded. `alive`: the pids the process table lists,
 // none read when absent. `registry`: the host's registry records of other sessions.
-type Over = { kept?: string; repo?: Record<string, string>; elsewhere?: Record<string, string>; checkout?: string; name?: string; role?: string | null; chain?: boolean; send?: 'reject' | 'refuse'; gateTokens?: string; walk?: 'agent' | 'underneath'; reportsTo?: string; alive?: string[]; exiting?: string[]; registry?: { pid: string; sessionId: string; name: string; startedAt: number }[]; resident?: boolean }
+type Over = { kept?: string; repo?: Record<string, string>; elsewhere?: Record<string, string>; checkout?: string; name?: string; role?: string | null; chain?: boolean; send?: 'reject' | 'refuse'; walk?: 'agent' | 'underneath'; reportsTo?: string; alive?: string[]; exiting?: string[]; registry?: { pid: string; sessionId: string; name: string; startedAt: number }[]; resident?: boolean }
 
 // The tab and the run: the agent's host process (501) on ttys005, launched with its
 // --name; its shell (850) and the run (900) on no tty. The module's shell is a child of
@@ -429,7 +427,6 @@ function fake(over: Over = {}) {
   const ran: string[] = []
   const usage = { context: { tokens: 120000, window: 1000000, percent: 12 } }
   const env: Record<string, string> = { HOME, ORCHESTRATOR_HOST_CLI: 'hostcli' }
-  if (over.gateTokens) env['ORCHESTRATOR_CONTEXT_GATE_TOKENS'] = over.gateTokens
   // The gate's last answer ci-watch kept for owner/app#12, which the facts read CI from.
   if (over.kept !== undefined) files.set(KEPT, over.kept)
   if (over.reportsTo) env['ORCHESTRATOR_REPORTS_TO'] = over.reportsTo
@@ -730,15 +727,6 @@ test('an empty chain with a live launch record is relayed, never « no orchestra
   expect(fx.logged.some(l => l.includes('no orchestrator found'))).toBe(false)
 })
 
-test('the gate crossing takes the same fallback', async () => {
-  const chains = mounted()
-  const fx = fake({ gateTokens: '200000', chain: false, reportsTo: `${ORCH} [a1b2c3]`, alive: ['501', '620'], registry: [{ pid: '620', sessionId: 's-new', name: ORCH, startedAt: 200 }] })
-  fx.usage.context.tokens = 210000
-  fx.usage.context.percent = 21
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent).toEqual([{ to: { sessionId: 's-new' }, text: `[module] ${AGENT} context 210,000 (21%) — at the gate` }])
-})
-
 for (const [name, role] of [['Coord: ops', 'coordinator'], ['Audit: method', 'auditor'], ['a session', null]] as const) {
   test(`a session that is no agent (${role}) sends nothing on a status line`, async () => {
     const chains = mounted()
@@ -881,55 +869,6 @@ for (const failure of ['reject', 'refuse'] as const) {
     expect(JSON.parse(fx.files.get(WAIT)!).relayed).toBeNull()
   })
 }
-
-test('the gate crossing is sent once per crossing, at the threshold the session runs under', async () => {
-  const chains = mounted()
-  const fx = fake({ gateTokens: '200000' })
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent.length).toBe(0)
-  fx.usage.context.tokens = 210000
-  fx.usage.context.percent = 21
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  fx.usage.context.tokens = 230000
-  fx.usage.context.percent = 23
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent).toEqual([{ to: ORCH, text: `[module] ${AGENT} context 210,000 (21%) — at the gate` }])
-  // Back under it (a compaction), then over again: a new crossing, a new message.
-  fx.usage.context.tokens = 40000
-  fx.usage.context.percent = 4
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  fx.usage.context.tokens = 205000
-  fx.usage.context.percent = 20
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent.length).toBe(2)
-  expect(fx.files.get(GATE)).toBe('reported\n')
-})
-
-test('the default gate holds when the session sets none, and a non-agent crossing it sends nothing', async () => {
-  const chains = mounted()
-  const fx = fake()
-  fx.usage.context.tokens = 290000
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent.length).toBe(0)
-  fx.usage.context.tokens = 300000
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.sent.length).toBe(1)
-  const orch = fake({ name: 'Orch: other', role: 'orchestrator' })
-  orch.usage.context.tokens = 900000
-  await drive(chains, 'session.measure', orch.dollar, MEASURED)
-  expect(orch.sent.length).toBe(0)
-  expect(orch.files.has(GATE)).toBe(false)
-})
-
-test('a gate send that fails is logged and tried again on the next measure', async () => {
-  const chains = mounted()
-  const fx = fake({ send: 'refuse' })
-  fx.usage.context.tokens = 400000
-  await drive(chains, 'session.measure', fx.dollar, MEASURED)
-  expect(fx.logged.some(l => l.includes('gate: not delivered to Orch: belt'))).toBe(true)
-  // Nothing is marked: the line is owed at the next measure.
-  expect(fx.files.get(GATE)).toBeUndefined()
-})
 
 // --- a turn that ends without its status line ---------------------------------------------
 // Sent at once for a resident agent, which the rest reading never judges: the tests below run on one.
@@ -1153,7 +1092,7 @@ test("a run launched from the agent's shell sends no notice in its name, the age
   expect(agent.sent).toEqual([{ to: ORCH, text: `${NO_STATUS}\n${REPLY}\n\nWorking on the second task.` }])
 })
 
-test("a run launched from the agent's shell writes no row and reports no gate in its name", async () => {
+test("a run launched from the agent's shell writes no row in its name", async () => {
   const chains = mounted()
   const run = fake({ walk: 'underneath' })
   run.usage.context.tokens = 400000
@@ -1162,13 +1101,12 @@ test("a run launched from the agent's shell writes no row and reports no gate in
   const row = JSON.parse(run.files.get(ROW)!)
   expect([row.role, row.name, row.pid, row.tty]).toEqual([null, null, undefined, undefined])
   expect(run.sent).toEqual([])
-  expect(run.files.has(GATE)).toBe(false)
   const agent = fake({ walk: 'agent' })
   agent.usage.context.tokens = 400000
   agent.usage.context.percent = 40
   await drive(chains, 'session.measure', agent.dollar, MEASURED)
   expect(JSON.parse(agent.files.get(ROW)!).name).toBe(AGENT)
-  expect(agent.sent).toEqual([{ to: ORCH, text: `[module] ${AGENT} context 400,000 (40%) — at the gate` }])
+  expect(agent.sent).toEqual([])
 })
 
 // Seen 2026-12-26: the pane drew a session of the desktop application « unnamed ». Mutation: `desktopSelf` answers null.

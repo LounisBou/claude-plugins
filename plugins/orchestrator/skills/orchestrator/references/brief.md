@@ -14,6 +14,6 @@ It fills `templates/agent-phase-brief.md` from the row (label, note, tier, model
 
 ## Every dispatch names its tier
 
-At the dispatch gate, read the worker's fill on `/orchestrator:status` against the module's gate, then choose the model/effort pair the work needs. `orchestrator:model-routing` informs, you decide.
+Choose the model/effort pair the work needs. `orchestrator:model-routing` informs, you decide.
 
 **Route by size.** A reported defect has no plan: leave `--plan` out, its row is its scope. In the light lane (`references/review-thresholds.md`) it has no review; past it, the review is the one pass `review-round.md` sizes by risk, the full multi-lens round being for risk alone.

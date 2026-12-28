@@ -2,7 +2,7 @@
 //
 //   succession.sh takeover <dispatch record> [--tty <predecessor's tty>] [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]
 //   succession.sh state <dispatch record> [--name "<Orch: x>"] [--session <id>] [--worktree <dir>]
-//     the same live state with no predecessor and no step, for a session compacted in place (hooks/relief.ts)
+//     the same live state with no predecessor and no step, for a session compacted (hooks/compaction.ts)
 //   succession.sh hold|release "<his words>" [--name "<Orch: x>"]
 //
 // `hold` records his word to stop, cancel or hold a succession and prints what the session that ran it
@@ -126,8 +126,8 @@ export function parseArgs(argv: readonly string[], cwd: string): Request | { rea
   return values['tty'] === undefined ? { ...request, inPlace: true } : { error: 'state reads no predecessor: --tty is the takeover\'s' }
 }
 
-/** What a session compacted in place reads above its live state: no predecessor, no step of a takeover. */
-export const IN_PLACE_HEAD = '# State of {{PROJECT}}, read after a compaction in place\n\nRead live at this run, verified: do not read it again. You are the same session: no predecessor, nothing to confirm, close or announce. Apply each answered question below, then go on with the open rows.\n\n'
+/** What a session compacted reads above its live state: no predecessor, no step of a takeover. */
+export const IN_PLACE_HEAD = '# State of {{PROJECT}}, read after a compaction\n\nRead live at this run, verified: do not read it again. You are the same session: no predecessor, nothing to confirm, close or announce. Apply each answered question below, then go on with the open rows.\n\n'
 
 /** The template's live state and standing context alone, under the in-place head. */
 export function inPlaceTemplate(template: string): string {
@@ -1237,7 +1237,7 @@ export function main(argv: readonly string[], env: Env, io: Io, deps: Deps = { c
       io.err(`succession: the to-do list of ${replaced} could not follow the record: ${(error as Error).message}\n`)
     }
   }
-  // The PoC sets are swept by a takeover: a session compacted in place left none behind.
+  // The PoC sets are swept by a takeover: a session compacted left none behind.
   const poc = parsed.inPlace === true ? [] : (deps.poc ?? (() => takeoverLines(env, machine)))()
   io.out(poc.length === 0 ? (text.endsWith('\n') ? text : `${text}\n`) : `${text.replace(/\n*$/, '')}\n\n## PoC\n\n${poc.join('\n')}\n`)
   io.err(`takeover: chars=${text.length} rows=${open.rows.length} waiting=${waiting} ready=${owners.filter(o => o.endsWith(' READY NOT STARTED')).length} prs=${open.prs.length} agents=${open.agents.length}${open.disagree === undefined ? '' : ` agents_disagree=${open.disagree}`} questions=${open.questions.length} todo_stray=${stray.length} pruned=round:${round}\n`)

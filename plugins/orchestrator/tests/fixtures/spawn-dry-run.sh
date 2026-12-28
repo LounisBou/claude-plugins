@@ -94,7 +94,6 @@ show "agent, bad title refused" spawn --tier light --title "odd" --prompt p
 show "agent, tier" spawn --title "Agent: a" --prompt p --tier standard --effort low
 show "agent, model" spawn --title "Agent: a" --prompt p --model a-model --effort high --permission-mode acceptEdits
 show "agent, inherit model" spawn --title "Agent: a" --prompt p --inherit-model
-show "agent, gate tokens" spawn --tier light --title "Agent: a" --prompt p --gate-tokens 200000
 show "agent, tools kept and dropped" spawn --tier light --title "Agent: a" --prompt p --keep-tool Workflow --drop-tool Foo --keep-synced-skills
 show "agent, account connectors" spawn --tier light --title "Agent: a" --prompt p --account-connectors
 show "agent, no remote control" spawn --tier light --title "Agent: a" --prompt p --no-remote-control

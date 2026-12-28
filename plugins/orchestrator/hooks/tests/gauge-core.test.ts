@@ -1,6 +1,6 @@
 // hooks/tests/gauge-core.test.ts
 import { expect, test } from 'claude-code/testing'
-import { tripGate, parseMeasure, measureFilePath, newerInstalled, runtimeChanges, runtimeDiffArgv, generationLived, type Newer } from '../gauge-core.ts'
+import { parseMeasure, measureFilePath, newerInstalled, runtimeChanges, runtimeDiffArgv, generationLived, type Newer } from '../gauge-core.ts'
 import { currentReading, driftAnnouncement, writeMeasure, takeDrift, register as registerGauge } from '../gauge.ts'
 import { briefRowOf } from '../ledger.ts'
 import { logLineOf, disk, emptied, MEASURES } from './fakes.ts'
@@ -20,43 +20,6 @@ function gaugeHooks(): { [K in GaugeEvent]: (parts: HostParts, e: Events[K]) => 
 }
 // A measure event: the gauge reads its figures from the session, not from the event.
 const MEASURED: Events['session.measure'] = { context: { window: 0 } }
-
-test('the gate trips at 80 percent of the window', () => {
-  expect(tripGate(79, 79000, 100000).tripped).toBe(false)
-  expect(tripGate(80, 80000, 100000).tripped).toBe(true)
-})
-
-test('the gate trips at 300,000 tokens on a window of 1,000,000 or more', () => {
-  expect(tripGate(29, 299999, 1000000).tripped).toBe(false)
-  expect(tripGate(30, 300000, 1000000).tripped).toBe(true)
-  expect(tripGate(31, 310000, 1200000).tripped).toBe(true)
-})
-
-test('a 300,000 window, an agent compacting there, trips at 240,000 and a 1,000,000 window still at 300,000', () => {
-  expect(tripGate(79, 239999, 300000).tripped).toBe(false)
-  expect(tripGate(80, 240000, 300000).tripped).toBe(true)
-  expect(tripGate(29, 299999, 1000000).tripped).toBe(false)
-  expect(tripGate(30, 300000, 1000000).tripped).toBe(true)
-})
-
-test('a window under a million no longer defers the token gate', () => {
-  expect(tripGate(50, 300000, 400000).tripped).toBe(true)
-  expect(tripGate(50, 299999, 400000).tripped).toBe(false)
-})
-
-test('an unreadable reading never trips', () => {
-  expect(tripGate(null, null, null).tripped).toBe(false)
-})
-
-test('the tripped words name what was read', () => {
-  expect(tripGate(80, 80000, 100000).words).toBe('80% (gate 80%)') // the gate: the smaller of 300,000 tokens (30 %) and 80 % of the reported window: 300,000 on 1,000,000; 160,000 on 200,000
-  expect(tripGate(30, 300000, 1000000).words).toBe('300,000 tokens (gate 300,000 on a 1M window)')
-})
-
-test('env overrides move the thresholds', () => {
-  expect(tripGate(50, 50000, 100000, { gate: 50 }).tripped).toBe(true)
-  expect(tripGate(10, 100000, 1000000, { gateTokens: 100000 }).tripped).toBe(true)
-})
 
 test('the measure file is one JSON line at the session path, put there in one rename', async () => {
   const d = disk()
@@ -115,7 +78,7 @@ test('a fresh module load announces no drift, and a later change is announced on
 
 test('a compaction removes the measure file, and a measure without figures forgets the old ones, none leaves an empty file', async () => {
   // After /compact the figures measured before it are no longer the conversation's:
-  // the gate reads the measure file, and the next prompt was told the old fill. The file goes
+  // the next prompt was told the old fill. The file goes
   // (an unmeasured session has none); it is never rewritten empty, which left 0-byte files behind.
   const handlers = gaugeHooks()
   let usage: { context: SessionContextUsage } = { context: { tokens: 850, window: 1000, percent: 85 } }
@@ -193,7 +156,7 @@ test('a session end keeps its measure file, and one never measured leaves none: 
   // The closed session's last figures stay: the series of closed sessions is what shows whether a change of method helped.
   expect([...d.files.keys()]).toEqual([`${MEASURES}/s-end.json`])
   expect(emptied(d)).toEqual([])
-  // A compaction still removes it: the gate reads that file, and the conversation no longer has those figures.
+  // A compaction still removes it: the conversation no longer has those figures.
   await handlers['session.compact']($('s-end'), {})
   expect([...d.files.keys()]).toEqual([])
 })
@@ -241,49 +204,6 @@ test('a measure line without its figures reads as unmeasured', () => {
   expect(parseMeasure('{"context_window":1000000,"model":"a-model","updated_at":"t"}')).toBeNull()
   expect(parseMeasure('{"context_tokens":null,"context_window":1000,"context_percent":1}')).toBeNull()
   expect(parseMeasure('null')).toBeNull()
-})
-
-test('an orchestrator launched with a 75 percent gate trips at 300,000 tokens on either reading', () => {
-  const env = { gate: 75 }
-  expect(tripGate(29, 299999, 1000000, env).tripped).toBe(false)
-  expect(tripGate(30, 300000, 1000000, env).tripped).toBe(true)
-  expect(tripGate(74, 299999, 400000, env).tripped).toBe(false)
-  expect(tripGate(75, 300000, 400000, env).tripped).toBe(true)
-  expect(tripGate(75, 300000, 400000, env).words).toBe('75% (gate 75%)')
-})
-
-test('an explicit 75 percent gate trips at 300,000 tokens on a 400,000 window', () => {
-  expect(tripGate(75, 300000, 400000, { gate: 75 }).tripped).toBe(true)
-  expect(tripGate(88, 350000, 400000, { gate: 75 }).tripped).toBe(true)
-})
-
-// The gate is a token count no window moves: the smaller of the gate in tokens and the
-// percentage of the reported window, the model's window, so a session hands over at the
-// same token count on any large window, 533,000 as 1,000,000.
-const SMALL_WINDOW = 200000
-const SMALL_GATE = SMALL_WINDOW * 4 / 5
-
-test('an orchestrator trips at the same token count on 1,000,000 and on 533,000, and by percentage on a small window', () => {
-  for (const window of [1000000, 533000]) {
-    expect(tripGate(56, 299999, window).tripped).toBe(false)
-    expect(tripGate(56, 300000, window).tripped).toBe(true)
-  }
-  expect(tripGate(79, SMALL_GATE - 1, SMALL_WINDOW).tripped).toBe(false)
-  expect(tripGate(80, SMALL_GATE, SMALL_WINDOW).tripped).toBe(true)
-})
-
-test('an agent trips at the same token count on 1,000,000 and on 533,000, and by percentage on a small window', () => {
-  const env = { gateTokens: 240000 }
-  for (const window of [1000000, 533000]) {
-    expect(tripGate(45, 239999, window, env).tripped).toBe(false)
-    expect(tripGate(45, 240000, window, env).tripped).toBe(true)
-  }
-  expect(tripGate(79, SMALL_GATE - 1, SMALL_WINDOW, env).tripped).toBe(false)
-  expect(tripGate(80, SMALL_GATE, SMALL_WINDOW, env).tripped).toBe(true)
-})
-
-test('on 533,000 the words name the token gate, not the percentage', () => {
-  expect(tripGate(57, 304000, 533000).words).toBe('304,000 tokens (gate 300,000 on a 533,000 window)')
 })
 
 test('a compaction that cannot remove the measure file is said, and blocks nothing', async () => {
@@ -386,31 +306,6 @@ test('a resumed session\'s cost row is found after a compaction removed its meas
   await handlers['session.compact'](resumed, {} as Events['session.compact'])
   await handlers['session.measure'](resumed, MEASURED)
   expect(await briefRowOf(hostOf(resumed), 'Agent: x', 's-resumed')).toEqual({ row: 9, dir: '/briefs/app' })
-  takeDrift()
-})
-
-// The gate the session is held to, in tokens, is written beside its figures: the readers that
-// show it (statusbar) take the owner's figure instead of re-deriving it from the variables.
-test('the measure file carries its version and the session\'s gate in tokens on its window', async () => {
-  const handlers = gaugeHooks()
-  const d = disk()
-  const files = d.files
-  const $ = (id: string, window: number, env: Record<string, string>) => ({
-    ...d,
-    session: { id: async () => id, usage: async () => ({ context: { tokens: 1000, window, percent: 1 } }), model: async () => 'a-model' },
-    env: { get: async (name: string) => ({ HOME: '/tmp/h', ...env } as Record<string, string>)[name] },
-    ui: { toast: () => undefined, invalidate: () => undefined },
-  })
-  const gateOf = async (id: string, window: number, env: Record<string, string> = {}) => {
-    await handlers['session.measure']($(id, window, env), MEASURED)
-    const file = JSON.parse(files.get(`/tmp/h/.claude/claude-orchestrator/measure/${id}.json`)!)
-    expect(file.version).toBe(1)
-    return file.gate_tokens
-  }
-  expect(await gateOf('g-large', 1000000)).toBe(300000)
-  expect(await gateOf('g-small', 200000)).toBe(160000)
-  expect(await gateOf('g-tokens', 1000000, { ORCHESTRATOR_CONTEXT_GATE_TOKENS: '250000' })).toBe(250000)
-  expect(await gateOf('g-percent', 200000, { ORCHESTRATOR_CONTEXT_GATE: '50' })).toBe(100000)
   takeDrift()
 })
 

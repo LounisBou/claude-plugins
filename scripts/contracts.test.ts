@@ -302,7 +302,6 @@ describe('session names: core owns the shape, the launcher reads it', () => {
     const [work, agent, spaced, orchestrator, other] = JSON.parse(execFileSync('python3',
       ['-I', '-c', DECIDED, LAUNCHER.replace(/\/[^/]+$/, ''), clone, JSON.stringify(titles)], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config } })) as Record<string, unknown>[]
     assert.deepEqual([work?.['role'], work?.['launched'], work?.['keeps_clone'], work?.['hosts_chain']], ['Work', true, true, false])
-    assert.match(String(work?.['command']), /ORCHESTRATOR_CONTEXT_GATE_TOKENS=240000/)
     assert.match(String(work?.['command']), /"pr-review@x":false/)
     assert.deepEqual(agent, { ...work, current: 'Agent: x' })
     assert.deepEqual([spaced?.['role'], spaced?.['current'], spaced?.['keeps_clone'], spaced?.['hosts_chain']], ['Work', 'Agent: x', true, false])

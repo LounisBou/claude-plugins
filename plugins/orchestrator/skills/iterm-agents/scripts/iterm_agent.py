@@ -349,10 +349,9 @@ ROLE_PLUGINS_OFF = {WORKER: PR_REVIEW_PLUGINS,
 TOTAL_TOKENS_ENV = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
 COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 SILENT_TURN_ENV = "CLAUDE_CODE_SILENT_TURN_REMINDER"
-# The gate an agent runs under, below the 300 thousand default of an orchestrator. A `Work:`
-# agent's compaction window comes from the preparation (spawn-prep.ts); a review's and any other
-# role's is the operator's own setting unless the launch is given one.
-AGENT_GATE_TOKENS = 240000
+# A `Work:` agent's compaction window comes from the preparation (spawn-prep.ts), an orchestrator's and an
+# auditor's from the module (hooks/compaction.ts); any other role's is the operator's own setting unless the launch is
+# given one.
 # The skills the account syncs from the web app are listed under this prefix, thirteen of
 # them on this machine, about 2.1 thousand tokens on every call, and no session has invoked
 # one. The host's `syncClaudeAiSkills: false`, passed in a launch's own --settings, hides
@@ -6530,7 +6529,7 @@ def with_coord_bar(words, name, dir_):
 
 
 def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_file="",
-                  account_connectors=False, gate_tokens=0, effort="", keep_tools=(),
+                  account_connectors=False, effort="", keep_tools=(),
                   drop_tools=(), keep_synced_skills=False, session=(), plugin_dirs=(),
                   caller_plugins=None, reports_to="", brief="", extra_settings=None, tier="",
                   compact_window=0, predecessor=""):
@@ -6584,13 +6583,6 @@ def build_command(dir_, title, model, mode, prompt_file, remote_control="", mcp_
         # The brief the session starts on, measured by the module's gauge at its first measure
         # beside the starting context (the measure file's `start`).
         parts.insert(2, "export ORCHESTRATOR_BRIEF=%s" % shq(brief))
-    if not gate_tokens and title_role(title) == WORKER:
-        gate_tokens = AGENT_GATE_TOKENS
-    if gate_tokens:
-        # The session's own context gate, read from the environment by the module's context
-        # gate and its band. Exported when asked for, and for an agent by default: absent,
-        # the module's own default holds.
-        parts.insert(2, "export ORCHESTRATOR_CONTEXT_GATE_TOKENS=%d" % gate_tokens)
     cli = [shq(cli_path)]
     if model:
         cli += ["--model", shq(model)]
@@ -7269,7 +7261,6 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     # What the line decides on its own was refused and normalized by the entry (spawn-prep.ts):
     # the title, the tool names, the gate, the startup prompt and the brief built into it. What
     # reads who the caller is stays here: an opening's caller, an Orch title's, a wake's.
-    gate_tokens = args.gate_tokens or 0
     brief_prompt = getattr(args, "brief_prompt", "")
     lint_verdict = getattr(args, "lint_verdict", "")
     start_brief = getattr(args, "start_brief", "")
@@ -7633,7 +7624,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         socket = home_socket(session_words[1]) if not session_words[1].startswith("<") \
             else HOME_SOCKET_PREFIX + "<new>"
     launch = build_command(args.dir, title, model, args.mode, prompt_file, remote_control,
-                           mcp_file, args.account_connectors, gate_tokens, effort,
+                           mcp_file, args.account_connectors, effort,
                            args.keep_tool, args.drop_tool, args.keep_synced_skills,
                            session_words, plugin_dirs, caller_plugins, args.orchestrator,
                            start_brief, tier=args.tier or "",

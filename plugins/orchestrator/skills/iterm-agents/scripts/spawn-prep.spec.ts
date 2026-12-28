@@ -39,11 +39,10 @@ describe('a spawn prepared from its line', () => {
     await assert.rejects(bare('--title', 'Work: a', '--model', 'm', '--effort', 'low'), /--dir is required/)
   })
 
-  it('normalizes the title, the tool names and the gate', async () => {
-    const o = await prepareSpawn(spawnOf('--title', 'Agent : a', '--keep-tool', ' X ', '--drop-tool', 'Y', '--gate-tokens', '5', '--prompt', 'p'), deps())
+  it('normalizes the title and the tool names', async () => {
+    const o = await prepareSpawn(spawnOf('--title', 'Agent : a', '--keep-tool', ' X ', '--drop-tool', 'Y', '--prompt', 'p'), deps())
     assert.equal(o['title'], 'Agent: a')
     assert.deepEqual(o['keep_tool'], ['X'])
-    assert.equal(o['gate_tokens'], 5)
     assert.equal(o['brief_prompt'], '')
     assert.equal(o['start_brief'], '')
   })
@@ -57,11 +56,10 @@ describe('a spawn prepared from its line', () => {
     assert.deepEqual([await window('Orch: a', '--successor'), await window('Audit: a', '--auditor'), await window('Coord: a', '--coordinator-successor')], [0, 0, 0])
   })
 
-  it('builds the brief\'s prompt with the gate, and says the lint\'s findings', async () => {
+  it('builds the brief\'s prompt, and says the lint\'s findings', async () => {
     const d = deps()
-    const o = await prepareSpawn(spawnOf('--title', 'Agent: a', '--brief', 'b.md', '--orchestrator', 'Orch: f', '--gate-tokens', '9'), d)
-    assert.equal(o['brief_prompt'], 'Read and execute /c/b.md. Your orchestrator is Orch: f. Your context gate is the smaller of 9 tokens and 80'
-      + ' % of the reported window.')
+    const o = await prepareSpawn(spawnOf('--title', 'Agent: a', '--brief', 'b.md', '--orchestrator', 'Orch: f'), d)
+    assert.equal(o['brief_prompt'], 'Read and execute /c/b.md. Your orchestrator is Orch: f.')
     assert.equal(o['lint_verdict'], 'finding')
     assert.equal(o['start_brief'], '/c/b.md')
     assert.deepEqual(d.warned, ['spawn: warning: brief-lint found findings in /c/b.md', 'finding'])
@@ -86,7 +84,6 @@ describe('a spawn prepared from its line', () => {
     const cases: [string[], RegExp][] = [
       [['--keep-tool', ' '], /--keep-tool needs a tool name/],
       [['--keep-tool', 'X', '--drop-tool', 'X'], /'X' is given to both/],
-      [['--gate-tokens', '0'], /--gate-tokens must be a positive integer/],
       [['--left-of', 'a', '--right-of', 'b'], /mutually exclusive/],
       [['--resident', '--successor'], /--resident marks a worker/],
       [['--coordinator-successor', '--tier', 'deep'], /--tier is not a coordinator-successor's/],
@@ -234,6 +231,6 @@ describe('a spawn prepared from its line', () => {
     assert.equal(done.rest?.unknown, undefined)
     const close = parseLauncherArgs('close', ['--tty', 't'])
     assert.equal(await prepared(close, deps()), close)
-    assert.equal((await prepared(parseLauncherArgs('spawn', ['--dir', '/w', '--prompt', 'p']), deps())).options['gate_tokens'], 0)
+    assert.equal((await prepared(parseLauncherArgs('spawn', ['--dir', '/w', '--prompt', 'p']), deps())).options['compact_window'], 0)
   })
 })

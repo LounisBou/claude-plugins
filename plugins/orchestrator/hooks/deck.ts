@@ -8,7 +8,7 @@
 // purpose, like round.ts: the handler holds the $ and passes its reads in here. The format and
 // its parser are core's (core/deck.ts), read there by every reader.
 import { DECK_VERSION, type Deck, type DeckAgent, type DeckContext, type DeckOrchestrator, type DeckPeriod, type DeckSession, type DeckSleeping, type DeckUsage } from '../core/deck.ts'
-import { tripGate } from './gauge-core.ts'
+import { tripGate } from '../core/orchestration.ts'
 import { chainOwnerTty } from './relay.ts'
 import type { Waiting } from './for-you-pane.ts'
 import type { RemoteRow } from './remote-row.ts'
@@ -34,7 +34,6 @@ export type DeckInput = {
   chains: readonly { name: string; mtimeMs: number; text: string }[]
   prs: ReadonlyMap<string, string[]>    // store key of a local orchestrator → its pull requests in flight
   sleepingText: string
-  gate?: { gate?: number; gateTokens?: number }
 }
 
 // Whether the deck lists a local row: a coordinator, an orchestrator or a worker always; a
@@ -57,7 +56,7 @@ export function deckOf(input: DeckInput): Deck {
     tty: row.machine ? null : row.tty ?? null,
     tmux: row.machine ? null : row.tmux ?? null,
     repo: row.repo ?? null,
-    context: contextOf(row, input.gate),
+    context: contextOf(row),
     waiting: row.waiting === 'operator' || row.waiting === 'done'
       ? { kind: row.waiting, blocks: row.blocks ?? null, since: row.waiting_since ?? null, urgent: urgentOf.get(sessionIdOf(key)) ?? false }
       : null,
@@ -76,7 +75,7 @@ export function deckOf(input: DeckInput): Deck {
   for (const row of input.remote) {
     if (localNames.has(row.name)) continue
     orchestrators.push({
-      key: `remote/${row.name}`, name: row.name, tty: null, tmux: null, repo: row.repo, context: contextOf(row, input.gate),
+      key: `remote/${row.name}`, name: row.name, tty: null, tmux: null, repo: row.repo, context: contextOf(row),
       waiting: row.waiting ? { kind: row.waiting, blocks: row.blocks, since: row.waiting_since, urgent: false } : null,
       updated_at: row.updated_at, usage: null, machine: row.machine, prs: [...row.prs], agents: [],
     })
@@ -101,7 +100,7 @@ export function deckOf(input: DeckInput): Deck {
   for (const one of input.sessions ?? []) {
     unattached.push({
       key: `remote/${one.machine}/${one.id}`, name: one.name, tty: null, tmux: null, machine: one.machine, repo: one.repo,
-      context: contextOf(one, input.gate), updated_at: one.updated_at, usage: null,
+      context: contextOf(one), updated_at: one.updated_at, usage: null,
       waiting: one.waiting === 'operator' || one.waiting === 'done' ? { kind: one.waiting, blocks: one.blocks ?? null, since: one.waiting_since ?? null, urgent: false } : null,
     })
   }
@@ -187,12 +186,12 @@ export function deckIsNews(deck: Deck, last: { deck: Deck; at: number } | null, 
   return content(deck) !== content(last.deck)
 }
 
-function contextOf(row: { context_percent: number; context_tokens: number; window: number }, gate: DeckInput['gate']): DeckContext {
+function contextOf(row: { context_percent: number; context_tokens: number; window: number }): DeckContext {
   return {
     percent: row.context_percent,
     tokens: row.context_tokens,
     window: row.window,
-    past_gate: tripGate(row.context_percent, row.context_tokens, row.window, gate ?? {}).tripped,
+    past_gate: tripGate(row.context_percent, row.context_tokens, row.window).tripped,
   }
 }
 

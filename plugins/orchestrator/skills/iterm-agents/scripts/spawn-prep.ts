@@ -1,11 +1,11 @@
 // spawn-prep — what a spawn's command line decides on its own, before the adapter reads the
 // process table or the terminal: the refusals of options that cannot go together, the title's
-// shape (core's names.ts), the tool names, the gate, the startup prompt and the brief built into it,
+// shape (core's names.ts), the tool names, the startup prompt and the brief built into it,
 // and the tier's binding (tier.ts).
 // A rotation's own refusals of the spawn it makes are read here too, before its spawn's.
 //
 // The adapter receives the options normalized (the title written the current way, the tool names
-// trimmed, the gate a number) and the brief's prompt, its lint verdict and its path, and keeps the
+// trimmed) and the brief's prompt, its lint verdict and its path, and keeps the
 // refusals that read who the caller is: an opening's and a wake's caller, an Orch title's caller.
 import { resolve } from 'node:path'
 import { currentSessionName, NAMES_CONTRACT, prefixesOf, roleOf } from '../../../core/names.ts'
@@ -94,13 +94,6 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   }
   const both = keep.find(name => drop.includes(name))
   if (both !== undefined) refuse(`spawn: refused: '${both}' is given to both --keep-tool and --drop-tool`)
-  const gate = given['gate_tokens']
-  let gateTokens = 0
-  if (typeof gate === 'string') {
-    if (!/^[0-9]+$/.test(gate) || Number(gate) < 1) refuse(`spawn: --gate-tokens must be a positive integer of tokens, got '${gate}'`)
-    gateTokens = Number(gate)
-  }
-  o['gate_tokens'] = gateTokens
   const compact = given['compact_window']
   let compactWindow = 0
   if (typeof compact === 'string') {
@@ -223,13 +216,6 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
       deps.warn(lintVerdict)
     }
     briefPrompt = `Read and execute ${briefAbs}. Your orchestrator is ${orchestrator}.`
-    // So a brief's gate is read against the session's real one: the smaller of the two. The
-    // literal breaks before its percent sign: the suite's sweep for a gate stated without its
-    // token half reads source lines, and this one states both halves.
-    if (gateTokens) {
-      briefPrompt += ` Your context gate is the smaller of ${gateTokens} tokens and 80`
-        + ' % of the reported window.'
-    }
   }
   if (!(briefPrompt || prompt || promptFile)) {
     refuse("spawn: refused: no startup prompt: the host writes no transcript before a first prompt, so the session's mode cannot be read; give the brief with --prompt or --prompt-file")

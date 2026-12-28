@@ -121,7 +121,7 @@ test('a padded rename reads back trimmed, quotes stripped, empties to null', asy
 // nothing to None — terminal: the LAST rename decides even when it names
 // nothing, and the walk must not resurrect the name before it. An operator who
 // de-roles an agent by renaming it away would keep being addressed as an agent
-// past the gate otherwise.
+// otherwise.
 test('a last rename that names nothing unnames the session, the rename before it notwithstanding', async () => {
   const entry = (title: string) => `{"type":"custom-title","customTitle":${JSON.stringify(title)}}`
   const earlier = entry('Agent: earlier') + '\n'

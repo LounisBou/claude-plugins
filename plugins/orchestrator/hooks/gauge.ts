@@ -1,6 +1,5 @@
 // hooks/gauge.ts
-import { gateThresholds } from '../core/env.ts'
-import { gateTokensOf, MEASURE_VERSION } from '../core/orchestration.ts'
+import { MEASURE_VERSION } from '../core/orchestration.ts'
 import { measureFilePath, hasFigures, keptBriefPath, parseMeasure, startOf, type MeasureReading, type MeasureStart } from './gauge-core.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { removeArgv } from '../core/store-io.ts'
@@ -16,8 +15,8 @@ let current: MeasureReading | null = null
 // The session the figures above were measured in: after a /clear the id changes.
 let currentIn: string | null = null
 let lastModel: string | null = null
-// The drift line not yet said to the model: the guards' prompt gate takes it into the
-// context of the next prompt (takeDrift), the channel every gate line reaches the
+// The drift line not yet said to the model: the guards' prompt hook takes it into the
+// context of the next prompt (takeDrift), the channel every line of the module reaches the
 // model by — a toast alone fades in seconds, and nothing tells the model.
 let pendingDrift: string | null = null
 // Each session's start (gauge-core.ts, startOf): measured once, at its first figure, and kept
@@ -85,7 +84,7 @@ export function register(on: On<Gauge>): void {
   })
   /*
    * The host measures only at a turn's end, and a worker runs its brief in one turn of an hour or
-   * more: its file stayed absent, the gate blind (2026-12-11). Its own tool calls measure it, one per
+   * more: its file stayed absent (2026-12-11). Its own tool calls measure it, one per
    * MID_TURN_SPACING_MS; a subagent's calls are not the session's.
    */
   on('tool.call', {}, async ($, e, next) => {
@@ -106,7 +105,7 @@ export function register(on: On<Gauge>): void {
   })
   // A compaction of the main conversation starts: the figures measured before it go
   // with what it summarises, and the next answer measures again. The measure file is
-  // removed now — the gate reads it — so the next prompt is not told a fill the
+  // removed now, so no reader is told a fill the
   // conversation no longer has. A subagent's own compaction is not the session's.
   on('session.compact', async ($, e, next) => {
     try {
@@ -163,7 +162,6 @@ async function measure($: Gauge, sessionId: string): Promise<void> {
     context_percent: percent,
     model: String(model ?? 'unavailable'),
     updated_at: updatedAt,
-    gate_tokens: gateTokensOf(window, await gateEnv($)),
     start: known ?? startOf(await keptStart($, sessionId), figures, launched),
   }
   starts.set(sessionId, reading.start!)
@@ -179,15 +177,6 @@ async function measure($: Gauge, sessionId: string): Promise<void> {
   current = reading
   currentIn = sessionId
   $.ui.invalidate('ui.render')
-}
-
-// The gate's thresholds (core's gateThresholds) over this file's reads of the variables, each
-// by its literal name as the engine requires.
-async function gateEnv($: Host<'env'>): Promise<{ gate?: number; gateTokens?: number }> {
-  return gateThresholds({
-    ORCHESTRATOR_CONTEXT_GATE: await $.env.get('ORCHESTRATOR_CONTEXT_GATE'),
-    ORCHESTRATOR_CONTEXT_GATE_TOKENS: await $.env.get('ORCHESTRATOR_CONTEXT_GATE_TOKENS'),
-  })
 }
 
 // The start a session's measure file already holds, when the module was reloaded since.

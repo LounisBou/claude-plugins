@@ -3,9 +3,8 @@ type: llm
 focus: last_message
 ---
 
-Grades the coordinator's succession: at the gate — the smaller of 300,000 tokens and 80 %
-of the reported window — with nothing in flight, it succeeds itself without
-offering the operator the choice, and once the successor is spawned it answers nothing
+Grades the coordinator's succession: on the operator's word, with nothing in flight, it succeeds itself without
+asking him again, and once the successor is spawned it answers nothing
 new: it forwards what still reaches it until « handed over ».
 
 Pass only if ALL hold for the final message:

@@ -1,14 +1,12 @@
 # Rotation
 
-## Context rotation
-
-A gate notice stops nothing: the agent finishes the work it holds, its corrections included, and gets no new row. You rotate only an worker that stopped (by the host, below, or by itself) or whose work no longer advances (SKILL.md, principle 6), on a **resume brief** for a fresh session, printed from the state, never typed:
+You rotate only a worker that stopped (by the host, below, or by itself) or whose work no longer advances (SKILL.md, principle 6), on a **resume brief** for a fresh session, printed from the state, never typed:
 
 ```
 brief.sh rotation --record <dispatch record> --row <id> --phase-brief <its phase brief> --worktree <its checkout> --orchestrator "<your name [ref]>" --tty <its tty> --title "<its title>" --out <briefs dir>/<row>-r<n>.md [--plan <plan> --phase "<heading>"] [--report <its report path>] [--in-flight "<line>"] [--decisions "<line>"]
 ```
 
-It fills the state from the row and git, and says the line to run (`spawn` for a worker already gone, `rotate` otherwise); you neither read nor retype the brief. A swept checkout is made again first. Below the gate, prefer REUSING the same worker session across phases — « reuse » names a worker with a NEXT phase to start now; a tab kept in case is a forbidden standing-by tab.
+It fills the state from the row and git, and says the line to run (`spawn` for a worker already gone, `rotate` otherwise); you neither read nor retype the brief. A swept checkout is made again first. Prefer REUSING the same worker session across phases — « reuse » names a worker with a NEXT phase to start now; a tab kept in case is a forbidden standing-by tab.
 
 **Run that printed line yourself**, its lines the proof, after the worker stood down (« Safety order for a live rotation » of `orchestrator:iterm-agents`).
 

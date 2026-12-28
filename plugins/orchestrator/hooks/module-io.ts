@@ -1,10 +1,9 @@
 // hooks/module-io.ts
 // The module's own I/O over a handler's $, written once for every domain that holds one: the
-// host's config dir, the scripts' state root, the module's log line, a write in one rename, and
-// the context gate's thresholds. Each variable is read by its literal name, the way the host
+// host's config dir, the scripts' state root, the module's log line, a write in one rename. Each variable is read by its literal name, the way the host
 // lists what a module reads; the rules themselves are core's (env.ts, store-io.ts) and
 // module-log.ts's.
-import { configDirOf, gateThresholds } from '../core/env.ts'
+import { configDirOf } from '../core/env.ts'
 import { dataRootFileOf, dataRootOf } from '../core/orchestration.ts'
 import { writeAtomicOver, type StoreIo } from '../core/store-io.ts'
 import { logArgv, moduleDirOf, LOG_TIMEOUT_MS } from './module-log.ts'
@@ -105,10 +104,3 @@ export async function writeAtomic($: Host<'fs' | 'process' | 'clock'>, path: str
   await writeAtomicOver(storeIo($), path, text)
 }
 
-/** The context gate's thresholds (core's gateThresholds) over the two variables. */
-export async function gateEnv($: Host<'env'>): Promise<{ gate?: number; gateTokens?: number }> {
-  return gateThresholds({
-    ORCHESTRATOR_CONTEXT_GATE: await $.env.get('ORCHESTRATOR_CONTEXT_GATE'),
-    ORCHESTRATOR_CONTEXT_GATE_TOKENS: await $.env.get('ORCHESTRATOR_CONTEXT_GATE_TOKENS'),
-  })
-}

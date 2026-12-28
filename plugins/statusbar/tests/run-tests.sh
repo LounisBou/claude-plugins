@@ -243,21 +243,7 @@ case "$raw1" in
   *) printf '  FAIL %s\n' "session name is italic"; fail=$((fail + 1)) ;;
 esac
 
-echo "== context tokens against the gate =="
-
-# The gate is the orchestrator's: its module writes it in the session's measure file, under the
-# config dir, and the bar reads it there. Each window size below has its session, whose measure
-# file holds the gate the orchestrator computes on that window.
-saved_config_dir=${CLAUDE_CONFIG_DIR-}
-export CLAUDE_CONFIG_DIR="$WORK/measured"
-# measure_file <session id> <gate tokens>
-measure_file() {
-  mkdir -p "$CLAUDE_CONFIG_DIR/claude-orchestrator/measure"
-  printf '{"version":1,"context_tokens":1,"context_window":1,"context_percent":1,"model":"m","updated_at":"t","gate_tokens":%s}\n' "$2" \
-    > "$CLAUDE_CONFIG_DIR/claude-orchestrator/measure/$1.json"
-}
-measure_file w1000000 300000
-measure_file w200000 160000
+echo "== context tokens =="
 
 # ctx_payload <session_name> <window size> <input> <cache creation> <cache read> <pct> [<session id>]
 # An empty session name leaves the field out of the payload. The session id is w<window size>
@@ -271,66 +257,12 @@ ctx_payload() {
 CTX_ONLY=$(config_with SHOW_DIRECTORY=0 SHOW_USAGE=0 SHOW_CONTEXT=1 SHOW_CONTEXT_TOKENS=1 \
   SHOW_SESSION_NAME=0 SHOW_LINES_CHANGED=0)
 
-check "orchestrator session on a 1M window shows the 300k gate" "$CTX_ONLY" \
+check "an orchestrator session shows its tokens" "$CTX_ONLY" \
   "$(ctx_payload 'Orch: build' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
+"ctx: 30% · 296k"
 
-check "a session named in the former shape, « Orch : build », shows the gate too" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch : build' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-
-check "and so does a former-shape agent" "$CTX_ONLY" \
-  "$(ctx_payload 'Agent : phase 2' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-
-check "agent session on a 1M window shows the 300k gate" "$CTX_ONLY" \
-  "$(ctx_payload 'Agent: phase 2' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-
-check "a Work: session shows the gate, the prefix core writes for a worker" "$CTX_ONLY" \
-  "$(ctx_payload 'Work: phase 2' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-
-check "audit session shows the gate" "$CTX_ONLY" \
-  "$(ctx_payload 'Audit: method' 1000000 1000 0 99000 10)" \
-"ctx: 10% · 100k/300k"
-check "coordinator session shows the gate" "$CTX_ONLY" \
-  "$(ctx_payload 'Coord: machine' 1000000 1000 0 99000 10)" \
-"ctx: 10% · 100k/300k"
-
-check "quoted orchestrator name still counts" "$CTX_ONLY" \
-  "$(ctx_payload '\"Orch: x\"' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-
-check "unnamed session shows the tokens alone" "$CTX_ONLY" \
+check "an unnamed session shows its tokens too" "$CTX_ONLY" \
   "$(ctx_payload '' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k"
-
-check "another session name shows the tokens alone" "$CTX_ONLY" \
-  "$(ctx_payload 'my session' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k"
-
-check "200k window: the gate is 80% of the window" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: small' 200000 1000 0 99000 50)" \
-"ctx: 50% · 100k/160k"
-
-measure_file tuned 250000
-check "the measure file's gate is shown as the orchestrator wrote it" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: tuned' 1000000 1000 0 99000 10 tuned)" \
-"ctx: 10% · 100k/250k"
-measure_file halved 100000
-check "a gate of half a small window is shown as written" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: small' 200000 1000 0 99000 50 halved)" \
-"ctx: 50% · 100k/100k"
-actual=$(ctx_payload 'Orch: tuned' 1000000 1000 0 99000 10 \
-  | ORCHESTRATOR_CONTEXT_GATE_TOKENS=250000 STATUSBAR_CONFIG="$CTX_ONLY" bash "$SCRIPT" | strip_ansi)
-if [ "$actual" = "ctx: 10% · 100k/300k" ]; then
-  echo "  ok   the variables never move the gate the measure file holds"; pass=$((pass + 1))
-else
-  echo "  FAIL the variables never move the gate the measure file holds: got « $actual »"; fail=$((fail + 1))
-fi
-check "an orchestration session with no measure file shows the tokens alone" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: new' 1000000 4000 2603 290000 30 unmeasured)" \
 "ctx: 30% · 296k"
 
 check "under 1,000 tokens printed as is" "$CTX_ONLY" \
@@ -341,7 +273,7 @@ check "tokens absent: the segment stays as before" "$CTX_ONLY" \
   "{\"session_name\":\"Orch: x\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"context_window\":{\"used_percentage\":30,\"context_window_size\":1000000}}" \
 "ctx: 30%"
 
-check "window size absent: tokens alone, no gate" "$CTX_ONLY" \
+check "window size absent: tokens alone" "$CTX_ONLY" \
   "{\"session_name\":\"Orch: x\",\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"context_window\":{\"used_percentage\":30,\"current_usage\":{\"input_tokens\":296000}}}" \
 "ctx: 30% · 296k"
 
@@ -359,24 +291,7 @@ ctx: 30%"
 
 check "the warning keeps its mark with the tokens" "$CTX_ONLY" \
   "$(ctx_payload 'Orch: full' 200000 1000 0 169000 85)" \
-"⚠ ctx: 85% · 170k/160k"
-
-if [ -n "$saved_config_dir" ]; then export CLAUDE_CONFIG_DIR="$saved_config_dir"; else unset CLAUDE_CONFIG_DIR; fi
-
-# The orchestrator's data root: its state directory's data-root file (core's roots.json names it)
-# places the data elsewhere, and the bar reads the measure and the deck there, and keeps the quota on the state directory.
-DR_CONFIG="$WORK/dr-config"; DR_DATA="$WORK/dr-data"
-mkdir -p "$DR_CONFIG/claude-orchestrator/measure" "$DR_DATA/measure"
-printf '{"version":1,"dir":"%s/"}\n' "$DR_DATA" > "$DR_CONFIG/claude-orchestrator/data-root.json"
-printf '{"version":1,"context_tokens":1,"context_window":1,"context_percent":1,"model":"m","updated_at":"t","gate_tokens":%s}\n' 300000 > "$DR_DATA/measure/w1000000.json"
-printf '{"version":1,"context_tokens":1,"context_window":1,"context_percent":1,"model":"m","updated_at":"t","gate_tokens":%s}\n' 500000 > "$DR_CONFIG/claude-orchestrator/measure/w1000000.json"
-CLAUDE_CONFIG_DIR="$DR_CONFIG" check "the gate is read from the measure file under the data root" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: build' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/300k"
-printf '{"version":2,"dir":"%s"}\n' "$DR_DATA" > "$DR_CONFIG/claude-orchestrator/data-root.json"
-CLAUDE_CONFIG_DIR="$DR_CONFIG" check "a data-root file of another version leaves the measure under the config dir" "$CTX_ONLY" \
-  "$(ctx_payload 'Orch: build' 1000000 4000 2603 290000 30)" \
-"ctx: 30% · 296k/500k"
+"⚠ ctx: 85% · 170k"
 
 echo "== the voie rapide =="
 
@@ -394,6 +309,20 @@ for lane in $'laned|fastlane\nctx: 10% · 100k' "plain|ctx: 10% · 100k"; do
     echo "  FAIL the shown file of a ${lane%%|*} session: got « $actual »"; fail=$((fail + 1))
   fi
 done
+
+# The orchestrator's data root: its state directory's data-root file (core's roots.json names it)
+# places the data elsewhere, and the bar reads the shown file and the deck there, and keeps the quota on the state directory.
+DR_CONFIG="$WORK/dr-config"; DR_DATA="$WORK/dr-data"
+mkdir -p "$DR_CONFIG/claude-orchestrator/store/shown" "$DR_DATA/store/shown"
+printf '{"fast":true}\n' > "$DR_DATA/store/shown/laned"
+printf '{"version":1,"dir":"%s/"}\n' "$DR_DATA" > "$DR_CONFIG/claude-orchestrator/data-root.json"
+CLAUDE_CONFIG_DIR="$DR_CONFIG" check "the shown file is read under the data root" "$CTX_ONLY" \
+  "$(ctx_payload '' 1000000 1000 0 99000 10 laned)" \
+$'fastlane\nctx: 10% · 100k'
+printf '{"version":2,"dir":"%s"}\n' "$DR_DATA" > "$DR_CONFIG/claude-orchestrator/data-root.json"
+CLAUDE_CONFIG_DIR="$DR_CONFIG" check "a data-root file of another version leaves the shown file under the config dir" "$CTX_ONLY" \
+  "$(ctx_payload '' 1000000 1000 0 99000 10 laned)" \
+"ctx: 10% · 100k"
 
 echo "== regression: consecutive empty fields =="
 

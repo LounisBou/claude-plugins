@@ -8,7 +8,7 @@ import { DATA_ROOT_FILE } from '../../core/orchestration.ts'
 import { writeMeasure } from '../gauge.ts'
 import { briefRowOf, costRowOf } from '../ledger.ts'
 import { dataDir, logLine, moduleDir, stateDir } from '../module-io.ts'
-import { coordinatorRuns, deleteSession, reportGate, writeDeck, writeSession } from '../supervision.ts'
+import { coordinatorRuns, deleteSession, writeDeck, writeSession } from '../supervision.ts'
 import { holdsRecord } from '../wait.ts'
 import { readTodos } from '../todo.ts'
 import { todoPath } from '../todo-format.ts'
@@ -203,29 +203,6 @@ test('the stop gate holds a done on the open rows of a record the data root\'s r
 const TARGET = `${PROTECTED}/config.json`
 const KEPT = '{"modes":{"Agent":"auto"}}\n'
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
-
-test('the gate mark is put in place by a rename: a link planted at it leaves its target untouched, under the gate', async () => {
-  const gate = `${DATA}/store/gates/s1`
-  const files = new Map([[`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)], [TARGET, KEPT]])
-  const links = new Map([[gate, TARGET]])
-  const { $ } = hostOver(files, { ORCHESTRATOR_CONTEXT_GATE_TOKENS: '200000' }, links)
-  // Under the gate a mark read is cleared: through the link, the protected file would be emptied.
-  await reportGate($, 's1', 'Agent: a', '/dev/ttys005', { context_tokens: 1000, context_percent: 1, context_window: 1000000 })
-  expect(files.get(TARGET)).toBe(KEPT)
-  expect(links.has(gate)).toBe(false)
-  expect(files.get(gate)).toBe('')
-})
-
-test('the gate mark of a report delivered to the orchestrator is put in place by a rename: a link planted at it leaves its target untouched', async () => {
-  const gate = `${DATA}/store/gates/s1`
-  const empty = `${PROTECTED}/prompts/launch-Agent--a-1700000000000.sh`
-  const files = new Map([[`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)], [empty, ''], [`${HOME}/.claude/sessions/1.json`, JSON.stringify({ sessionId: 's-orch', name: 'Orch: o', startedAt: 1 })]])
-  const { $ } = hostOver(files, { ORCHESTRATOR_CONTEXT_GATE_TOKENS: '200000', ORCHESTRATOR_REPORTS_TO: 'Orch: o [a1b2c3]' }, new Map([[gate, empty]]))
-  await reportGate($, 's1', 'Agent: a', '/dev/ttys005', { context_tokens: 210000, context_percent: 21, context_window: 1000000 })
-  await settled()
-  expect(files.get(empty)).toBe('')
-  expect(files.get(gate)).toBe('reported\n')
-})
 
 test('a session end whose remove fails empties its row by a rename: a link planted at the row leaves its target untouched', async () => {
   const row = `${DATA}/store/sessions/s1`

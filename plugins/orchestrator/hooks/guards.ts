@@ -1,8 +1,6 @@
 // hooks/guards.ts
-// The guards in-process, and the walks they walk. The context gate:
-// on every prompt of a session the
-// orchestration named, the fill the gauge measured, said to the model past the
-// gate — never a line the user must relay. The kill guard beside it, on every
+// The guards in-process, and the walks they walk. The lines a prompt carries to
+// the model: a model drift, the news kept, a reload that did not load. The kill guard, on every
 // Bash call of a session the launcher spawned: every kill by name or pattern
 // refused, since a session kills only what it started, by pid. A forced push is
 // the forge's to refuse (github's `/github:protect`), never a reading of the
@@ -21,7 +19,7 @@ import {
   roleOf, walkName, hostOn, hostBasenames, blockArgv, bytesOfBase64, hostRecordOf,
   type ReadRecord, type HostNames,
 } from './session-name.ts'
-import { tripGate, parseMeasure, measureFilePath, newerInstalled, generationLived, runtimeChanges, runtimeDiffArgv, homeReloadArgv, parseReload, type Newer } from './gauge-core.ts'
+import { parseMeasure, measureFilePath, newerInstalled, generationLived, runtimeChanges, runtimeDiffArgv, homeReloadArgv, parseReload, type Newer } from './gauge-core.ts'
 import { takeDrift } from './gauge.ts'
 import { DECLARATIONS, type Declarations } from './wait.ts'
 import { readAsked } from './question.ts'
@@ -42,7 +40,7 @@ import { standingDown } from './succession-standing.ts'
 import { pullRequestsRead } from './tab-state.ts'
 import { fieldsOf, messageOf, reasonOf, type Host, type On, type ProcessRunResult } from './host.ts'
 import { MODELS_DENY, namesTheMap, typedByOperator, mapPaths, bashWritesTheMap } from './models-guard.ts'
-import { CHILD_CWD, configDir, dataDir, gateEnv, logLine, moduleDir, stateDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, configDir, dataDir, logLine, moduleDir, stateDir, writeAtomic } from './module-io.ts'
 import { onClosedRow, prWake } from './ledger.ts'
 import type { RecordText } from './row-owner.ts'
 import { hasOwed } from './review-close.ts'
@@ -52,7 +50,6 @@ import { fileWanted } from './pr-file.ts'
 import { ownHeldKey, ownMissing, ownMissingBlock } from './own-readiness.ts'
 import { redBlock } from './red-tests.ts'
 import { readTodos } from './todo.ts'
-import { relievedInPlace } from './relief.ts'
 import { laterTodo } from './todo-format.ts'
 
 // The nouns the guards hold.
@@ -63,34 +60,6 @@ export type Ticking = Held & Host<'command'>
 // What a call beneath answered, read for the marks of one that did not go through.
 function answered(out: unknown): { isError?: unknown; deny?: unknown } {
   return (typeof out === 'object' && out !== null ? out : {}) as { isError?: unknown; deny?: unknown }
-}
-
-export function roleLine(role: string, root = ''): string {
-  // The role answers. The coordinator's skill is spelled from a root the handler reads: a
-  // session's cwd is its own project, so a path relative to the plugin's checkout names a file
-  // the model cannot open.
-  switch (role) {
-    case 'worker': return 'Go on with the work you hold, its corrections included, until it is delivered: this gate stops nothing in hand. You get no new row after it.'
-    case 'coordinator': return `With no relay in flight, succeed as ${pluginFile(root, 'skills/coordination/SKILL.md')} « Your context » says, then tell the operator.`
-    default: return ''
-  }
-}
-
-// A file of the plugin as a role line names it: under the root when one is known.
-function pluginFile(root: string, path: string): string {
-  return root ? `${root.replace(/\/+$/, '')}/${path}` : path
-}
-
-// An orchestrator and an auditor are told nothing: the module compacts them in place at the turn's end (relief.ts).
-export function gateAnnouncement(gate: { tripped: boolean; words: string }, role: string, root = '', set: readonly string[] = []): string {
-  if (!gate.tripped || relievedInPlace(role)) return ''
-  return `CONTEXT GATE: this session is at ${gate.words}.${setLine(set)} ${roleLine(role, root)}`
-}
-
-// The line a session past the gate reads once when a compaction brings it back under: the figure
-// re-read now, so the model stops quoting the height it held before the compaction.
-export function clearedAnnouncement(reading: { context_tokens: number; context_percent: number }): string {
-  return `CONTEXT GATE CLEARED: this session is back under the gate at ${reading.context_tokens.toLocaleString('en-US')} tokens (${reading.context_percent}%). Quote this figure, not an earlier one.`
 }
 
 // A newer commit installed under a running session is loaded by the reload the module asks at the
@@ -116,21 +85,6 @@ export async function reloadAskedPath($: Host<'env'> & Partial<Host<'fs'>>, sess
   return `${await moduleDir($)}/store/reloads/${sessionKey(sessionId)}`
 }
 
-// A threshold the session's environment set is the gate, however low: a session
-// shown a figure off the default rule, with nothing saying where it came from,
-// reads it as a fault and declines to rotate (seen live at a 1,000-token test
-// gate). The variables that set it are named, and the figure is said binding.
-function setLine(set: readonly string[]): string {
-  return set.length === 0 ? '' : ` This threshold is set by ${set.join(' and ')} in this session's environment: it is binding, not a fault.`
-}
-
-// The thresholds the environment set, by the names it set them under.
-function setNames(env: { gate?: number; gateTokens?: number }): string[] {
-  const names: string[] = []
-  if (env.gate !== undefined) names.push(`ORCHESTRATOR_CONTEXT_GATE=${env.gate}`)
-  if (env.gateTokens !== undefined) names.push(`ORCHESTRATOR_CONTEXT_GATE_TOKENS=${env.gateTokens}`)
-  return names
-}
 
 // The kill decision: nothing in a session the launcher did not mark (its build command
 // exports the marker), and in a marked one every kill by name or pattern refused — pkill, killall, a
@@ -391,7 +345,7 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
         await writeAtomic($, kept, '')
         await logLine($, 'tick', `${news.split('\n').length} kept lines given with the prompt`)
       }
-      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
+      if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null }
       if (tick.memo.transcript === null) {
         // A miss is looked up again: a young session's transcript appears with
         // its first turn, and a memo of the miss would pin it forever.
@@ -401,11 +355,6 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
       const { name, tty } = await readName($, tick.memo.transcript ?? '', sessionId)
       const role = roleOf(name)
       // A session of no role is never spoken to: it loads a newer install as the others do, and is told nothing.
-      // The coordinator's line names a file: the plugin's own directory makes it
-      // openable from any cwd. The module's environment carries no
-      // CLAUDE_PLUGIN_ROOT (the host sets it for hook processes only), so the
-      // root is the engine's own $.plugin.root.
-      const root = role === 'coordinator' ? $.plugin.root : ''
       let raw: string | null = null
       try { raw = await $.fs.read(measureFilePath(await configDir($), sessionId, await moduleDir($))) } catch { /* no file yet: unmeasured */ }
       const reading = parseMeasure(String(raw ?? ''))
@@ -434,21 +383,8 @@ export function register(on: On<Held & Host<'command'>>, declarations: Declarati
           tick.memo.toldCommit = newer.installed
         }
       }
-      if (!role) return answer()
-      // Unmeasured, or an orchestrator or an auditor, relieved in place with no word of the gate (relief.ts): no gate to tell.
-      if (!reading || relievedInPlace(role)) return answer()
-      const env = await gateEnv($)
-      const gate = tripGate(reading.context_percent, reading.context_tokens, reading.context_window, env)
-      const announcement = gateAnnouncement(gate, role, root, setNames(env))
-      if (announcement) blocks.push(announcement)
-      // Past the gate, then under it again (a compaction): said once, with the figure read now.
-      if (gate.tripped) tick.memo.past = true
-      else if (tick.memo.past) {
-        tick.memo.past = false
-        blocks.push(clearedAnnouncement(reading))
-      }
     } catch (err) {
-      // A gate that cannot measure lets the prompt through and says so once in
+      // What cannot be read lets the prompt through and says so once in
       // the log; the log's own failure stays quiet (the every-handler-logs rule).
       await logLine($, 'guards', messageOf(err))
     }
@@ -1014,7 +950,7 @@ async function inTime<T>($: Held, work: () => Promise<T>, until: number): Promis
 
 // What the module keeps of the session's reload decisions: its transcript's place, the commit last decided, the asked
 // one found not loaded, the one a turn's end asks the host to load and the one it asked for.
-type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; failed: string | null; reload: Newer | null; asked: Newer | null; past: boolean }
+type ReloadMemo = { sessionId: string; transcript: string | null; toldCommit: string | null; failed: string | null; reload: Newer | null; asked: Newer | null }
 
 /*
  * The module's tick and its memory: one timer, armed by a stop while an agent is busy or a pull
@@ -1174,7 +1110,7 @@ async function markReloadFailed($: Held, sessionId: string): Promise<void> {
 // generation has lived. A session with no role and a resident worker reload at their prompt alone.
 async function decideReload($: Ticking, tick: TickMemory): Promise<void> {
   const sessionId = await $.session.id()
-  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null, past: false }
+  if (tick.memo === null || tick.memo.sessionId !== sessionId) tick.memo = { sessionId, transcript: null, toldCommit: null, failed: null, reload: null, asked: null }
   const memo = tick.memo
   if (memo.transcript === null) {
     const found = await transcriptPathOf($, sessionId)

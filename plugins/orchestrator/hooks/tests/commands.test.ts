@@ -67,7 +67,7 @@ test('status aligns its columns under one header, the context right-aligned, a l
   expect(text.split('\n')).toEqual([
     'Live sessions (2), most urgent first:',
     '  name                        role          context  last measured',
-    '  Agent: a-long-session-name  worker            85%  now            past the gate',
+    '  Agent: a-long-session-name  worker            85%  now',
     '  Orch: x                     orchestrator       5%  now',
   ])
 })
@@ -80,7 +80,7 @@ test('agents shares the columns of status, its unmeasured agents kept', () => {
   expect(agentsText(rows, [{ name: 'Agent: waiting', status: null }]).split('\n')).toEqual([
     'Workers (3), most urgent first:',
     '  name                        role           context  last measured',
-    '  Agent: a-long-session-name  worker             85%  now               past the gate',
+    '  Agent: a-long-session-name  worker             85%  now',
     '  Agent: x                    worker              5%  now',
     '  Agent: waiting              worker  status unknown  not measured yet',
   ])
@@ -409,7 +409,7 @@ test('status answers the store read through its own fs calls, dropping the stale
   expect(answer).toEqual({ text: [
     'Live sessions (1), most urgent first:',
     '  name        role    context  last measured',
-    '  Agent: hot  worker      85%  now            past the gate',
+    '  Agent: hot  worker      85%  now',
   ].join('\n') })
   // An absent store is no failure: nothing was ever written.
   const bare = fakeDollar()
@@ -436,7 +436,7 @@ test('an orchestrator reads its own orchestration alone, through the Skill tool 
   const own = [
     'Live sessions (3), most urgent first:',
     '  name               role          context  last measured',
-    '  Agent: mine        worker            85%  now               past the gate',
+    '  Agent: mine        worker            85%  now',
     '  Orch: mine         orchestrator       5%  now',
     '  Agent: first turn  worker           busy  not measured yet',
   ].join('\n')

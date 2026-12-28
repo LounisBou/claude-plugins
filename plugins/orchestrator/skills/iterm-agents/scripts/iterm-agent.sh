@@ -9,7 +9,7 @@
 #                        [--effort low|medium|high|xhigh|max] [--permission-mode auto] [--title <t>]
 #                        (--prompt <text> | --prompt-file <path> | --brief <path> --orchestrator <name>)
 #                        [--left-of <tty> | --right-of <tty> | --right-of self | --successor] [--no-verify]
-#                        [--gate-tokens <positive integer>] [--compact-window <positive integer>] [--resident]
+#                        [--compact-window <positive integer>] [--resident]
 #                        [--keep-tool <name>] [--drop-tool <name>] [--keep-synced-skills]
 #     --successor and --coordinator-successor owe no --dir: they take the directory the caller's session was launched in.
 #     Every launch carries its model and its effort: an agent's are its orchestrator's (a tier,
@@ -31,9 +31,6 @@
 #     --keep-synced-skills: leave the account's synced skills in; the launch hides them otherwise.
 #     --resident marks an agent meant to stay idle while a background command of its own
 #     waits: its idle window is not read for a pull request. It is still closed when its purpose ends.
-#     --gate-tokens sets THIS session's context gate, in tokens: the launch exports
-#     ORCHESTRATOR_CONTEXT_GATE_TOKENS beside ORCHESTRATOR_SPAWNED. Absent, nothing is
-#     exported and the default holds. With --brief, the startup prompt also says the gate.
 #     A spawn or a rotation given --brief whose title is `Work: <subject>` and whose brief names a row
 #     (`Row: <id>`, or a rotation brief's « resume brief for row <id> ») writes the agent's name on that row
 #     of the dispatch record, once the agent is verified running (`dispatch-record.sh agent`): the row's

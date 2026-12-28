@@ -26,4 +26,4 @@ Last report of the worker replaced: {{LAST_REPORT}}
 
 Tier: {{TIER}}
 
-Your orchestrator is **`{{ORCHESTRATOR}}`**; the phase brief's communication rules hold, status line included. The hooks module reports your measured context to the orchestrator at the gate. Your turn ends on `<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: {{REPORT_PATH}}`, then the status line.
+Your orchestrator is **`{{ORCHESTRATOR}}`**; the phase brief's communication rules hold, status line included. Your turn ends on `<repo>#<pr> <head7> — <verdict> — blocking: <file:line, …|none> — report: {{REPORT_PATH}}`, then the status line.
