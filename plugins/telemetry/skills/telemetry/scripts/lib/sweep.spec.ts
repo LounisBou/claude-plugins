@@ -126,6 +126,18 @@ test('a settled round question is recorded once: its id, its asker, the letter, 
   })
 })
 
+test('a settled question carries the work it names, and the letter that opens other words', () => {
+  scratch(r => {
+    mkdirSync(join(r.module, 'round'), { recursive: true })
+    writeFileSync(join(r.module, 'round', 'a.json'), JSON.stringify(asked('q-a', { context: 'secret a/b#7', blocks: 'ligne 12', answer: { text: 'B, secret words', by: 'tab', at: '2026-11-14T10:05:00.000Z' } })))
+    r.run()
+    const stored = r.stored()[0]
+    assert.deepEqual([stored?.['chosen'], stored?.['opening'], stored?.['pulls'], stored?.['rows']], [['other'], 'B', ['a/b#7'], ['12']])
+    assert.equal(/secret/.test(JSON.stringify(stored)), false)
+    assert.deepEqual(check(eventsDir(r.stateDir), new Map()), [])
+  })
+})
+
 test('a question answered in other words is `other`; one whose asker has no session id of the host\'s shape is refused, not written', () => {
   scratch(r => {
     mkdirSync(join(r.module, 'round'), { recursive: true })

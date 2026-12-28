@@ -83,6 +83,13 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   redacted and cut to 280 characters: read from the transcript as it prints, never stored. It moves no
   cursor. `--json` prints one object (`version` 1, `Moments` in `lib/moments.ts`), whose `last_event` says up
   to when this machine is known.
+- `telemetry.ts decisions --config <dir> [--since <ISO>] [--json]`: how the operator answered the
+  recommendations of the round over the last 60 days (its letter, words that open on it, another choice, his
+  own words), and for each way how many questions name the work they decide and how many saw a fix name the
+  same work within 14 days: a `fix` pull request or commit naming the same pull request (`escape`), or a row of
+  the asker's dispatch record marked `escaped`. A group under 30 followed questions has no rate. It counts what
+  followed, not its cause, and reads this machine's events only. Questions settled before the `pulls`, `rows` and
+  `opening` fields were recorded name no work.
 - `telemetry.ts report --config <dir> [--week <first day>] [--tool <owner/name>]...`: the weekly
   report, read-only, on the seven Paris days from `--week` (the seven ending today by default). It
   reads this machine's store and, from the export's clone, the day files the other machines pushed

@@ -156,7 +156,7 @@ export function settledQuestions(moduleDir: string): RoundQuestion[] {
   return found
 }
 
-/** The `question` event of a settled round question: the asker as the event's session and title, the letter, never a word of either text. */
+/** The `question` event of a settled round question: the asker as the event's session and title, the letter, the work the question names, never a word of either text. */
 export function questionEvent(question: RoundQuestion): Event | undefined {
   if (question.answer === null) return undefined
   const answered = Date.parse(question.answer.at)
@@ -174,6 +174,9 @@ export function questionEvent(question: RoundQuestion): Event | undefined {
     chosen: [question.answer.withdrawn ? '-' : question.answer.letter ?? 'other'],
     wait_ms: Math.max(0, answered - Date.parse(question.at)),
     urgent: question.urgent ? true : undefined,
+    opening: question.answer.opening ?? undefined,
+    pulls: question.pulls.length > 0 ? question.pulls : undefined,
+    rows: question.rows.length > 0 ? question.rows : undefined,
   })
 }
 

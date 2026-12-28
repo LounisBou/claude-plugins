@@ -18,7 +18,7 @@ describe('a round question', () => {
   it('reads an object the ask tool stored: its asker, its choices by count, the recommended letter', () => {
     assert.deepEqual(parseRoundQuestion(ASKED), {
       id: 's1-20261115-ab12', session: 's1', asker: 'Orch: demo [ab12cd]', kind: 'operator', at: '2026-11-15T10:00:00.000Z', status: 'open',
-      options: 2, recommended: 'B', urgent: false, answer: null,
+      options: 2, recommended: 'B', urgent: false, pulls: [], rows: [], answer: null,
     })
   })
 
@@ -30,16 +30,29 @@ describe('a round question', () => {
 
   it('names the letter an answer chose, by its letter or by its choice\'s text, and none for other words', () => {
     const answered = (answer: object) => parseRoundQuestion({ ...ASKED, status: 'answered', answer: { by: 'pane', at: '2026-11-15T10:05:00.000Z', settler: 'Coord: c', ...answer } })?.answer
-    assert.deepEqual(answered({ text: 'A' }), { at: '2026-11-15T10:05:00.000Z', by: 'pane', withdrawn: false, letter: 'A' })
+    assert.deepEqual(answered({ text: 'A' }), { at: '2026-11-15T10:05:00.000Z', by: 'pane', withdrawn: false, letter: 'A', opening: null })
     assert.equal(answered({ text: 'wait for the review' })?.letter, 'B')
     assert.equal(answered({ text: 'do something else entirely' })?.letter, null)
     // The words typed in the asker's tab are kept beside the reason: they name the choice.
     assert.equal(answered({ text: "answered in the sender's own tab", typed: 'b', by: 'tab' })?.letter, 'B')
   })
 
+  it('gives the letter that opens other words apart from a choice, and none for a word that starts like one', () => {
+    const opening = (text: string) => { const read = parseRoundQuestion({ ...ASKED, status: 'answered', answer: { by: 'tab', at: '2026-11-15T10:05:00.000Z', text } })?.answer; return [read?.letter, read?.opening] }
+    assert.deepEqual(opening('A, but after the holidays'), [null, 'A'])
+    assert.deepEqual(opening('B mais plus tard'), [null, 'B'])
+    assert.deepEqual(opening('A : Ship it now'), ['A', null])
+    for (const words of ['C, then', 'A question first', 'Ask me later', 'a bit later']) assert.deepEqual(opening(words), [null, null], words)
+  })
+
+  it('names the pull requests and the rows any of its texts names', () => {
+    const read = parseRoundQuestion({ ...ASKED, subject: 'row 12', context: 'after a/b#7', choices: [...CHOICES, { letter: 'C', text: 'merge api#9' }], blocks: 'ligne 14' })
+    assert.deepEqual([read?.pulls, read?.rows], [['a/b#7', 'api#9'], ['12', '14']])
+  })
+
   it('gives a withdrawn question no letter, whatever its reason says', () => {
     const read = parseRoundQuestion({ ...ASKED, status: 'withdrawn', answer: { text: 'A', by: 'sender', at: '2026-11-15T10:05:00.000Z' } })
-    assert.deepEqual(read?.answer, { at: '2026-11-15T10:05:00.000Z', by: 'sender', withdrawn: true, letter: null })
+    assert.deepEqual(read?.answer, { at: '2026-11-15T10:05:00.000Z', by: 'sender', withdrawn: true, letter: null, opening: null })
     // A relayed entry is closed by an answer, by the coordinator's withdrawal on evidence, or by its asker's.
     const closed = (answer: object) => parseRoundQuestion({ ...RELAYED, status: 'closed', answer: { at: '2026-11-15T10:05:00.000Z', ...answer } })?.answer
     assert.deepEqual([closed({ text: 'B', by: 'coordinator' })?.withdrawn, closed({ text: 'B', by: 'coordinator' })?.letter], [false, 'B'])

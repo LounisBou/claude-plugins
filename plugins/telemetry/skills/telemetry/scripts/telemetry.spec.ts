@@ -89,7 +89,10 @@ test('moments: the key moments as lines or as one JSON object; a bad --since or 
     assert.equal(deps.outs.length, 1)
     const read = JSON.parse(deps.outs[0] ?? '') as { version: number; sessions: { session: string; troubles: number }[] }
     assert.deepEqual([read.version, read.sessions.map(s => [s.session, s.troubles])], [1, [[S, 1]]])
-    for (const bad of [['--since', 'yesterday'], ['--since'], ['--jsn']]) assert.equal(run(['moments', '--config', config, ...bad], deps), 2, bad.join(' '))
+    for (const bad of [['--since', 'yesterday'], ['--since'], ['--jsn']]) for (const command of ['moments', 'decisions']) assert.equal(run([command, '--config', config, ...bad], deps), 2, bad.join(' '))
+    deps.outs.length = 0
+    assert.equal(run(['decisions', '--config', config, ...since], deps), 0)
+    assert.match(deps.outs[0] ?? '', /^decisions since 2026-11-13: 0 answered/)
   })
 })
 

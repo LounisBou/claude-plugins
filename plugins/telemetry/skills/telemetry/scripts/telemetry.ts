@@ -19,6 +19,9 @@
 //   telemetry.ts moments  --config <dir> [--since <ISO>] [--json]
 //                                                         the key moments of each session, of the last 12 hours without
 //                                                         --since: loops, dear turns, waits, full contexts, pull requests
+//   telemetry.ts decisions --config <dir> [--since <ISO>] [--json]
+//                                                         how the recommendations put to the operator were answered, and how
+//                                                         many saw a fix name the same work after, over 60 days without --since
 //   telemetry.ts report   --config <dir> [--week <first day>] [--tool <owner/name>]...
 //                                                         the week's cost, delay, questions, refusals and figures
 //
@@ -39,6 +42,7 @@ import { clearFailing, failingNotice, runAuto } from './lib/auto.ts'
 import { baseName, errors } from './lib/errors.ts'
 import { exportExclusive, logsRepo, machineName, type Git, type GitResult } from './lib/export.ts'
 import { openings } from './lib/opening.ts'
+import { decisions, render as renderDecisions } from './lib/decisions.ts'
 import { otherMachines } from './lib/machines.ts'
 import { moments, render as renderMoments } from './lib/moments.ts'
 import { parseOptions, report, type Check, type Gh } from './lib/report.ts'
@@ -47,13 +51,15 @@ import { append, check, eventsDir, parseEvent } from './lib/store.ts'
 import { claimSweep, sweep, sweepDue } from './lib/sweep.ts'
 import { summarize, summarizeFile, transcriptOf, transcriptsUnder } from './lib/transcript.ts'
 
-export const USAGE = 'usage: telemetry.ts {append|check|export [--auto [--foreground]]|backfill [--calls]|sweep [--auto]|errors [--since <ISO>] [--orchestration <name> [--plugins]]|moments [--since <ISO>] [--json]|report [--week <YYYY-MM-DD>] [--tool <owner/name>]...} --config <dir> [<transcript>...]'
+export const USAGE = 'usage: telemetry.ts {append|check|export [--auto [--foreground]]|backfill [--calls]|sweep [--auto]|errors [--since <ISO>] [--orchestration <name> [--plugins]]|moments [--since <ISO>] [--json]|decisions [--since <ISO>] [--json]|report [--week <YYYY-MM-DD>] [--tool <owner/name>]...} --config <dir> [<transcript>...]'
 
 /** A git command is never left running past this: a fetch or a push of tens of MB takes minutes on a slow link. */
 export const GIT_TIMEOUT_MS = 300_000
 
 /** gh and the report's scripts are never left running past this. */
 const TOOL_TIMEOUT_MS = 60_000
+/** With no `--since`, `decisions` reads this long before now. */
+const DECISIONS_MS = 60 * 86_400_000
 
 /** A command-line export waits this long for another export's lock before saying so. */
 export const EXPORT_WAIT_MS = 90_000
@@ -349,13 +355,19 @@ export function run(args: readonly string[], deps: Deps): number {
       for (const line of result.lines) deps.out(line)
       return result.code
     }
-    case 'moments': {
+    case 'moments':
+    case 'decisions': {
       const at = operands.indexOf('--since')
       const since = at >= 0 ? Date.parse(operands[at + 1] ?? '') : undefined
       const unknown = operands.filter((word, i) => word !== '--json' && !(at >= 0 && (i === at || i === at + 1)))
       if ((since !== undefined && !Number.isFinite(since)) || unknown.length > 0) {
-        deps.err('moments: usage: [--since <ISO>] [--json]; --since takes an ISO time (2026-11-20T00:00:00Z)')
+        deps.err(`${sub}: usage: [--since <ISO>] [--json]; --since takes an ISO time (2026-11-20T00:00:00Z)`)
         return 2
+      }
+      if (sub === 'decisions') {
+        const found = decisions(stateDir, since ?? deps.now() - DECISIONS_MS, deps.now())
+        for (const line of operands.includes('--json') ? [JSON.stringify(found)] : renderDecisions(found)) deps.out(line)
+        return 0
       }
       const machine = machineName(deps.env['TELEMETRY_MACHINE'] || hostname())
       const found = moments({ stateDir, machine, now: deps.now(), since, secrets, transcript: transcriptsUnder(config) })

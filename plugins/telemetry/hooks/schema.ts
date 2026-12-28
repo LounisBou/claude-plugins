@@ -222,6 +222,9 @@ export const EVENT_SCHEMA = {
       field('status', 'string', 'Round file: `answered`, `withdrawn` or `closed`.'),
       field('by', 'string', 'Round file: who settled it: `pane`, `tab`, `coordinator`, `sender` or `message`.'),
       field('recommended', 'string', 'Round file: the recommended choice\'s letter.'),
+      field('opening', 'string', 'Round file: the choice\'s letter that opens an answer in other words (« A, but later »); absent when `chosen` is a letter.'),
+      field('pulls', 'string[]', 'Round file: the pull requests the question names, as written, at most 10: what `decisions` joins a later fix on.'),
+      field('rows', 'string[]', 'Round file: the rows of the asker\'s dispatch record the question names, at most 10.'),
     ],
   },
   dispatch: {

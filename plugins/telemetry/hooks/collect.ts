@@ -2,6 +2,7 @@
 // The events, built from what the host hands the module's hooks. Pure: no `$`, no node module,
 // so the hooks module imports it and the script's tests drive it with fixtures. Every input is
 // `unknown` and read through the small readers below; a field the host did not give is left out.
+import { namedPulls } from '../core/named-work.ts'
 import { currentSessionName, parseSessionName } from '../core/names.ts'
 import { fnv64 } from '../core/lens.ts'
 import { WAIT_KINDS, WAIT_TOOL } from '../core/orchestration.ts'
@@ -493,22 +494,6 @@ export function orchestrationOf(command: string): { event: 'agent_spawned' | 'ag
 
 /** A conventional `fix` subject: `fix:`, `fix(scope):`, `fix!:`. */
 const FIX_SUBJECT = /^fix(?:\([^)]*\))?!?:/i
-/** The pull requests a text names: `owner/name#N`, `name#N`, `#N` (each a whole word), their URLs. */
-const NAMED_PULLS = [
-  /(?<![\w/.#-])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b/g,
-  /(?<![\w/.#-])([A-Za-z0-9_.-]+)#(\d+)\b/g,
-  /(?<![\w/.#-])#(\d+)\b/g,
-]
-/** At most this many names are kept on an escape. */
-export const ESCAPE_NAMES_MAX = 10
-
-/** The pull requests `text` names, as written (a URL as `owner/name#N`), each once, in the order of the patterns. */
-export function namedPulls(text: string): string[] {
-  const names = [...text.matchAll(PULL_URLS)].map(m => `${m[1]}#${m[2]}`)
-  for (const pattern of NAMED_PULLS) names.push(...[...text.matchAll(pattern)].map(m => (m.length === 3 ? `${m[1]}#${m[2]}` : `#${m[1]}`)))
-  return [...new Set(names)].slice(0, ESCAPE_NAMES_MAX)
-}
-
 /** Every value of `--name <v>`, `--name=<v>` and its `short` form in `argv`. */
 function flagValues(argv: readonly string[], names: readonly string[]): string[] {
   const values: string[] = []
