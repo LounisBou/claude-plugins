@@ -172,6 +172,7 @@ ESC=$'\033'
 L_YELLOW="${ESC}[38;5;136m"
 L_ORANGE="${ESC}[38;5;208m"
 L_RED="${ESC}[0;31m"
+L_GREEN="${ESC}[0;32m"
 
 # line2_of <payload> -> raw second line (colour sequences kept)
 CTX_LEVEL=$(config_with SHOW_CONTEXT=1 SHOW_USAGE=0)
@@ -198,16 +199,19 @@ for lvl in "0:" "40:" "41:$L_YELLOW" "70:$L_YELLOW" "71:$L_ORANGE" "79:$L_ORANGE
   payload="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"context_window\":{\"used_percentage\":$p}}"
   actual=$(line2_of "$payload" "$CTX_LEVEL")
   check_level "context at $p%" "$actual" "$want"
-  case "$want" in "${L_RED}"*) qwant="${L_RED}⚠ 5h: $p%" ;; "") qwant="" ;; *) qwant="${want}5h: $p%" ;; esac
+done
+# A quota has levels of its own: it is there to be used, so it is green until 75.
+for lvl in "0:$L_GREEN" "74:$L_GREEN" "75:$L_ORANGE" "94:$L_ORANGE" "95:${L_RED}⚠ "; do
+  p=${lvl%%:*}; want=${lvl#*:}
   payload="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":$p,\"resets_at\":$IN_2H}}}"
   actual=$(line2_of "$payload")
-  check_level "quota at $p%" "$actual" "$qwant"
+  check_level "quota at $p%" "$actual" "${want}5h: $p%"
 done
 
 # The whole raw second line with the context and both quotas shown: every
 # sequence, its reset, the bar and the reset tail inside the coloured zone.
 R="${ESC}[0m"
-for lvl in "75:${L_ORANGE}:8:" "85:${L_RED}:9:⚠ "; do
+for lvl in "75:${L_ORANGE}:8:" "95:${L_RED}:10:⚠ "; do
   IFS=: read -r p col filled mark <<<"$lvl"
   bar=$(printf '%*s' "$filled" '' | sed 's/ /▓/g')$(printf '%*s' "$((10 - filled))" '' | sed 's/ /░/g')
   want="${col}${mark}ctx: ${p}%${R} │ ${col}${mark}5h: ${p}% ${bar} → 2h13${R} │ ${col}${mark}7d: ${p}% ${bar} → 3d${R}"
@@ -221,15 +225,15 @@ for lvl in "75:${L_ORANGE}:8:" "85:${L_RED}:9:⚠ "; do
   fi
 done
 
-check "quota at 80 carries the warning" "$ALL_ON" \
-  "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":80,\"resets_at\":$IN_2H}}}" \
+check "quota at 95 carries the warning" "$ALL_ON" \
+  "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":95,\"resets_at\":$IN_2H}}}" \
 "plain
-⚠ 5h: 80% ▓▓▓▓▓▓▓▓░░ → 2h13"
+⚠ 5h: 95% ▓▓▓▓▓▓▓▓▓▓ → 2h13"
 
-check "quota at 79 carries no warning" "$ALL_ON" \
-  "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":79,\"resets_at\":$IN_2H}}}" \
+check "quota at 94 carries no warning" "$ALL_ON" \
+  "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":94,\"resets_at\":$IN_2H}}}" \
 "plain
-5h: 79% ▓▓▓▓▓▓▓▓░░ → 2h13"
+5h: 94% ▓▓▓▓▓▓▓▓▓░ → 2h13"
 
 # The separator and the session name are drawn in the default foreground.
 raw1=$(printf '%s' "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"model\":{\"display_name\":\"a-model\"},\"session_name\":\"my session\"}" \
@@ -567,23 +571,28 @@ reset_clock() {
 }
 H5="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":"
 CLOCK_2H=$(reset_clock "$IN_2H")
-# 2h13 left: 2h47 of 5h gone. 80 % used at that pace is 143 % at the reset.
+# 2h13 left: 2h47 of 5h gone. 85 % used at that pace is 153 % at the reset.
 check_all_lines "5h over its pace says it runs out before its reset" "$ALL_ON" \
-  "${H5}{\"used_percentage\":80,\"resets_at\":$IN_2H}}}" \
+  "${H5}{\"used_percentage\":85,\"resets_at\":$IN_2H}}}" \
 "plain
-⚠ 5h: 80% ▓▓▓▓▓▓▓▓░░ → 2h13
+5h: 85% ▓▓▓▓▓▓▓▓▓░ → 2h13
 ⚠ at this rate the 5h window is exhausted before its reset (at $CLOCK_2H)"
-# Under 5 % of the window missing at the reset, the line is orange and informative. At 2h13m30
-# left, 58 % used is 104.5 % at the reset (4.5 % missing), 59 % is 106.3 % (6.3 % missing).
-check_all_lines "5h missing under 5 % says it ends just before its reset" "$ALL_ON" \
+# Under one and a half times the quota at the reset, the line is informative and has no colour. At 2h13m30
+# left, 58 % used is 104.5 % at the reset, 83 % is 149.6 % and 84 % is 151.4 %.
+check_all_lines "5h a little over its pace says it ends before its reset" "$ALL_ON" \
   "${H5}{\"used_percentage\":58,\"resets_at\":$IN_2H}}}" \
 "plain
 5h: 58% ▓▓▓▓▓▓░░░░ → 2h13
-at this pace the 5h window ends just before its reset (at $CLOCK_2H)"
-check_all_lines "5h missing 5 % or more keeps the red line" "$ALL_ON" \
-  "${H5}{\"used_percentage\":59,\"resets_at\":$IN_2H}}}" \
+at this pace the 5h window ends before its reset (at $CLOCK_2H)"
+check_all_lines "5h under one and a half times over stays informative" "$ALL_ON" \
+  "${H5}{\"used_percentage\":83,\"resets_at\":$IN_2H}}}" \
 "plain
-5h: 59% ▓▓▓▓▓▓░░░░ → 2h13
+5h: 83% ▓▓▓▓▓▓▓▓░░ → 2h13
+at this pace the 5h window ends before its reset (at $CLOCK_2H)"
+check_all_lines "5h one and a half times over is in red" "$ALL_ON" \
+  "${H5}{\"used_percentage\":84,\"resets_at\":$IN_2H}}}" \
+"plain
+5h: 84% ▓▓▓▓▓▓▓▓░░ → 2h13
 ⚠ at this rate the 5h window is exhausted before its reset (at $CLOCK_2H)"
 # 55 % at 56 % of the window is 99 % at the reset: no line.
 check_all_lines "5h within its pace shows no third line" "$ALL_ON" \
@@ -595,63 +604,69 @@ check_all_lines "the first tenth of a window says nothing" "$ALL_ON" \
   "${H5}{\"used_percentage\":9,\"resets_at\":$((NOW + 16830))}}}" \
 "plain
 5h: 9% ▓░░░░░░░░░ → 4h40"
+# Under a quarter of the window gone, a busy start is no alarm: 40 % in the first hour is 200 %.
+check_all_lines "the first quarter of a window is never in red" "$ALL_ON" \
+  "${H5}{\"used_percentage\":40,\"resets_at\":$((NOW + 14430))}}}" \
+"plain
+5h: 40% ▓▓▓▓░░░░░░ → 4h00
+at this pace the 5h window ends before its reset (at $(reset_clock $((NOW + 14430))))"
 # A reset in the past or beyond the window's length is no window.
 check_all_lines "a reset already past gives no line" "$ALL_ON" \
   "${H5}{\"used_percentage\":90,\"resets_at\":$((NOW - 60))}}}" \
 "plain
-⚠ 5h: 90% ▓▓▓▓▓▓▓▓▓░"
+5h: 90% ▓▓▓▓▓▓▓▓▓░"
 check_all_lines "a reset beyond the window's length gives no line" "$ALL_ON" \
   "${H5}{\"used_percentage\":90,\"resets_at\":$((NOW + 20010))}}}" \
 "plain
-⚠ 5h: 90% ▓▓▓▓▓▓▓▓▓░ → 5h33"
+5h: 90% ▓▓▓▓▓▓▓▓▓░ → 5h33"
 # No rate_limits, no line.
 check_all_lines "without rate_limits there is no third line" "$ALL_ON" \
   "{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"}}" \
 "plain
 Usage: ~"
-# The 7-day window is named when the 5-hour one is fine: 3d left of 7d, 75 % used = 131 %.
+# The 7-day window is named when the 5-hour one is fine: 3d left of 7d, 87 % used = 152 %.
 D7="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":10,\"resets_at\":$IN_2H},\"seven_day\":"
 check_all_lines "7d over its pace is named with its reset date" "$ALL_ON" \
-  "${D7}{\"used_percentage\":75,\"resets_at\":$IN_3D}}}" \
+  "${D7}{\"used_percentage\":87,\"resets_at\":$IN_3D}}}" \
 "plain
-5h: 10% ▓░░░░░░░░░ → 2h13 │ 7d: 75% ▓▓▓▓▓▓▓▓░░ → 3d
+5h: 10% ▓░░░░░░░░░ → 2h13 │ 7d: 87% ▓▓▓▓▓▓▓▓▓░ → 3d
 ⚠ at this rate the 7d window is exhausted before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
 # The line is red, and the quota setting hides it with the quotas.
-RED_LINE=$(printf '%s' "${H5}{\"used_percentage\":80,\"resets_at\":$IN_2H}}}" | STATUSBAR_CONFIG="$ALL_ON" bash "$SCRIPT" | sed -n 3p)
+RED_LINE=$(printf '%s' "${H5}{\"used_percentage\":85,\"resets_at\":$IN_2H}}}" | STATUSBAR_CONFIG="$ALL_ON" bash "$SCRIPT" | sed -n 3p)
 case "$RED_LINE" in
   "${ESC}[0;31m⚠ at this rate"*"${ESC}[0m") printf '  ok   the pace line is red\n'; pass=$((pass + 1)) ;;
   *) printf '  FAIL the pace line is red\n       actual: %q\n' "$RED_LINE"; fail=$((fail + 1)) ;;
 esac
 MILD_LINE=$(printf '%s' "${H5}{\"used_percentage\":58,\"resets_at\":$IN_2H}}}" | STATUSBAR_CONFIG="$ALL_ON" bash "$SCRIPT" | sed -n 3p)
 case "$MILD_LINE" in
-  "${ESC}[38;5;208mat this pace"*"${ESC}[0m") printf '  ok   the mild pace line is orange\n'; pass=$((pass + 1)) ;;
-  *) printf '  FAIL the mild pace line is orange\n       actual: %q\n' "$MILD_LINE"; fail=$((fail + 1)) ;;
+  "at this pace"*"(at $CLOCK_2H)") printf '  ok   the mild pace line has no colour\n'; pass=$((pass + 1)) ;;
+  *) printf '  FAIL the mild pace line has no colour\n       actual: %q\n' "$MILD_LINE"; fail=$((fail + 1)) ;;
 esac
-# The 7-day window follows the same rule: 3d left of 7d (4d gone), 58 % is 101.5 %, 61 % is 106.75 %.
-check_all_lines "7d missing under 5 % says it ends just before its reset" "$ALL_ON" \
+# The 7-day window follows the same rule: 3d left of 7d (4d gone), 58 % is 101.5 %, 85 % is 148.75 %.
+check_all_lines "7d a little over its pace says it ends before its reset" "$ALL_ON" \
   "${D7}{\"used_percentage\":58,\"resets_at\":$IN_3D}}}" \
 "plain
 5h: 10% ▓░░░░░░░░░ → 2h13 │ 7d: 58% ▓▓▓▓▓▓░░░░ → 3d
-at this pace the 7d window ends just before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
-check_all_lines "7d missing 5 % or more keeps the red line" "$ALL_ON" \
-  "${D7}{\"used_percentage\":61,\"resets_at\":$IN_3D}}}" \
+at this pace the 7d window ends before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
+check_all_lines "7d under one and a half times over stays informative" "$ALL_ON" \
+  "${D7}{\"used_percentage\":85,\"resets_at\":$IN_3D}}}" \
 "plain
-5h: 10% ▓░░░░░░░░░ → 2h13 │ 7d: 61% ▓▓▓▓▓▓░░░░ → 3d
-⚠ at this rate the 7d window is exhausted before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
+5h: 10% ▓░░░░░░░░░ → 2h13 │ 7d: 85% ▓▓▓▓▓▓▓▓▓░ → 3d
+at this pace the 7d window ends before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
 # A mild 5h line does not hide a red 7d one; a red 5h line stays first.
 D7M="{\"workspace\":{\"current_dir\":\"$EMPTY_DIR\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":58,\"resets_at\":$IN_2H},\"seven_day\":"
 check_all_lines "a mild 5h line gives way to a red 7d one" "$ALL_ON" \
-  "${D7M}{\"used_percentage\":75,\"resets_at\":$IN_3D}}}" \
+  "${D7M}{\"used_percentage\":87,\"resets_at\":$IN_3D}}}" \
 "plain
-5h: 58% ▓▓▓▓▓▓░░░░ → 2h13 │ 7d: 75% ▓▓▓▓▓▓▓▓░░ → 3d
+5h: 58% ▓▓▓▓▓▓░░░░ → 2h13 │ 7d: 87% ▓▓▓▓▓▓▓▓▓░ → 3d
 ⚠ at this rate the 7d window is exhausted before its reset (at $(LC_ALL=C date -r "$IN_3D" +%d/%m 2>/dev/null || date -d "@$IN_3D" +%d/%m))"
 check_all_lines "a mild 5h line stays before a mild 7d one" "$ALL_ON" \
   "${D7M}{\"used_percentage\":58,\"resets_at\":$IN_3D}}}" \
 "plain
 5h: 58% ▓▓▓▓▓▓░░░░ → 2h13 │ 7d: 58% ▓▓▓▓▓▓░░░░ → 3d
-at this pace the 5h window ends just before its reset (at $CLOCK_2H)"
+at this pace the 5h window ends before its reset (at $CLOCK_2H)"
 check_all_lines "SHOW_USAGE=0 hides the pace line with the quotas" "$(config_with SHOW_USAGE=0 SHOW_DIRECTORY=1)" \
-  "${H5}{\"used_percentage\":80,\"resets_at\":$IN_2H}}}" \
+  "${H5}{\"used_percentage\":85,\"resets_at\":$IN_2H}}}" \
 "plain"
 
 echo "== exit status: the host logs a non-zero exit as a warning =="
