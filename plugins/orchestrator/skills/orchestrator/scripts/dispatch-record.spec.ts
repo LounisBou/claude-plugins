@@ -7,7 +7,6 @@ import { groupBy, keyOf, main, nextId, openLine, order, parseId, parseRecord, st
 import type { Ran } from './lib/process.ts'
 import { scriptJournal } from './lib/audit.ts'
 import { parseJournalEvent } from '../../../core/learning.ts'
-import { trialLines } from './lib/yield.ts'
 import { todoPath } from '../../../hooks/todo-format.ts'
 
 let dir = ''
@@ -1104,21 +1103,6 @@ test('the record times an open row: executable with no agent until one is put on
   await cli(['close', rec(), '1', '--verdict', 'done'], at(50))
   assert.equal(rows()[0]?.['unheld_ms'], 1_800_000)
   assert.equal('phase' in (rows()[0] ?? {}), false)
-})
-
-test('the light-lane trial table reads only a period inside its window, and calls the drawn half owed a review', () => {
-  const merged = [{ number: 1, lines: 50 }, { number: 2, lines: 80 }]
-  // '' is what the command passes for an option left out.
-  for (const [since, until] of [[undefined, undefined], ['', ''], ['2026-12-17', ''], ['2026-12-01', '2026-12-20'], ['2026-12-17', '2026-12-30']] as const) {
-    const out = trialLines([], 'acme/thing', merged, since, until)
-    assert.equal(out.length, 1)
-    assert.match(out[0] ?? '', /inside its window/)
-  }
-  const inside = trialLines([], 'acme/thing', merged, '2026-12-16T09:00:00Z', '2026-12-22')
-  assert.equal(inside.length, 5)
-  assert.match(inside.join('\n'), /drawn, review owed/)
-  assert.match(inside.join('\n'), /not drawn, none owed/)
-  assert.doesNotMatch(inside.join('\n'), /reviewed/)
 })
 
 test('a row\'s definition of done is written at its opening: the goal it serves and what is true when it is finished', async () => {

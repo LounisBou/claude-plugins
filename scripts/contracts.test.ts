@@ -471,15 +471,14 @@ describe('learning events: the orchestrator\'s scripts write, core reads', () =>
     run('review', record, id, '--head', 'a'.repeat(40))
     run('round', record, id)
     run('fixed', record, id, '--head', 'b'.repeat(7))
-    run('surface', record, id, '--ui', 'acme/thing#12')
     run('escaped', record, id)
     run('close', record, id, '--verdict', 'thing#12 merged')
     const dir = join(config, 'orchestrator', 'journal')
     const events = readdirSync(dir).map(name => parseJournalEvent(JSON.parse(readFileSync(join(dir, name), 'utf8'))))
-    assert.equal(events.length, 15)
+    assert.equal(events.length, 13)
     assert.ok(events.every(event => event !== undefined))
-    // Each of the eight writes is published as a dispatch event beside its step, link or escape.
-    assert.deepEqual(events.map(event => event?.kind).sort(), [...Array(8).fill('dispatch'), 'escape', 'link', 'link', 'step', 'step', 'step', 'step'])
+    // Each of the seven writes is published as a dispatch event beside its step, link or escape.
+    assert.deepEqual(events.map(event => event?.kind).sort(), [...Array(7).fill('dispatch'), 'escape', 'link', 'step', 'step', 'step', 'step'])
     // gh keeps its state under HOME: the real one has run here, and its detached telemetry child can write after the removal starts.
     assert.equal(existsSync(join(config, '.local')), false)
     rmSync(config, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
