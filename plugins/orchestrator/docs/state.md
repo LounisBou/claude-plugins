@@ -14,7 +14,7 @@ roots (core's `orchestration.ts` and `roots.ts`):
   and a socket of a home server's shape (`orch-<8 hex>`), checked again at each read. Every item not named protected above is data, the table's and these: the briefs and
   dispatch records, `records/`, `todo/`, `words/`, `coordinator/` and `coordinator-check.json`, `round/`, `op-questions/`,
   `round-woken.json`, `round-listed.json`, `chains/`, `auditors/`, `ci-watch/`, `ci-gate/`,
-  `draft-guard/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`,
+  `draft-guard/`, `prs.json`, `prs.log`, `prs.wanted`, `sweep.stamp`, `sweep.at`, `deck.json`, `pane-asked.json`,
   `pane.json`, `pane-open-*`, `close.log`, `home-ended/`, `audits/`;
 - **module**: the hooks module's own files, `ORCHESTRATOR_MODULE_DIR`, else the data root of
   `<config dir>/claude-orchestrator/`.
@@ -55,6 +55,7 @@ Python launcher.
 | `store/coordinator-learnt` | module | written by earlier releases only: the last coordinator a peer message taught | read by no route of this release |
 | `pane-open-<name>` | data | the session's own hooks, on his word (the command, the tool, his ✕): present while the role's supervision pane is open, `<name>` the session name without its reference; read by the successor's first turn start | one rename; removed by his close |
 | `deck.json` | data | every session | a view of the store, written only when it differs from the file or the file's stamp is a minute old (`DECK_REFRESH_MS`), looked at about once a minute while every session rests (`hooks/deck-beat.ts`); format fixed by `hooks/tests/golden-deck.ts` |
+| `pane-asked.json` | data | a program outside the sessions, by `desk.sh show`: the session and the tab its supervision pane is asked to be on, and when; looked at by every session about twice a second (`hooks/pane-asked.ts`), obeyed once by the one it names, not past ten seconds | replaced whole, one rename |
 | `sleeping.json`, `coordinator.json` | protected | the coordinator's scripts | under the coordinator's lock |
 | `plan-switch.json` | protected | `coordinator.sh facts --switch`; the launcher reads it at a succession with no `--plan`, for a caller launched before its `at` | written whole, one rename |
 | `remote-machines.json` | protected | the coordinator's hooks, adding a machine a remote row names once ssh to an alias or a `~/.env` login of its name answers with its host name, and `machine-add.sh`, the same check on a destination given at run time (remote-view.ts, machines.ts); read by the coordinator's hooks | `{"version": 1, "machines": {"<label>": "<ssh destination>"}}`, read whole, refused whole when a label or a destination is not of its shape; written under `<path>.lock` over the file as it stands then, a refused file never written over |
