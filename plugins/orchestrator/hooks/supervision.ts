@@ -1615,10 +1615,10 @@ function freshPane(): PaneMemory {
 
 // The pane opened, by his word or to put it as its role left it: the role it lists, its title, its
 // clock, the role's state and, for a coordinator's, its record.
-async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string): Promise<UiOpenResult | undefined> {
+async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, pane: PaneMemory, role: 'coordinator' | 'orchestrator', tty: string | null, pid: string | null, name: string, tab?: TabId): Promise<UiOpenResult | undefined> {
   pane.opened = { role, tty, name, pid }
   await keepPaneState($, name, true)
-  const placed = await putPane($, role)
+  const placed = await putPane($, role, tab)
   startTicker($, pane)
   if (role === 'coordinator') {
     if (await pickerDrawn($)) await keepPaneRecord($, pid, tty, 'the pane opened')
@@ -1630,12 +1630,12 @@ async function openPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 
 // The pane put there, one already shown kept as it is. Opened, it asks for the keys, which the host
 // grants only over an empty prompt, never taking text the operator is typing, on the tab to read
 // first: Questions when a question waits to be answered in it, so its picker answers at once, and in
-// a session with no first tab; the first otherwise.
-async function putPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, role: 'coordinator' | 'orchestrator' | null): Promise<UiOpenResult | undefined> {
+// a session with no first tab; the first otherwise. A `tab` asked for goes before that.
+async function putPane($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, role: 'coordinator' | 'orchestrator' | null, tab?: TabId): Promise<UiOpenResult | undefined> {
   if (await keepOnePane($)) return undefined
   const asks = role === null || (role === 'coordinator' && (await readWaiting($)).entries.some(entry => entry.answerable))
   stopTabs()
-  return $.ui.open({ id: PANE_ID, title: paneTitle(asks ? ASKED_PANE : PANE_ID), focus: true })
+  return $.ui.open({ id: PANE_ID, title: paneTitle(tab ?? (asks ? ASKED_PANE : PANE_ID)), focus: true })
 }
 
 // A pane the host shows already, opened by no call of this one: the module takes it as its own, so
@@ -1781,6 +1781,36 @@ async function showTab($: Host<'ui'>, pane: PaneMemory, id: string, tab: TabId):
   await toTop($, id)
   pane.turned = tab
   $.ui.invalidate('ui.render')
+}
+
+/** The pane put on the tab a program outside asks for on his press (pane-asked.ts). A coordinator's is opened for it where it is on no
+ * screen; an orchestrator's, whose terminal is where he answers it, only turned, and any other session's left as it is. A narrow
+ * terminal draws no pane a program opens: he is told what to do. False when the session's name could not be read yet, to ask again.
+ */
+export async function showAskedTab($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, tab: TabId): Promise<boolean> {
+  const pane = shownPane
+  const sessionId = await $.session.id()
+  const { tty, name: walked, pid, late } = await walkWithinBound($, sessionId)
+  const name = walked ?? await recordedName($, sessionId)
+  if (name === null) return !late
+  const role = roleOf(name)
+  if (role !== 'coordinator' && role !== 'orchestrator') return true
+  const there = await ownPane($)
+  if (there && there.isPlaced !== false) {
+    if (pane.opened === null) await takeShownPane($, pane, role, tty, pid, name)
+    // The host's word on the tab shown: the last drawn may be that of a pane closed since.
+    pane.tab = shownTab(there.id, there.title)
+    await showTab($, pane, there.id, tab)
+    return true
+  }
+  if (role !== 'coordinator') return true
+  if (there) await closeShown($, pane, name)
+  const placed = await openPane($, pane, role, tty, pid, name, tab)
+  if (placed && placed.isPlaced === false) {
+    await logLine($, 'pane-asked', `the pane waits undrawn: ${placed.reason}`)
+    await $.ui.toast(`Supervision not drawn: widen the window, or type /${SUPERVISION_COMMAND}.`)
+  }
+  return true
 }
 
 async function closePanes($: Host<'ui'>): Promise<void> {

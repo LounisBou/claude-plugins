@@ -6,6 +6,7 @@ are for. No model decides anything here: the caller names the session (python3, 
   desk.py send --id <request id> --deck <deck.json> --session <its key there>
   desk.py open --id <request id> --deck <deck.json>
   desk.py investigate
+  desk.py show --deck <deck.json> --session <its key there> --tab <questions|decisions>
 
 `listen` records on this Mac with the hidden CLI of the views' relay (hooks/voice_view.py), in a tmux
 server of its own that iTerm2 starts: macOS gives the microphone to the application a process was born
@@ -22,6 +23,9 @@ subject; the text follows as `send` types it.
 
 `investigate` has an error looked into beforehand, with no session: a run of the CLI that can only read, in a
 clone made for it and removed after, over the facts the caller gathered. It answers with a cause and a correction.
+
+`show` asks a session's supervision pane to be on one of its tabs, for a caller that brings its terminal
+forward. The session's module obeys (hooks/pane-asked.ts); nothing is typed.
 
 No text is ever written to a file, a log or a command line."""
 import argparse
@@ -78,6 +82,8 @@ HISTORY_MAX = 6000  # of a repository's last changes, as an inquiry reads them
 INQUIRY_CLONE_MAX = 240  # with the run, under a quarter of an hour
 INQUIRY_MAX = 600
 INQUIRY_DIR = "desk-inquiry-"
+TABS = {"questions": "questions", "decisions": "for-you"}  # the tabs of hooks/tabs.ts a caller may ask for
+PANE_ASKED = "pane-asked.json"  # hooks/pane-asked.ts
 ANSWER_MAX = 600
 DEV_DEPTH = 3  # where a repository's local clone is looked for, under the development directory
 TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"))
@@ -626,6 +632,23 @@ def send(request, deck, key, text):
     return once(os.path.join(state_dir(), "desk"), request, lambda: deliver(target_of(read_deck(deck), key), text))
 
 
+def show(path, key, tab):
+    """The tab asked of the session's pane, in the data root, where the deck is. Only a session of this Mac reads it."""
+    target = target_of(read_deck(path), key)
+    if target is None or target.kind == "remote":
+        return Outcome("failed", "gone" if target is None else "remote")
+    root = os.path.dirname(os.path.realpath(path))
+    asked = {"session": key.rpartition("/")[2], "tab": TABS[tab], "at": int(time.time() * 1000)}
+    try:
+        # Renamed into place: a session never reads half a request.
+        with tempfile.NamedTemporaryFile("w", dir=root, prefix=PANE_ASKED + ".tmp-", delete=False, encoding="utf-8") as handle:
+            json.dump(asked, handle)
+        os.replace(handle.name, os.path.join(root, PANE_ASKED))
+    except OSError:
+        return Outcome("failed", "not-written")
+    return Outcome("asked", None)
+
+
 # -------------------------------------------------------------------- a subject
 
 FIRST_MESSAGE = """The operator opened this session from a key of their Stream Deck, to work on: %(title)s.
@@ -960,9 +983,17 @@ def main(args):
     opening.add_argument("--id", required=True, type=shaped(ID))
     opening.add_argument("--deck", required=True)
     commands.add_parser("investigate")
+    showing = commands.add_parser("show")
+    showing.add_argument("--deck", required=True)
+    showing.add_argument("--session", required=True, type=shaped(KEY))
+    showing.add_argument("--tab", required=True, choices=sorted(TABS))
     asked = parser.parse_args(args)
     if asked.command == "listen":
         return listen(voice_config(), sys.stdin, say)
+    if asked.command == "show":
+        shown = show(asked.deck, asked.session, asked.tab)
+        say(shown._asdict())
+        return 0 if shown.outcome == "asked" else 1
     text = sys.stdin.buffer.read().decode("utf-8", "replace")
     if asked.command == "investigate":
         for told in (signal.SIGTERM, signal.SIGHUP):

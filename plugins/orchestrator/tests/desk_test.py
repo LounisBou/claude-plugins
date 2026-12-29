@@ -1006,5 +1006,44 @@ class Inquiries(Folder):
             os.kill(int(self.got("pid")), 0)
 
 
+class Showing(Folder):
+    def ask(self, session=KEY, tab="decisions", root=None, **fields):
+        path = os.path.join(root or self.dir, "deck.json")
+        with open(path, "w") as handle:
+            json.dump(deck(row(**fields)), handle)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = desk.main(["show", "--deck", path, "--session", session, "--tab", tab])
+        return code, json.loads(out.getvalue())
+
+    def asked(self):
+        with open(os.path.join(self.dir, "pane-asked.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_a_tab_is_asked_of_the_session_where_the_deck_is_with_its_instant(self):
+        for tab, held in (("questions", "questions"), ("decisions", "for-you")):
+            self.assertEqual(self.ask(tab=tab, tty="/dev/ttys009"), (0, {"outcome": "asked", "reason": None}))
+            asked = self.asked()
+            self.assertLess(abs(time.time() * 1000 - asked.pop("at")), 5000)
+            self.assertEqual(asked, {"session": "one", "tab": held})
+        self.assertEqual([name for name in os.listdir(self.dir) if ".tmp-" in name], [])
+
+    def test_a_session_gone_or_of_another_machine_is_asked_nothing(self):
+        self.assertEqual(self.ask("sessions/none", tty="/dev/ttys009"), (1, {"outcome": "failed", "reason": "gone"}))
+        self.assertEqual(self.ask(tty=None, machine="far"), (1, {"outcome": "failed", "reason": "remote"}))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "pane-asked.json")))
+
+    def test_a_deck_that_is_a_link_is_followed_to_the_data_root(self):
+        linked = os.path.join(self.dir, "linked")
+        os.makedirs(linked)
+        os.symlink(os.path.join(self.dir, "deck.json"), os.path.join(linked, "deck.json"))
+        self.assertEqual(self.ask(root=linked, tty="/dev/ttys009")[0], 0)
+        self.assertEqual(self.asked()["session"], "one")
+
+    def test_a_request_that_cannot_be_written_is_said(self):
+        with mock.patch.object(desk.os, "replace", side_effect=OSError):
+            self.assertEqual(self.ask(tty="/dev/ttys009"), (1, {"outcome": "failed", "reason": "not-written"}))
+
+
 if __name__ == "__main__":
     unittest.main()
