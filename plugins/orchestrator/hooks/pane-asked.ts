@@ -15,7 +15,7 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'promp
 export const PANE_ASKED_FILE = 'pane-asked.json'
 /** Short, for he is looking at the terminal by then; no other timer of the module has this period. */
 export const PANE_ASKED_MS = 450
-/** Past it a request is no longer obeyed: a session that starts, or wakes with the Mac, finds the last one there. */
+/** Past it a request is no longer obeyed: a session that wakes with the Mac finds the last one there. */
 export const PANE_ASKED_LIFE_MS = 10_000
 
 export type PaneAsked = { session: string; tab: TabId; at: number }
@@ -31,20 +31,24 @@ export function parsePaneAsked(text: string): PaneAsked | null {
   }
 }
 
-type Memory = { timer: Timer | null; running: boolean; seen: string }
+type Memory = { timer: Timer | null; running: boolean; seen: string; started: number | null }
 
-/** One look: a request not seen yet, meant for this session and fresh, is obeyed, once. */
+/**
+ * One look: a request not seen yet, meant for this session, fresh and written since the module started, is obeyed once.
+ * It is taken up again at the next look where the session's name was not read in time.
+ */
 async function look($: Held, memory: Memory): Promise<void> {
   if (memory.running) return
   memory.running = true
   try {
+    memory.started ??= await $.clock.now() - PANE_ASKED_MS
     const text = String(await $.fs.read(`${await dataDir($)}/${PANE_ASKED_FILE}`).catch(() => ''))
     if (text === memory.seen) return
     memory.seen = text
     const asked = parsePaneAsked(text)
     if (asked === null || asked.session !== await $.session.id()) return
-    if (Math.abs(await $.clock.now() - asked.at) > PANE_ASKED_LIFE_MS) return
-    await showAskedTab($, asked.tab)
+    if (asked.at < memory.started || Math.abs(await $.clock.now() - asked.at) > PANE_ASKED_LIFE_MS) return
+    if (!await showAskedTab($, asked.tab)) memory.seen = ''
   } catch (err) {
     await logLine($, 'pane-asked', messageOf(err))
   } finally {
@@ -53,7 +57,7 @@ async function look($: Held, memory: Memory): Promise<void> {
 }
 
 export function register(on: On<Held>): void {
-  const memory: Memory = { timer: null, running: false, seen: '' }
+  const memory: Memory = { timer: null, running: false, seen: '', started: null }
   on('session.start', {}, async ($, e, next) => {
     memory.timer?.cancel()
     memory.timer = $.clock.every(PANE_ASKED_MS, () => void look($, memory))

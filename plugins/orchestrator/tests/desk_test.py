@@ -1033,6 +1033,13 @@ class Showing(Folder):
         self.assertEqual(self.ask(tty=None, machine="far"), (1, {"outcome": "failed", "reason": "remote"}))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "pane-asked.json")))
 
+    def test_a_deck_that_is_a_link_is_followed_to_the_data_root(self):
+        linked = os.path.join(self.dir, "linked")
+        os.makedirs(linked)
+        os.symlink(os.path.join(self.dir, "deck.json"), os.path.join(linked, "deck.json"))
+        self.assertEqual(self.ask(root=linked, tty="/dev/ttys009")[0], 0)
+        self.assertEqual(self.asked()["session"], "one")
+
     def test_a_request_that_cannot_be_written_is_said(self):
         with mock.patch.object(desk.os, "replace", side_effect=OSError):
             self.assertEqual(self.ask(tty="/dev/ttys009"), (1, {"outcome": "failed", "reason": "not-written"}))

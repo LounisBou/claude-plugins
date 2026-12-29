@@ -637,7 +637,7 @@ def show(path, key, tab):
     target = target_of(read_deck(path), key)
     if target is None or target.kind == "remote":
         return Outcome("failed", "gone" if target is None else "remote")
-    root = os.path.dirname(os.path.abspath(path))
+    root = os.path.dirname(os.path.realpath(path))
     asked = {"session": key.rpartition("/")[2], "tab": TABS[tab], "at": int(time.time() * 1000)}
     try:
         # Renamed into place: a session never reads half a request.

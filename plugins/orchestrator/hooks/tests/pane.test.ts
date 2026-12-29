@@ -952,8 +952,12 @@ test('the supervision tool opens and closes the pane the commands toggle, by the
 async function askable(launchName: string) {
   const { handlers } = mounted(registerSupervision)
   const fx = fakeDollar({ launchName })
-  fx.dollar.clock.now = async () => 100_000
+  let now = 90_000
+  fx.dollar.clock.now = async () => now
+  const toasts: string[] = []
+  fx.dollar.ui.toast = ((text: string) => { toasts.push(text) }) as typeof fx.dollar.ui.toast
   await mounted(registerPaneAsked).handlers['session.start'](fx.dollar, startEvent, passed)
+  now = 100_000
   const timer = fx.timers.find(one => one.ms === PANE_ASKED_MS)!
   const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setTimeout(done, 1)) }
   const ask = async (tab: string, over: { session?: string; at?: number } = {}) => {
@@ -963,7 +967,7 @@ async function askable(launchName: string) {
   }
   const look = async () => { timer.fn(); await settled() }
   const shown = () => fx.opened.map(one => fieldsOf(one)?.['title'])
-  return { fx, handlers, ask, look, shown }
+  return { fx, handlers, ask, look, shown, toasts }
 }
 
 test('a tab asked from outside is shown in the open pane of a coordinator and of an orchestrator, once a request', async () => {
@@ -972,10 +976,12 @@ test('a tab asked from outside is shown in the open pane of a coordinator and of
     await handlers['tool.call'](fx.dollar, toolCall('open'))
     await ask('for-you')
     expect(shown()).toEqual(['Supervision · Sessions', 'Supervision · Décisions'])
-    await look()
-    expect(shown().length).toBe(2)
     await ask('for-you', { at: 100_001 })
     expect(shown().length).toBe(2)
+    // Another tab chosen since: the request, still there and still fresh, does not bring him back.
+    await fx.dollar.ui.open({ id: 'supervision', title: 'Supervision · Demandes' })
+    await look()
+    expect(shown().at(-1)).toBe('Supervision · Demandes')
     await ask('questions')
     expect(shown().at(-1)).toBe('Supervision · Questions')
     expect(fx.closed).toEqual([])
@@ -1008,10 +1014,33 @@ test('a coordinator\'s pane the host holds undrawn is opened on the tab asked fr
   expect(shown().at(-1)).toBe('Supervision · Questions')
 })
 
+test('a coordinator\'s pane too narrow to be drawn for a tab asked from outside is said, once', async () => {
+  const { fx, ask, look, toasts } = await askable('Coord: main')
+  const open = fx.dollar.ui.open
+  fx.dollar.ui.open = async pane => { await open(pane); return { isPlaced: false, reason: 'the terminal is narrow' } }
+  await ask('for-you')
+  await look()
+  expect(toasts).toEqual(['Supervision not drawn: widen the window, or type /supervision.'])
+})
+
+test('a tab asked while the session\'s name cannot be read in time is shown at a later look', async () => {
+  const { fx, ask, look, shown } = await askable('Coord: main')
+  fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '10'
+  const run = fx.dollar.process.run
+  fx.dollar.process.run = (() => new Promise<never>(() => undefined)) as typeof run
+  await ask('for-you')
+  expect(fx.opened).toEqual([])
+  fx.dollar.process.run = run
+  fx.env['ORCHESTRATOR_SIDE_READ_MS'] = '2000'
+  await look()
+  expect(shown()).toEqual(['Supervision · Décisions'])
+})
+
 test('a tab asked of another session, or too long ago, moves nothing', async () => {
   const { fx, ask } = await askable('Coord: main')
   await ask('for-you', { session: 's-two' })
-  await ask('for-you', { at: 100_000 - PANE_ASKED_LIFE_MS - 1 })
+  await ask('for-you', { at: 89_999 })
+  await ask('for-you', { at: 100_000 + PANE_ASKED_LIFE_MS + 1 })
   expect(fx.opened).toEqual([])
 })
 
