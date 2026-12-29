@@ -25,10 +25,12 @@ session's transcript, which holds them, is exported beside them, redacted (see C
   would flag leaves redacted again, one that cannot be is left out, both counted in the result; the
   store's file is not rewritten), then
   commits the day files to `machines/<machine>/` of the repository `CLAUDE_LOGS_REPO` names (in the
-  environment or in `~/.env`), with the raw transcript of each session they name, redacted, in
-  `machines/<machine>/transcripts/<session>.jsonl` (but a session listed in
+  environment or in `~/.env`), with the raw transcript of every session of the machine, redacted, in
+  `machines/<machine>/transcripts/<session>.jsonl`, and of each of its subagents in
+  `machines/<machine>/transcripts/<session>/subagents/`, one over 32 MB going on in `<name>.2.jsonl`,
+  `<name>.3.jsonl` (but a session listed in
   `<config>/telemetry/transcripts-excluded`, one id or prefix of 8 characters and more a line, `#`
-  opening a comment: its transcript stays on the machine, counted in the result), and the generated `index/` (a schema page per
+  opening a comment: its transcript and its subagents' stay on the machine, counted in the result), and the generated `index/` (a schema page per
   event kind and a manifest per day, pointing at those transcripts, and the same manifest per project at
   `index/projects/<owner-name>/<machine>/<day>.json`), and pushes `main`. A session's project is the
   `owner/name` of its git remote, the same from any worktree (the directory's name when it has none).
@@ -118,7 +120,7 @@ The export does not put them back: it leaves out a transcript last written over 
 days. A transcript the repository holds already, whose file has not changed, stays until a rewrite.
 
 The host keeps its own copy of each transcript 365 days (`cleanupPeriodDays`), which this does
-not touch. The yearly size to expect: about 6 GB packed at 365 days, about 1.6 GB at 90.
+not touch. The size to expect: about 5 GB packed for the 40 GB the three machines held on 2026-12-29.
 
 ## Redaction
 
@@ -128,9 +130,10 @@ options and assignments, and high-entropy runs, at any depth, each whole value b
 The export passes each transcript through the same redaction before it leaves the machine: every
 line is parsed and each of its strings and keys redacted, so a value of `~/.env` is masked wherever
 it sits in a message. A line that is no JSON becomes `[REDACTED:not-json]`; the last line, while the
-host is still writing it, waits for the next export. A transcript that cannot be read or redacted, or
-is over `MAX_TRANSCRIPT_BYTES`, is skipped and named in the result, its manifest entry null. One
-export takes at most `MAX_RUN_BYTES` of transcripts (both in `lib/export.ts`): the rest is said and
+host is still writing it, waits for the next export. A transcript that cannot be read or redacted
+is skipped and named in the result, its manifest entry null; a line no file of the repository can hold
+becomes `[REDACTED:too-long]`. One push takes at most `MAX_RUN_BYTES` of transcripts, and an export pushes
+again while some wait, up to `MAX_EXPORT_MS` (both in `lib/export.ts`): the rest is said and
 waits for the next, and a transcript already pushed whose file has not changed is not read again.
 A match becomes `[REDACTED:<pattern>]`. An `~/.env` that exists but cannot be read refuses every
 write and export.

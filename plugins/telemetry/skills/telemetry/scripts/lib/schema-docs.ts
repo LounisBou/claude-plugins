@@ -52,7 +52,7 @@ function entryPoint(kinds: Readonly<Record<string, KindSpec>>): string {
     '## Layout',
     '',
     '- `machines/<machine>/<day>.jsonl`: the events of one UTC day, one JSON object per line, redacted.',
-    '- `machines/<machine>/transcripts/<session>.jsonl`: the raw transcript of a session the day files name, redacted by the export as the day files are (every secret replaced by `[REDACTED:<pattern>]`).',
+    '- `machines/<machine>/transcripts/<session>.jsonl`: the raw transcript of a session (those of its subagents in `<session>/subagents/`, a long one going on in `.2.jsonl`, `.3.jsonl`), redacted by the export as the day files are (every secret replaced by `[REDACTED:<pattern>]`).',
     '- `index/<machine>/<day>.json`: that day\'s manifest (`schema/manifest.md`): its sessions with role and model, the pull requests, branches and dispatch rows its events name.',
     '- `index/projects/<owner-name>/<machine>/<day>.json`: the same manifest, per project (the repository `owner/name` of the sessions\' git remote, `/` written `-`; the directory\'s name when it has none), holding only that project\'s sessions.',
     '- `index/schema/<event>.md`: one page per event kind; `index/schema.json` the same, machine-readable.',

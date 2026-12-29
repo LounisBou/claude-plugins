@@ -581,21 +581,72 @@ const prompt = (message: string): string => JSON.stringify({ type: 'user', messa
 const daily = (sessions: readonly string[]): string => sessions.map((session, i) => event(`2026-11-13T10:00:0${i}Z`, { session })).join('\n')
 const transcriptsOf = (remote: string): string[] => git(['ls-tree', '-r', '--name-only', 'main'], remote).stdout.trim().split('\n').filter(file => file.includes('/transcripts/'))
 
-test('a transcript over the size cap is left out and named, whether its source or its redacted copy is over; the others go', () => {
+test('a transcript over the size of a file is cut between two lines into parts, none lost; a line no file can hold is a mark', () => {
   scratch((root, remote) => {
     const state = join(root, 'state')
     const secrets = new Map([['SERVICE_PASS', 'abcdefgh']])
-    // OTHER fits as it is, then masking lengthens it past the cap: eight characters become fourteen.
-    const lines = { [THIRD]: prompt('small'), [S]: prompt('x'.repeat(400)), [OTHER]: prompt(Array(10).fill('abcdefgh').join(' ')) }
+    const long = Array.from({ length: 9 }, (_, i) => prompt(`line ${i} été abcdefgh`))
+    // The last line is over 2.5 times the size; OTHER's only line is over the size, and goes whole.
+    const lines = { [S]: [...long, prompt('x'.repeat(400))].join('\n'), [OTHER]: prompt('y'.repeat(160)), [THIRD]: prompt('small') }
     const files = plantFiles(root, lines)
     append(eventsDir(state), daily([S, OTHER, THIRD]), secrets)
-    const result = exportStore({ stateDir: state, secrets, repo: remote, machine: 'box', git, transcript: session => files[session], limits: { transcriptBytes: 150 } })
-    assert.equal(result.code, 0)
-    assert.deepEqual(result.lines.slice(0, 2), ['export: 1 day file(s) and 1 transcript(s) of box pushed to the logs repository', `export: transcript ${S} skipped (too large: ${Buffer.byteLength(lines[S] ?? '') + 1} bytes, over 150)`])
-    assert.match(result.lines[2] ?? '', new RegExp(`^export: transcript ${OTHER} skipped \\(too large once redacted: \\d+ bytes, over 150\\)$`))
-    assert.equal(result.lines.length, 3)
-    assert.deepEqual(transcriptsOf(remote), [`machines/box/transcripts/${THIRD}.jsonl`])
-    assert.ok(MAX_TRANSCRIPT_BYTES * 2 < 100_000_000, 'well under the 100 MB GitHub refuses')
+    const run = () => exportStore({ stateDir: state, secrets, repo: remote, machine: 'box', git, transcript: session => files[session], limits: { transcriptBytes: 150 } })
+    assert.deepEqual(run(), { lines: ['export: 1 day file(s) and 3 transcript(s) of box pushed to the logs repository'], code: 0 })
+    const show = (path: string): string => git(['show', `main:${path}`], remote).stdout
+    const partsOf = (session: string): string[] => transcriptsOf(remote).filter(path => path.includes(session)).sort()
+    const parts = partsOf(S)
+    assert.ok(parts.length > 2 && parts.includes(`machines/box/transcripts/${S}.jsonl`) && parts.includes(`machines/box/transcripts/${S}.2.jsonl`), parts.join())
+    const read = (): string => partsOf(S).map((_, k) => show(`machines/box/transcripts/${S}${k === 0 ? '' : `.${k + 1}`}.jsonl`)).join('')
+    const whole = [...long.map(line => line.replace('abcdefgh', '[REDACTED:env]')), '[REDACTED:too-long]', ''].join('\n')
+    assert.equal(read(), whole)
+    for (const path of parts) assert.ok(Buffer.byteLength(show(path)) <= 150, path)
+    assert.equal(show(partsOf(OTHER)[0] ?? ''), `${lines[OTHER]}\n`)
+    // It grows: the parts already full are the same, the end is added.
+    const first = show(parts[0] ?? '')
+    appendFileSync(files[S] ?? '', `${prompt('the end')}\n`)
+    assert.equal(run().code, 0)
+    assert.equal(show(parts[0] ?? ''), first)
+    assert.equal(read(), `${whole}${prompt('the end')}\n`)
+    assert.ok(MAX_TRANSCRIPT_BYTES * 2.5 < 100_000_000, 'under the 100 MB GitHub refuses')
+  })
+})
+
+test('a transcript longer than one read is whole, its accents and the line across two reads included', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    const files = plantFiles(root, { [S]: [prompt('é'.repeat(5_000_000)), prompt('after')].join('\n') })
+    append(eventsDir(state), daily([S]), new Map())
+    assert.equal(exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript: session => files[session] }).code, 0)
+    const id = git(['rev-parse', `main:machines/box/transcripts/${S}.jsonl`], remote).stdout.trim()
+    assert.equal(id, git(['hash-object', files[S] ?? ''], remote).stdout.trim())
+  })
+})
+
+test('every transcript of the machine goes: a subagent\'s beside its session, a session no day file names; an excluded session keeps its subagents here too', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    const files = plantFiles(root, { [S]: prompt('main'), [OTHER]: prompt('stranger'), [THIRD]: prompt('held') })
+    const sub = join(root, 'agent-a1.jsonl')
+    writeFileSync(sub, `${prompt(`a subagent with ${SECRET}`)}\n`)
+    const all = new Map([...Object.entries(files), [`${S}/subagents/agent-a1`, sub], [`${THIRD}/subagents/agent-a1`, sub]])
+    append(eventsDir(state), daily([S]), new Map())
+    writeFileSync(join(state, EXCLUDED_FILE), `${THIRD.slice(0, 8)}\n`)
+    const run = () => exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript: session => files[session], transcripts: () => all })
+    assert.deepEqual(run().lines, ['export: 1 day file(s) and 3 transcript(s) of box pushed to the logs repository', `export: 2 transcript(s) listed in ${EXCLUDED_FILE} left on this machine`])
+    assert.deepEqual(transcriptsOf(remote).sort(), [`${S}.jsonl`, `${S}/subagents/agent-a1.jsonl`, `${OTHER}.jsonl`].map(name => `machines/box/transcripts/${name}`).sort())
+    assert.match(git(['show', `main:machines/box/transcripts/${S}/subagents/agent-a1.jsonl`], remote).stdout, /a subagent with \[REDACTED/)
+    assert.equal(run().lines[0], 'export: the logs repository already holds every event, nothing pushed')
+  })
+})
+
+test('while transcripts wait, one export pushes again until none does', () => {
+  scratch((root, remote) => {
+    const state = join(root, 'state')
+    const files = plantFiles(root, { [THIRD]: prompt(THIRD), [S]: prompt(S), [OTHER]: prompt(OTHER) })
+    append(eventsDir(state), daily([S, OTHER, THIRD]), new Map())
+    const result = exportExclusive({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript: session => files[session], limits: { runBytes: statSync(files[S] ?? '').size } }, { waitMs: 0 })
+    assert.deepEqual(result.lines, Array(3).fill('export: 1 day file(s) and 1 transcript(s) of box pushed to the logs repository'))
+    assert.equal(transcriptsOf(remote).length, 3)
   })
 })
 
@@ -637,8 +688,9 @@ test('a run takes transcripts up to its bound; the rest wait and are said, the p
     const run = (runBytes: number) => exportStore({ stateDir: state, secrets: new Map(), repo: remote, machine: 'box', git, transcript: session => files[session], limits: { runBytes } })
     const manifest = () => (JSON.parse(git(['show', 'main:index/box/2026-11-13.json'], remote).stdout) as { sessions: { session: string; transcript: string | null }[] }).sessions
     assert.deepEqual(run(2 * size), {
-      lines: ['export: 1 day file(s) and 2 transcript(s) of box pushed to the logs repository', `export: 1 transcript(s) left for the next export (${size} bytes; a run takes up to ${2 * size})`],
+      lines: ['export: 1 day file(s) and 2 transcript(s) of box pushed to the logs repository', `export: 1 transcript(s) left for the next push (${size} bytes; one takes up to ${2 * size})`],
       code: 0,
+      waiting: 1,
     })
     assert.deepEqual(transcriptsOf(remote), [`machines/box/transcripts/${THIRD}.jsonl`, `machines/box/transcripts/${S}.jsonl`])
     assert.equal(manifest().find(entry => entry.session === OTHER)?.transcript, null)
@@ -756,20 +808,20 @@ test('the export keeps its lock alive while it works: a rival cannot take it ove
     let copying = false
     let copied = 0
     let rival: { busy: boolean } | undefined
-    const transcript = (session: string): string | undefined => {
-      if (!copying) return files[session]
+    const heartbeat = (): void => {
+      if (!copying) return
       copied++
-      // The first takes an hour, say: when the second is reached that time has passed.
+      // The first step takes an hour, say: when the second is reached that time has passed.
       if (copied === 1) ageLock(lock, 3_600_000)
       // A rival export arrives, and waits no time for the lock.
       if (copied === 2) rival = exportExclusive(options, { waitMs: 0 })
-      return files[session]
     }
     const watching: Git = (args, cwd) => {
+      const result = git(args, cwd)
       if (args[0] === 'ls-tree') copying = true
-      return git(args, cwd)
+      return result
     }
-    assert.equal(exportExclusive({ ...options, git: watching, transcript }, { waitMs: 0 }).code, 0)
+    assert.equal(exportExclusive({ ...options, git: watching, transcript: session => files[session], heartbeat }, { waitMs: 0 }).code, 0)
     assert.equal(rival?.busy, true)
   })
 })

@@ -1,8 +1,8 @@
-// The export: the day files, and the transcripts of the sessions they name, committed to a local
+// The export: the day files, and every transcript of this machine, its subagents' included, committed to a local
 // clone of the logs repository and pushed, each day file and every transcript passed through the
 // redaction first. The repository is named only by the environment; its
 // address never reaches an output, git's own messages included.
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync, closeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readText, update, withLock, writeAtomic } from '../../../../core/store.ts'
 import { lockOf } from '../../../../core/store-io.ts'
@@ -38,6 +38,11 @@ export interface ExportOptions {
   readonly kinds?: Readonly<Record<string, KindSpec>>
   /** The file of a session's transcript on this machine; undefined when it is gone. Its redacted copy goes to the repository. */
   readonly transcript?: (session: string) => string | undefined
+  /**
+   * Every transcript of this machine by its name in the repository (`<session>`, `<session>/subagents/<name>`): the
+   * subagents' and those of the sessions no day file names go beside the ones `transcript` gives.
+   */
+  readonly transcripts?: () => ReadonlyMap<string, string>
   /** What one export takes of the transcripts: the defaults, `MAX_TRANSCRIPT_BYTES` and `MAX_RUN_BYTES`, unless a caller passes another. */
   readonly limits?: { readonly transcriptBytes?: number; readonly runBytes?: number }
   /**
@@ -52,18 +57,23 @@ export interface ExportOptions {
 }
 
 /**
- * The largest transcript the export takes, in bytes, of its file and of its redacted copy (masking
- * can lengthen a text): GitHub refuses a file over 100 MB and warns over 50 MB, and the file is read
- * whole into memory, then parsed and redacted at about 22 MB/s. Over it, the transcript is left out and named.
+ * The most one file of the repository holds of a transcript, in bytes of its redacted copy: GitHub refuses a file
+ * over 100 MB and warns over 50 MB. A longer transcript is cut between two lines into parts, `<name>.jsonl`, then
+ * `<name>.2.jsonl` and on: the host only appends, so a part once full is the same at each export.
  */
 export const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 /**
- * The most one export takes of the transcripts' files, in bytes: the first export meets about 6 GB,
- * and everything it takes goes in one push, held with `git add` and `git commit` to the deadline of
- * a git command (300 s, `GIT_TIMEOUT_MS`). The rest waits for the next export, and the day files never wait.
+ * The most one push takes of the transcripts' files, in bytes: everything it takes goes in one commit, held with `git add` and `git commit` to the deadline of
+ * a git command (300 s, `GIT_TIMEOUT_MS`). The rest goes in the next push, and the day files never wait.
  */
 export const MAX_RUN_BYTES = 256 * 1024 * 1024
+
+/**
+ * While transcripts wait, one export makes another push until it has run this long: at one push a day, 1,840
+ * transcripts (5.2 GB) were waiting on one machine on 2026-12-29. What still waits goes at the next export.
+ */
+export const MAX_EXPORT_MS = 1_800_000
 
 /**
  * A transcript last written longer ago than this is not copied into the repository: the operator
@@ -76,11 +86,13 @@ export const MAX_TRANSCRIPT_AGE_DAYS = 90
 export interface ExportResult {
   readonly lines: string[]
   readonly code: number
+  /** The transcripts the push left for another, when it left any. */
+  readonly waiting?: number
 }
 
 /**
  * A lock not refreshed for this long is a holder that died. A running export refreshes it before each git
- * command (bounded at 300 s, `GIT_TIMEOUT_MS`) and each transcript (bounded by `MAX_TRANSCRIPT_BYTES`: a read
+ * command (bounded at 300 s, `GIT_TIMEOUT_MS`), each transcript and each of its parts (a read
  * and a redaction of seconds), so what must stay under it is the slowest of those steps, never the whole export.
  */
 export const EXPORT_LOCK_STALE_MS = 600_000
@@ -121,8 +133,8 @@ function unpushed(git: Git, clone: string): boolean {
   return remote.status !== 0 || remote.stdout.trim() !== head.stdout.trim()
 }
 
-/** Where a session's transcript is in the repository, relative to its root. */
-const transcriptPath = (machine: string, session: string): string => `${MACHINES_DIR}/${machine}/transcripts/${session}.jsonl`
+/** Where a transcript is in the repository, relative to its root; `part` over 1 for what follows its first file. */
+const transcriptPath = (machine: string, name: string, part = 1): string => `${MACHINES_DIR}/${machine}/transcripts/${name}${part === 1 ? '' : `.${part}`}.jsonl`
 
 /**
  * What stands for a line that is no JSON. Its text is never kept: a value of ~/.env sits in it as
@@ -131,26 +143,69 @@ const transcriptPath = (machine: string, session: string): string => `${MACHINES
  */
 const NOT_JSON_MARK = '[REDACTED:not-json]'
 
+/** What stands for a line longer than a file of the repository may be. */
+const TOO_LONG_MARK = '[REDACTED:too-long]'
+
 /**
- * A transcript's text with every secret masked: each line parsed and each of its strings redacted
+ * A transcript's line with every secret masked: parsed, and each of its strings redacted
  * at any depth (the same redaction as an event, so a value of ~/.env or a token inside a message
  * is masked wherever it sits). Wrapped, so no field of the line is held to the shape of an event's
- * identifier. A line that is no JSON becomes a mark, and the text after the last newline, which
- * the host is still writing, is left for the export that finds it ended.
+ * identifier. A line that is no JSON becomes a mark.
  */
-export function redactTranscript(text: string, secrets: EnvSecrets): string {
-  const lines = text.split('\n')
-  lines.pop()
-  return lines.map(line => {
-    if (line.trim() === '') return `${line}\n`
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(line)
-    } catch {
-      return `${NOT_JSON_MARK}\n`
+function redactLine(line: string, secrets: EnvSecrets): string {
+  if (line.trim() === '') return `${line}\n`
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch {
+    return `${NOT_JSON_MARK}\n`
+  }
+  return `${JSON.stringify((redactValue({ line: parsed }, secrets).value as { line: unknown }).line)}\n`
+}
+
+/** What a transcript is read by, in bytes: the largest seen held 693 MB, more than one string can. */
+const READ_BYTES = 8 * 1024 * 1024
+
+/**
+ * A transcript's file redacted, in texts of at most `cap` bytes cut between two lines; one text, empty, for an empty
+ * file. The text after the last newline, which the host is still writing, is left for the export that finds it ended.
+ * A line over `cap` is a text of its own, and one over 2.5 times that (80 MB, GitHub refusing 100) a mark.
+ */
+function* redactedParts(source: string, secrets: EnvSecrets, cap: number): Generator<string> {
+  const fd = openSync(source, 'r')
+  try {
+    const chunk = Buffer.allocUnsafe(READ_BYTES)
+    let rest: Buffer[] = []
+    let part: string[] = []
+    let bytes = 0
+    let given = false
+    for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) {
+      const end = chunk.subarray(0, read).lastIndexOf(10) + 1
+      if (end > 0) {
+        const lines = Buffer.concat([...rest, chunk.subarray(0, end)]).toString('utf8').split('\n')
+        lines.pop()
+        rest = []
+        for (const line of lines) {
+          let redacted = redactLine(line, secrets)
+          if (Buffer.byteLength(redacted) > 2.5 * cap) redacted = `${TOO_LONG_MARK}\n`
+          const length = Buffer.byteLength(redacted)
+          if (part.length > 0 && bytes + length > cap) {
+            yield part.join('')
+            given = true
+            part = []
+            bytes = 0
+          }
+          part.push(redacted)
+          bytes += length
+        }
+      }
+      // Copied: the chunk is written over by the next read.
+      rest.push(Buffer.from(chunk.subarray(end, read)))
     }
-    return `${JSON.stringify((redactValue({ line: parsed }, secrets).value as { line: unknown }).line)}\n`
-  }).join('')
+    if (part.length > 0 || !given) yield part.join('')
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** The passes of the redaction a stored line is given before it is left out of the exported copy. */
@@ -324,33 +379,34 @@ function excludedSessions(stateDir: string): string[] {
 }
 
 interface Copied {
-  /** The sessions whose transcript is in the repository after this export. */
+  /** The names of the transcripts in the repository after this export. */
   readonly exported: ReadonlySet<string>
-  /** The sessions whose transcript file is here. */
-  readonly offered: ReadonlySet<string>
-  /** The transcripts written to the clone, by path. */
+  /** How many transcripts were written to the clone, and their files there, a long one in several. */
+  readonly count: number
   readonly written: readonly string[]
-  /** The stamp of each exported session's file. */
+  /** The stamp of each exported transcript's file. */
   readonly stamps: ReadonlyMap<string, Stamp>
+  /** How many wait for another push. */
+  readonly waiting: number
   /** What to say of the transcripts left out, for the result. */
   readonly notes: readonly string[]
 }
 
 /**
- * Copies the redacted transcript of each session whose file is here into the clone. A session listed
- * in `EXCLUDED_FILE` is left out and counted. A transcript that
- * cannot be read or redacted, or is over the size cap, is skipped and named; one beyond the run's bound
- * waits for the next export; one the repository holds and whose file has not changed since is left as
- * it is. None holds the day files back. Answers what was copied, or the line of a failure of the clone itself.
+ * Copies each transcript of `files` (its file by its name in the repository) redacted into the clone. One of a session
+ * listed in `EXCLUDED_FILE`, a subagent's included, is left out and counted. A transcript that cannot be read or
+ * redacted is skipped and named; one beyond the push's bound waits for the next; one the repository holds and whose
+ * file has not changed since is left as it is. None holds the day files back. Answers what was copied, or the line of a
+ * failure of the clone itself.
  */
-function copyTranscripts(options: ExportOptions, clone: string, sessions: ReadonlySet<string>, stamped: ReadonlyMap<string, Stamp>, held: ReadonlySet<string>): Copied | string {
+function copyTranscripts(options: ExportOptions, clone: string, files: ReadonlyMap<string, string>, stamped: ReadonlyMap<string, Stamp>, held: ReadonlySet<string>): Copied | string {
   const cap = options.limits?.transcriptBytes ?? MAX_TRANSCRIPT_BYTES
   const bound = options.limits?.runBytes ?? MAX_RUN_BYTES
   const exported = new Set<string>()
-  const offered = new Set<string>()
   const stamps = new Map<string, Stamp>()
   const notes: string[] = []
   const written: string[] = []
+  let count = 0
   let taken = 0
   let waiting = 0
   let waitingBytes = 0
@@ -358,16 +414,14 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
   let excluded = 0
   const listed = excludedSessions(options.stateDir)
   const oldest = (options.now ?? Date.now)() - MAX_TRANSCRIPT_AGE_DAYS * 86_400_000
-  for (const session of [...sessions].sort()) {
+  for (const name of [...files.keys()].sort()) {
     options.heartbeat?.()
-    const source = options.transcript?.(session)
-    if (source === undefined) continue
-    offered.add(session)
-    if (listed.some(entry => session.startsWith(entry))) {
+    const source = files.get(name) ?? ''
+    if (listed.some(entry => name.startsWith(entry))) {
       excluded++
       continue
     }
-    const skip = (reason: string): void => void notes.push(`export: transcript ${session} skipped (${reason})`)
+    const skip = (reason: string): void => void notes.push(`export: transcript ${name} skipped (${reason})`)
     let stamp: Stamp
     try {
       const { size, mtimeMs } = statSync(source)
@@ -376,19 +430,14 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
       skip(codeOf(error))
       continue
     }
-    const path = transcriptPath(options.machine, session)
-    const before = stamped.get(session)
-    if (before?.size === stamp.size && before.mtimeMs === stamp.mtimeMs && held.has(path)) {
-      exported.add(session)
-      stamps.set(session, stamp)
+    const before = stamped.get(name)
+    if (before?.size === stamp.size && before.mtimeMs === stamp.mtimeMs && held.has(transcriptPath(options.machine, name))) {
+      exported.add(name)
+      stamps.set(name, stamp)
       continue
     }
     if (stamp.mtimeMs < oldest) {
       old++
-      continue
-    }
-    if (stamp.size > cap) {
-      skip(`too large: ${stamp.size} bytes, over ${cap}`)
       continue
     }
     if (taken > 0 && taken + stamp.size > bound) {
@@ -397,40 +446,43 @@ function copyTranscripts(options: ExportOptions, clone: string, sessions: Readon
       continue
     }
     taken += stamp.size
-    let text: string
-    try {
-      text = readFileSync(source, 'utf8')
-    } catch (error) {
-      skip(codeOf(error))
+    const parts = redactedParts(source, options.secrets, cap)
+    const paths: string[] = []
+    let failed: string | undefined
+    for (;;) {
+      options.heartbeat?.()
+      let next: IteratorResult<string>
+      try {
+        next = parts.next()
+      } catch (error) {
+        failed = (error as NodeJS.ErrnoException).code ?? `redaction failed: ${error instanceof Error ? error.name : 'error'}`
+        break
+      }
+      if (next.done === true) break
+      const path = transcriptPath(options.machine, name, paths.length + 1)
+      try {
+        const file = join(clone, path)
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, next.value)
+      } catch (error) {
+        return `export failed at transcript ${name} (${codeOf(error)})`
+      }
+      paths.push(path)
+    }
+    // The parts written before the failure are pushed as they are; with no stamp, the next export copies it all again.
+    written.push(...paths)
+    if (failed !== undefined) {
+      skip(failed)
       continue
     }
-    let redacted: string
-    try {
-      redacted = redactTranscript(text, options.secrets)
-    } catch (error) {
-      skip(`redaction failed: ${error instanceof Error ? error.name : 'error'}`)
-      continue
-    }
-    const length = Buffer.byteLength(redacted)
-    if (length > cap) {
-      skip(`too large once redacted: ${length} bytes, over ${cap}`)
-      continue
-    }
-    try {
-      const file = join(clone, path)
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, redacted)
-    } catch (error) {
-      return `export failed at transcript ${session} (${codeOf(error)})`
-    }
-    exported.add(session)
-    stamps.set(session, stamp)
-    written.push(path)
+    exported.add(name)
+    stamps.set(name, stamp)
+    count++
   }
   if (excluded > 0) notes.push(`export: ${excluded} transcript(s) listed in ${EXCLUDED_FILE} left on this machine`)
   if (old > 0) notes.push(`export: ${old} transcript(s) last written over ${MAX_TRANSCRIPT_AGE_DAYS} days ago left out`)
-  if (waiting > 0) notes.push(`export: ${waiting} transcript(s) left for the next export (${waitingBytes} bytes; a run takes up to ${bound})`)
-  return { exported, offered, written, stamps, notes }
+  if (waiting > 0) notes.push(`export: ${waiting} transcript(s) left for the next push (${waitingBytes} bytes; one takes up to ${bound})`)
+  return { exported, count, written, stamps, waiting, notes }
 }
 
 /** The archive's plan; a failure to make it is said, and the export goes on without an archive. */
@@ -717,11 +769,18 @@ function exportStaged(options: ExportOptions, staging: string): ExportResult {
   const listed = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', `${MACHINES_DIR}/${machine}/transcripts`], clone)
   const held = new Set(listed.status === 0 ? listed.stdout.split('\n') : [])
   const stamped = readStamps(stateDir)
-  const copied = copyTranscripts(options, clone, planned.sessions, stamped, held)
+  const files = new Map(options.transcripts?.())
+  // The file `transcript` gives a session is the one its manifests point at.
+  const offered = [...planned.sessions].filter(session => {
+    const source = options.transcript?.(session)
+    if (source !== undefined) files.set(session, source)
+    return source !== undefined
+  })
+  const copied = copyTranscripts(options, clone, files, stamped, held)
   if (typeof copied === 'string') return { lines: [copied], code: 1 }
-  const counted = `${days.length} day file(s)${copied.written.length > 0 ? ` and ${copied.written.length} transcript(s)` : ''}${scanned.items.length > 0 ? `, ${scanned.items.length} archived file(s)` : ''}`
+  const counted = `${days.length} day file(s)${copied.count > 0 ? ` and ${copied.count} transcript(s)` : ''}${scanned.items.length > 0 ? `, ${scanned.items.length} archived file(s)` : ''}`
   let index = planned.files
-  if (copied.exported.size < copied.offered.size) {
+  if (offered.some(session => !copied.exported.has(session))) {
     // A manifest points at the transcript the repository holds, never at one that was skipped.
     index = indexFiles(options, text, days, session => copied.exported.has(session)).files
     const again = leaksOf(index, secrets)
@@ -759,7 +818,7 @@ function exportStaged(options: ExportOptions, staging: string): ExportResult {
   }
   writeStamps(stateDir, new Map([...stamped, ...copied.stamps]))
   const gone = removeArchived(options, git, clone, scanned.items, machine)
-  return { lines: [`export: ${counted} of ${machine} pushed to the logs repository`, ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
+  return { lines: [`export: ${counted} of ${machine} pushed to the logs repository`, ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0, ...(copied.waiting > 0 ? { waiting: copied.waiting } : {}) }
 }
 
 /** Marks `lock` as held a moment longer: its age is what tells a holder that died from one that works. */
@@ -790,7 +849,15 @@ export function exportExclusive(
         refreshLock(lockOf(name))
         options.heartbeat?.()
       }
-      return { ...exportStore({ ...options, heartbeat }), busy: false }
+      const clock = options.now ?? Date.now
+      const started = clock()
+      let result = exportStore({ ...options, heartbeat })
+      const pushed: string[] = []
+      while (result.code === 0 && result.waiting !== undefined && clock() - started < MAX_EXPORT_MS) {
+        pushed.push(result.lines[0] ?? '')
+        result = exportStore({ ...options, heartbeat })
+      }
+      return { ...result, lines: [...pushed, ...result.lines], busy: false }
     }, { waitMs: lock.waitMs, staleMs: EXPORT_LOCK_STALE_MS })
   } catch (error) {
     if (error instanceof Error && /stayed locked/.test(error.message)) return { lines: ['export: another export is running, nothing pushed'], code: 1, busy: true }

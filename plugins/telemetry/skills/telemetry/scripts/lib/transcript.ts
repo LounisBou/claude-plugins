@@ -158,6 +158,34 @@ export function transcriptsUnder(config: string): (session: string) => string | 
   }
 }
 
+/**
+ * Every transcript under the host's projects directory, by its name in the logs repository: `<session>` for a session's,
+ * `<session>/subagents/<path>` for a subagent's. A session found in two projects keeps the first.
+ */
+export function allTranscripts(config: string): Map<string, string> {
+  const found = new Map<string, string>()
+  const projects = join(config, 'projects')
+  const add = (name: string, path: string): void => {
+    if (name.endsWith('.jsonl') && !found.has(name.slice(0, -'.jsonl'.length))) found.set(name.slice(0, -'.jsonl'.length), path)
+  }
+  const list = (dir: string, recursive = false): string[] => {
+    try {
+      return readdirSync(dir, { recursive }) as string[]
+    } catch {
+      return []
+    }
+  }
+  for (const project of list(projects)) {
+    for (const entry of list(join(projects, project))) {
+      add(entry, join(projects, project, entry))
+      if (entry.includes('.')) continue
+      const subagents = join(projects, project, entry, 'subagents')
+      for (const name of list(subagents, true)) add(`${entry}/subagents/${name}`, join(subagents, name))
+    }
+  }
+  return found
+}
+
 /** The summary of the transcript at `path`. */
 export function summarizeFile(path: string, spawned = false): Summary {
   return summarize(readFileSync(path, 'utf8'), spawned)

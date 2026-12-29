@@ -1,11 +1,11 @@
 // What a transcript gives after the fact, from a fixture: no message text survives.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { summarize, summarizeFile, transcriptOf, transcriptsUnder } from './transcript.ts'
+import { allTranscripts, summarize, summarizeFile, transcriptOf, transcriptsUnder } from './transcript.ts'
 
 const S = '60ed5626-9879-4041-892a-5db0ff0bad69'
 const FIXTURE = fileURLToPath(new URL(`../../../../tests/fixtures/${S}.jsonl`, import.meta.url))
@@ -35,6 +35,20 @@ test('transcriptOf: found under any project, absent elsewhere', () => {
     cpSync(FIXTURE, join(config, 'projects', '-b', `${S}.jsonl`))
     assert.equal(transcriptOf(config, S), join(config, 'projects', '-b', `${S}.jsonl`))
     assert.equal(transcriptOf(config, '00000000-0000-0000-0000-000000000000'), undefined)
+  } finally {
+    rmSync(config, { recursive: true, force: true })
+  }
+})
+
+test('allTranscripts: each session and each of its subagents, at any depth, by its name in the repository', () => {
+  const config = mkdtempSync(join(tmpdir(), 'telemetry-all-'))
+  try {
+    const project = join(config, 'projects', 'one')
+    mkdirSync(join(project, S, 'subagents', 'workflows', 'w1'), { recursive: true })
+    mkdirSync(join(project, S, 'tool-results'))
+    for (const name of [`${S}.jsonl`, `${S}/subagents/agent-a.jsonl`, `${S}/subagents/agent-a.meta.json`, `${S}/subagents/workflows/w1/agent-b.jsonl`, `${S}/tool-results/x.jsonl`]) writeFileSync(join(project, name), '')
+    assert.deepEqual([...allTranscripts(config)].sort(), [S, `${S}/subagents/agent-a`, `${S}/subagents/workflows/w1/agent-b`].map(name => [name, join(project, `${name}.jsonl`)]))
+    assert.equal(allTranscripts(join(config, 'none')).size, 0)
   } finally {
     rmSync(config, { recursive: true, force: true })
   }
