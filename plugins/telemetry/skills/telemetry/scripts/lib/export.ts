@@ -810,7 +810,19 @@ function exportStaged(options: ExportOptions, staging: string): ExportResult {
     return { lines: ['export: the logs repository already holds every event, nothing pushed', ...masked, ...copied.notes, ...archiveLines(scanned, gone)], code: 0 }
   }
   // HEAD now holds a commit main lacks: the new files, or a former export's commit whose push was refused.
-  const sent = git(['push', '--quiet', 'origin', 'HEAD:refs/heads/main'], clone)
+  const push = (): GitResult => git(['push', '--quiet', 'origin', 'HEAD:refs/heads/main'], clone)
+  let sent = push()
+  // Another machine pushed while this one copied: each writes its own directories, so its commits join as they are.
+  for (let again = 0; again < 3 && sent.status !== 0; again++) {
+    const before = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], clone).stdout
+    if (git(['fetch', '--quiet', '--filter=blob:none', 'origin'], clone).status !== 0) break
+    if (git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], clone).stdout === before) break
+    if (git(['merge', '--quiet', '--no-edit', 'origin/main'], clone).status !== 0) {
+      git(['merge', '--abort'], clone)
+      break
+    }
+    sent = push()
+  }
   if (sent.status !== 0) {
     // A partial clone cannot copy the former repository's history to one that holds none of it.
     const emptied = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], clone).status === 0 && git(['ls-remote', '--exit-code', 'origin', 'refs/heads/main'], clone).status === 2

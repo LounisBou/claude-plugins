@@ -218,6 +218,28 @@ test('a commit whose push was refused is pushed by the next export, which says s
   })
 })
 
+test('another machine that pushes while this one copies does not fail the export: both are in main', () => {
+  scratch((root, remote) => {
+    const [mine, other] = [join(root, 'mine'), join(root, 'other')]
+    for (const state of [mine, other]) append(eventsDir(state), event('2026-11-13T10:00:00Z'), new Map())
+    const exported = (stateDir: string, machine: string, run = git) => exportStore({ stateDir, secrets: new Map(), repo: remote, machine, git: run })
+    assert.equal(exported(mine, 'mine').code, 0)
+    append(eventsDir(mine), event('2026-11-14T10:00:00Z'), new Map())
+    let raced = false
+    const racing: Git = (args, cwd) => {
+      if (args[0] === 'push' && !raced) {
+        raced = true
+        assert.equal(exported(other, 'other').code, 0)
+      }
+      return git(args, cwd)
+    }
+    assert.deepEqual(exported(mine, 'mine', racing), { lines: ['export: 2 day file(s) of mine pushed to the logs repository'], code: 0 })
+    const files = git(['ls-tree', '-r', '--name-only', 'main'], remote).stdout
+    for (const path of ['machines/mine/2026-11-14.jsonl', 'machines/other/2026-11-13.jsonl', 'index/other/2026-11-13.json']) assert.ok(files.includes(path), path)
+    assert.equal(exported(mine, 'mine').lines[0], 'export: the logs repository already holds every event, nothing pushed')
+  })
+})
+
 test('a git error naming the address without its credentials prints no part of it', () => {
   scratch(root => {
     const state = join(root, 'state')
