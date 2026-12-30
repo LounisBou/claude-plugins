@@ -17,6 +17,7 @@ import { register as registerGauge } from './gauge.ts'
 import { register as registerGuards } from './guards.ts'
 import { register as registerSuccessionQuiet } from './succession-quiet.ts'
 import { endIfBackground, warnOfTwin, register as registerBackground } from './background.ts'
+import { register as registerAgentsScreen } from './agents-screen.ts'
 import { register as registerWait } from './wait.ts'
 import { register as registerWaitDeadline } from './wait-deadline.ts'
 import { register as registerProse } from './prose.ts'
@@ -68,6 +69,7 @@ export function register(on: On<Mod>): void {
   // Behind the guards: their hook on a successor's spawn reads this refusal.
   registerSuccessionQuiet(on)
   registerBackground(on)
+  registerAgentsScreen(on)
   // Ahead of the supervision: its turn end sends the row and writes the deck, which carry the pull requests this turn end publishes.
   registerUnattended(on)
   // Ahead of it too: the deck it writes at a turn's end says the session rests, and what it answered.

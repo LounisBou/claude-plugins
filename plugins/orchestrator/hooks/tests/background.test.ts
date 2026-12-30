@@ -190,6 +190,15 @@ async function start(dollar: World) {
   return { answer, passedThrough, e }
 }
 
+test('a session the operator starts from his agents screen is kept, any other mark is not', async () => {
+  for (const [mark, ended] of [['1', false], ['0', true]] as const) {
+    const env = { CLAUDE_CODE_SESSION_KIND: 'bg', ORCHESTRATOR_AGENTS_SCREEN: mark }
+    const { dollar, runs } = world({ env, ppid: '4242', records: ['/u/cfg/sessions/4242.json'] })
+    await start(dollar)
+    expect(runs.some(argv => argv[0] === 'kill')).toBe(ended)
+  }
+})
+
 test('a background session ends at start: its own process, proved by its host record, is signalled', async () => {
   for (const env of [{ CLAUDE_CODE_SESSION_KIND: 'bg' }, { CLAUDE_JOB_DIR: '/u/me/jobs/3fa2' }]) {
     const { dollar, runs, logs, toasts } = world({ env, ppid: '4242', records: ['/u/cfg/sessions/4242.json'] })

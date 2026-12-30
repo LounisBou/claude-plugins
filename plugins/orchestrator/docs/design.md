@@ -150,6 +150,7 @@ commands/succeed.md                  runs the orchestrator succession
 commands/workers.md                  each running implementer's progress
 commands/progress.md                 where the build stands
 commands/decide.md                   the decision round, one arbitration at a time
+commands/agents-view.md              opens the host's agents screen, whose sessions the background guard keeps
 commands/audit.md                    launches an audit of the method on the operator's word
 commands/coordinator.md              starts the machine's coordinator on the operator's word
 commands/coordinator-end.md          ends the coordinator on the operator's word
@@ -159,6 +160,7 @@ short-names.tsv                      each command's short name beside its file: 
 short-commands.sh                    launches skills/orchestrator/scripts/short-commands.ts, which writes the short names as user commands (a file without its marker is never touched)
 hooks/hooks.json                     declares the hooks module, and nothing else
 hooks/host.ts                        the part of the host's API the strict hooks call
+hooks/agents-screen.ts               opens that screen: a window of the session's tmux server, else a tab of iTerm2
 hooks/register.ts                    the hooks module's entry point: mounts the domains, the gauge before the store that reads its figure
 hooks/gauge-core.ts                  the measurement rules, pure: the double gate, the measure file, when a newer installed commit is acted on (the plugins reloaded at the turn's end, the home servers reloaded)
 hooks/coordinator-record.ts            re-registers a resumed coordinator's record on its own pid and tty, when the record names it
@@ -573,7 +575,7 @@ The kill guard (`hooks/guards.ts`, `hooks/pattern-kills.ts`) runs only in a sess
 
 At an orchestrator's turn end (`hooks/guards.ts` on the Stop event, its pure parts in `hooks/stop-gate.ts`) the module arms the module's tick on the session's busy agents and on the pull requests of its records, shows each idle agent's pull request on its window (section 66), and runs `workspace.sh sweep` at most once per ten minutes (section 61). A read that fails is one line in the module's log, and the stop passes all the same. Its checks (what will wake the orchestrator, the rows, goals and to-dos of its ending, the CI state of its watches, its warnings) were removed on the operator's ruling of 2026-11-18: none had refused a stop since 2026-11-15, and 33 commits fixed them in the three days after; the rows and goals of a declared done or deferred wait are refused by `declare_wait` itself (`hooks/wait.ts`). The observing guards (on a file tool's write of the tier map, on the dialogs of a session others wait on, on an agent's long message naming no report, on a call addressing an agent while a rename waits) were removed on the same ruling: they let every call through, and nothing read their escapes. Since then the turn end of an orchestrator or a coordinator is held again, once each: a launch the launcher refused and that was not put to the operator; a question or a need put to him in prose and not asked with `ask`; an idle agent's question nobody answered; the review or E2E records its own pull request still owes, or a red light CI; and a turn that ends with no wait declared and nothing of its own running, so that nothing would wake it. An auditor's turn end is never held. Every read races one deadline, and one that fails lets the stop pass.
 
-The background guard (`hooks/background.ts`, on the Bash tool in every session) refuses a line that runs the host's CLI to start or resume a background session or to run its daemon, and ends a session the host started as one: a background session has no tab, so nothing the method relies on could see it. The stop gate's original spec is `docs/specs/2026-10-01-stop-gate-design.md`, superseded by this section.
+The background guard (`hooks/background.ts`, on the Bash tool in every session) refuses a line that runs the host's CLI to start or resume a background session or to run its daemon, and ends a session the host started as one (those the operator starts from `/agents-view` apart, marked by `ORCHESTRATOR_AGENTS_SCREEN`): a background session has no tab, so nothing the method relies on could see it. The stop gate's original spec is `docs/specs/2026-10-01-stop-gate-design.md`, superseded by this section.
 
 ### 4.4 The state directory
 
