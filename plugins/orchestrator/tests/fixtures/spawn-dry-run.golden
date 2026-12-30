@@ -264,7 +264,7 @@ agents_server=agents-sdry
 exit=0
 ### agent, free title
 spawn: no server catalogue at @WORK@/state/mcp.json: the session loads no server
-launch=cd @WORK@ && export ORCHESTRATOR_SPAWNED=1 && export ORCHESTRATOR_TIER=light && export CLAUDE_CONFIG_DIR=@WORK@/config && export ORCHESTRATOR_PROMPT_FILE=@WORK@/state/prompts/prompt-odd-@TIME@.txt && printf '\033]0;%s\007' odd && exec @WORK@/bin/host-cli --model a-model --effort medium --disallowedTools Artifact SendFeedback Workflow ScheduleWakeup ReportFindings mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__declare_wait AskUserQuestion mcp__cloudflare mcp__bugs-bot mcp__pr-review --strict-mcp-config --permission-mode auto --settings '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' "$(cat @WORK@/state/prompts/prompt-odd-@TIME@.txt)" --name odd
+launch=cd @WORK@ && export ORCHESTRATOR_SPAWNED=1 && export ORCHESTRATOR_TIER=light && export CLAUDE_CONFIG_DIR=@WORK@/config && export ORCHESTRATOR_PROMPT_FILE=@WORK@/state/prompts/prompt-odd-@TIME@.txt && printf '\033]0;%s\007' odd && exec @WORK@/bin/host-cli --model a-model --effort medium --disallowedTools Artifact SendFeedback ScheduleWakeup ReportFindings mcp__orchestrator__review mcp__orchestrator__supervision mcp__orchestrator__declare_wait AskUserQuestion mcp__cloudflare mcp__bugs-bot mcp__pr-review --strict-mcp-config --permission-mode auto --settings '{"disableAgentView":true,"remoteControlAtStartup":false,"syncClaudeAiSkills":false,"env":{"CLAUDE_CODE_TOTAL_TOKENS_REMINDER":"off"}}' "$(cat @WORK@/state/prompts/prompt-odd-@TIME@.txt)" --name odd
 effort=medium
 pair_source=tier light
 prompt_file=@WORK@/state/prompts/prompt-odd-@TIME@.txt
@@ -285,7 +285,7 @@ mcp=none
 mcp_file=none
 account_connectors=no
 synced_skills=removed
-tools_removed=Artifact,SendFeedback,Workflow,ScheduleWakeup,ReportFindings,mcp__orchestrator__review,mcp__orchestrator__supervision,mcp__orchestrator__declare_wait,AskUserQuestion,mcp__cloudflare,mcp__bugs-bot,mcp__pr-review
+tools_removed=Artifact,SendFeedback,ScheduleWakeup,ReportFindings,mcp__orchestrator__review,mcp__orchestrator__supervision,mcp__orchestrator__declare_wait,AskUserQuestion,mcp__cloudflare,mcp__bugs-bot,mcp__pr-review
 remote_control=no
 mode_check=skipped
 program=/bin/sh -l <launch-file>

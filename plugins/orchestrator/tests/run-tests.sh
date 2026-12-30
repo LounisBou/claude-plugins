@@ -16589,7 +16589,7 @@ check "an agent loses the five unused tools and the three only an orchestrator c
   "$(leanl --title 'Agent: x' | leanset)"
 check "an orchestrator loses the five and the four servers it never calls, and keeps the three" "$LEANBASE $LEANORCH" \
   "$(orchv leanl --title 'Orch: x' --successor --no-remote-control | leanset)"
-check "a title of no role is read as an agent's: it loses all twelve, and keeps settle for the questions it asks" "$LEANBASE $LEANAGENT" \
+check "a title of no role loses what an agent loses, less Workflow, and keeps settle for the questions it asks" "${LEANBASE/Workflow /} $LEANAGENT" \
   "$(leanl --title-free --title probe | leanset)"
 check "an auditor loses the five and the review tools, and keeps the three only an orchestrator calls" "$LEANBASE $LEANWATCH" \
   "$(audl --auditor --title 'Audit: tm' | leanset)"
@@ -16619,8 +16619,6 @@ check "with the account's connectors the removed set is followed by the mode" "1
 # The two options.
 check "--keep-tool Artifact takes it out of the removed set" "SendFeedback Workflow ScheduleWakeup ReportFindings $LEANAGENT" \
   "$(leanl --title 'Agent: x' --keep-tool Artifact | leanset)"
-check "a session of no role keeps Workflow" "0|1" \
-  "$(leanl --title-free --title 'Claude: x' | leanset | grep -cw Workflow)|$(leanl --title 'Agent: x' | leanset | grep -cw Workflow)"
 check "--drop-tool adds any name, once, after the defaults" "$LEANBASE $LEANAGENT 'Bash(git push:*)'" \
   "$(leanl --title 'Agent: x' --drop-tool 'Bash(git push:*)' --drop-tool Artifact | leanset)"
 check "--drop-tool given the same name twice removes it once, on the launch line and in the dry run" "$LEANBASE $LEANAGENT WebSearch|1" \
