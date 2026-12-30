@@ -50,8 +50,6 @@ echo "artifacts $MODE"
 This skill writes to both paths: the design and the plan under `docs/features/`, one
 line in `ROADMAP.md` at the root.
 
-The branch checked out stays as it is.
-
 ---
 
 ## Step 1 — Brainstorm

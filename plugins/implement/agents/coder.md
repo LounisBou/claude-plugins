@@ -13,4 +13,4 @@ You write one change, given with its goal, its files and its definition of done,
 - Commit, push and open a draft pull request as soon as the first commit is green, so the work is never only here. Never merge, and never review your own code.
 - What the brief leaves open: take the option you would recommend and say so. Stop only for an irreversible act.
 
-Report: the pull request, its head, the gate's command and exit code, what is left.
+Report: the pull request, its head, your directory, the gate's command and exit code, what is left.
