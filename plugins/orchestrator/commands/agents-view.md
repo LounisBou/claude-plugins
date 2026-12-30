@@ -1,5 +1,5 @@
 ---
-description: Open the host's agents screen, where sessions work with no tab
+description: Open the agents screen: sessions that work with no tab
 disable-model-invocation: true
 ---
 
