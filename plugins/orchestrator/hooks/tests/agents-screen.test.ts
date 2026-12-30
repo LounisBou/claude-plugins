@@ -10,7 +10,7 @@ function world(env: Record<string, string>, exitCode = 0) {
   const runs: string[][] = []
   const writes: Record<string, string> = {}
   const $ = hostOf({
-    env: { get: async (name: string) => env[name] },
+    env: { get: async (name: string) => ({ ORCHESTRATOR_HOST_CLI: 'host-cli', ...env })[name] },
     fs: { write: async (path: string, text: string) => { writes[path] = text } },
     session: { root: async () => '/w/my project', cwd: async () => '/w/elsewhere' },
     process: { run: async (argv: readonly string[]) => { runs.push([...argv]); return { exitCode, stdout: '', stderr: exitCode === 0 ? '' : 'no server running' } } },
@@ -19,10 +19,10 @@ function world(env: Record<string, string>, exitCode = 0) {
 }
 
 test('in tmux the screen opens in a window beside the session, on its account and its tools', async () => {
-  const w = world({ TMUX: '/tmp/s,1,0', PATH: '/opt/bin:/bin', CLAUDE_CONFIG_DIR: '/h/.claude-bis' })
+  const w = world({ TMUX: '/tmp/s,1,0', PATH: '/opt/bin:/bin', CLAUDE_CONFIG_DIR: '/h/second' })
   expect(await openAgentsScreen(w.$)).toBe(OPENED)
   expect(w.runs).toEqual([['tmux', 'new-window', '-a', '-n', 'agents', '-c', '/w/my project',
-    '-e', 'PATH=/opt/bin:/bin', '-e', 'CLAUDE_CONFIG_DIR=/h/.claude-bis', 'claude', 'agents', '--settings', MARK]])
+    '-e', 'PATH=/opt/bin:/bin', '-e', 'CLAUDE_CONFIG_DIR=/h/second', 'host-cli', 'agents', '--settings', MARK]])
 })
 
 test('outside tmux it opens in a tab of iTerm2, from a launch file whose words are quoted', async () => {
@@ -30,7 +30,7 @@ test('outside tmux it opens in a tab of iTerm2, from a launch file whose words a
   expect(await openAgentsScreen(w.$)).toBe(OPENED)
   const [path, text] = Object.entries(w.writes)[0] ?? ['', '']
   expect(w.runs).toEqual([['/stub', '-e', tabScript(path)]])
-  expect(text).toBe(`cd '/w/my project' && exec env 'PATH=/bin' 'claude' 'agents' '--settings' '${MARK}'\n`)
+  expect(text).toBe(`cd '/w/my project' && exec env 'PATH=/bin' 'host-cli' 'agents' '--settings' '${MARK}'\n`)
 })
 
 test('a screen that does not open says why', async () => {
@@ -39,5 +39,5 @@ test('a screen that does not open says why', async () => {
 })
 
 test('the host is the one the launcher names', () => {
-  expect(screenArgv('/x/claude')[0]).toBe('/x/claude')
+  expect(screenArgv('/x/host-cli')[0]).toBe('/x/host-cli')
 })

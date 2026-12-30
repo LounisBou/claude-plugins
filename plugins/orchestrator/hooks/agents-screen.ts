@@ -27,7 +27,7 @@ export function tabScript(path: string): string {
 }
 
 export async function openAgentsScreen($: Held): Promise<string> {
-  const argv = screenArgv((await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude')
+  const argv = screenArgv((await $.env.get('ORCHESTRATOR_HOST_CLI')) || 'claude') // ORCHESTRATOR_HOST_CLI's default
   const cwd = (await $.session.root()) || (await $.session.cwd())
   // The screen reads the session's account and finds its tools where the session does.
   const path = await $.env.get('PATH')

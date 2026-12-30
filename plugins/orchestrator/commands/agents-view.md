@@ -1,5 +1,5 @@
 ---
-description: Open Claude Code's agents screen, where sessions work with no tab
+description: Open the host's agents screen, where sessions work with no tab
 disable-model-invocation: true
 ---
 
