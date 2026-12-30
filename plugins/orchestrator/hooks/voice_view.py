@@ -238,6 +238,9 @@ class Keys:
                 gap, self.last_space = now - self.last_space, now
                 # A tap stops, unless a repeat follows at once: then the key is only held.
                 self.stop_at = now + REPEAT_GAP if gap >= REPEAT_GAP else None
+            elif self.stop_at is not None:  # another key so soon after: the Space was a tap, not one held
+                self.queued.append(chunk)
+                return self.stop()
             elif not self.heard:  # until the engine records, a key is given once the dictation is over
                 self.queued.append(chunk)
             return []

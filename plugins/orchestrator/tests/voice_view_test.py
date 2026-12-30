@@ -368,6 +368,17 @@ class Rules(unittest.TestCase):
         paste = b"\x1b[200~z\x1b[201~"
         self.assertEqual(keys.feed(paste, 1.5), [("remote", paste)])
 
+    def test_a_key_typed_at_once_after_the_tap_that_stops_is_kept(self):
+        keys = self.keys()
+        self.assertEqual(keys.feed(b" ", 10.0), [("ask",)])
+        self.assertEqual(keys.start_said(10.1), [("start",)])
+        keys.heard = True
+        self.assertEqual(keys.feed(b"y", 11.0), [], "a key while it records is none of the text")
+        self.assertEqual(keys.feed(b" ", 12.0), [])
+        self.assertEqual(keys.feed(b"z", 12.05), [("stop",)], "a held Space is followed by a Space alone")
+        self.assertEqual(keys.tick(12.2), [], "stopped once")
+        self.assertEqual(keys.done(13.0), [("remote", b"z")])
+
     def test_a_dictation_that_ends_as_it_is_tapped_leaves_no_stop_behind(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)
@@ -640,6 +651,19 @@ class Viewed(unittest.TestCase):
         self.type(b" ")
         self.until(lambda: "● REC".encode() in self.seen)
 
+    def start(self):
+        """A Space typed, and the dictation it starts not recording yet."""
+        self.seen = b""
+        self.type(b" ")
+        self.until(lambda: "starting…".encode() in self.seen)
+
+    def silence_engine(self):
+        """The engine never shows its prompt from now on: a dictation stays starting until it is cancelled,
+        however slow the machine is to type the Escape."""
+        self.home.tmux(self.home.socket, "kill-server")
+        with open(os.path.join(self.home.dir, "cli"), "w") as handle:
+            handle.write("#!/bin/sh\nexec sleep 60\n")
+
     def kept(self):
         """The text of a dictation the view was not given."""
         self.until(lambda: os.path.exists(self.home.copied))
@@ -695,10 +719,11 @@ class View(Viewed):
         os.makedirs(self.home.dir + "/voice", exist_ok=True)
         with open(self.home.dir + "/voice/dictation.lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)  # the engine is another view's
-            self.type(b" ", 0.8)
+            self.start()
             for key in (b"l", b"s", b" ", b"-", b"a", b"\r"):
                 self.type(key)
-            self.pause(3.0)
+            self.until(lambda: self.logged().endswith((b"\r", b"\x1b[13u")))
+            self.pause()
         self.assertEqual(self.given().replace(b"\x1b[13u", b"\r"), b"ls -a\r")
 
     def test_keys_set_aside_never_reach_a_prompt_that_changed(self):
@@ -712,22 +737,23 @@ class View(Viewed):
         def window():
             self.home.tmux(self.remote, "new-window", "-t", "home:", "%s %s %s" % (sys.executable, self.pane, other))
 
-        def back():
-            self.home.tmux(self.remote, "kill-window", "-t", "home:")
+        def back():  # home.conf refuses kill-window: the first window is shown again, the other stays
+            self.home.tmux(self.remote, "select-window", "-t", "home:^")
+            shown = self.home.tmux(self.remote, "display-message", "-p", "-t", "home:", "#{window_start_flag}").stdout
+            self.assertEqual(shown, b"1\n", "the pane whose log is read is the one shown")
 
-        # The engine is another view's: the dictation fails, or is cancelled, with a key set aside.
-        for change, undo, cancel in ((question, question, False), (question, question, True), (window, back, False)):
+        # The engine is another view's: the dictation fails with a key set aside.
+        for change, undo in ((question, question), (window, back)):
             with open(self.home.dir + "/voice/dictation.lock", "w") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
-                self.type(b" ", 0.8)
+                self.start()
                 self.type(b"\r")
                 change()
                 self.pause(0.5)
                 self.given()
-                if cancel:
-                    self.type(b"\x1b")
-                self.pause(3.0)
-            self.assertEqual(self.given(), b"", (change.__name__, cancel))
+                self.until(lambda: b"busy in another view" in self.seen)
+                self.pause(1.5)
+            self.assertEqual(self.given(), b"", change.__name__)
             undo()
             self.pause(1.0)
             self.given()
@@ -743,16 +769,28 @@ class View(Viewed):
         self.type(b"\r")
         self.assertEqual(self.kept(), SAID)
         self.assertEqual(self.given(), b"", "the question is given no Enter")
+        question()
+        self.pause()
+
+        # A dictation cancelled with a key set aside.
+        self.silence_engine()
+        self.start()
+        self.type(b"\r")
+        question()
+        self.pause()
+        self.given()
+        self.type(b"\x1b", 1.5)
+        self.assertEqual(self.given(), b"", "the question is given neither the Enter nor the Escape")
 
     def test_escape_gives_back_the_keys_set_aside_where_the_screen_is_unchanged(self):
-        os.makedirs(self.home.dir + "/voice", exist_ok=True)
-        with open(self.home.dir + "/voice/dictation.lock", "w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            self.given()
-            self.type(b" ", 0.8)
-            self.type(b"x", 0.3)
-            self.type(b"\x1b", 1.0)
-            self.assertEqual(self.given(), b"x")
+        self.silence_engine()
+        self.given()
+        self.start()
+        self.type(b"x", 0.3)
+        self.type(b"\x1b")
+        self.until(self.logged)
+        self.pause()
+        self.assertEqual(self.given(), b"x")
 
     def test_keys_set_aside_follow_the_text_given(self):
         self.dictate()
@@ -1239,10 +1277,17 @@ class DropRules(unittest.TestCase):
     def test_the_copies_of_one_paste_share_one_bound_and_one_past_it_is_never_run(self):
         paths = [self.file("%d.png" % k) for k in range(3)]
         calls = os.path.join(self.dir, "calls")
-        argv = self.ssh("echo x >> %s; sleep 0.6" % shlex.quote(calls))
-        began = time.monotonic()
-        results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=1.0)
-        self.assertLess(time.monotonic() - began, 1.5)
+        # The first copy takes a second and answers, the second never does.
+        argv = self.ssh("echo x >> %s; [ $(wc -l < %s) -eq 1 ] || exec sleep 30; sleep 1" % ((shlex.quote(calls),) * 2))
+        left, run = [], subprocess.run
+
+        def ran(*args, **options):
+            left.append(options["timeout"])
+            return run(*args, **options)
+
+        with mock.patch.object(vv.subprocess, "run", ran):
+            results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=5.0)
+        self.assertLessEqual(left[1], left[0] - 1, "the second is given what the first left")
         self.assertIsNotNone(results[0][0])
         self.assertEqual(results[1:], [(None, "too slow")] * 2)
         with open(calls) as handle:

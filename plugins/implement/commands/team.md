@@ -6,4 +6,4 @@ argument-hint: <question>
 
 Launch two to four agents at once, each with a `name`, on: $ARGUMENTS
 
-Give each a different position to defend, the names of the others, and this: write to them with SendMessage, attack their evidence, change your mind when theirs is better, report in ten lines. They read and write no code. Then decide yourself: the answer, what settled it, what stays in doubt.
+Give each a different position, the others' names, and this: write to them with SendMessage, attack their evidence, change your mind when theirs is better, report in ten lines. A reply wakes them: no `sleep`, no code. Then decide yourself: the answer, what settled it, what stays in doubt.
