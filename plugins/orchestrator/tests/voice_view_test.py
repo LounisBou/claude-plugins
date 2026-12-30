@@ -368,6 +368,17 @@ class Rules(unittest.TestCase):
         paste = b"\x1b[200~z\x1b[201~"
         self.assertEqual(keys.feed(paste, 1.5), [("remote", paste)])
 
+    def test_a_key_typed_at_once_after_the_tap_that_stops_is_kept(self):
+        keys = self.keys()
+        self.assertEqual(keys.feed(b" ", 10.0), [("ask",)])
+        self.assertEqual(keys.start_said(10.1), [("start",)])
+        keys.heard = True
+        self.assertEqual(keys.feed(b"y", 11.0), [], "a key while it records is none of the text")
+        self.assertEqual(keys.feed(b" ", 12.0), [])
+        self.assertEqual(keys.feed(b"z", 12.05), [("stop",)], "a held Space is followed by a Space alone")
+        self.assertEqual(keys.tick(12.2), [], "stopped once")
+        self.assertEqual(keys.done(13.0), [("remote", b"z")])
+
     def test_a_dictation_that_ends_as_it_is_tapped_leaves_no_stop_behind(self):
         keys = self.keys()
         keys.feed(b" ", 1.0)
@@ -726,8 +737,10 @@ class View(Viewed):
         def window():
             self.home.tmux(self.remote, "new-window", "-t", "home:", "%s %s %s" % (sys.executable, self.pane, other))
 
-        def back():
-            self.home.tmux(self.remote, "kill-window", "-t", "home:")
+        def back():  # home.conf refuses kill-window: the first window is shown again, the other stays
+            self.home.tmux(self.remote, "select-window", "-t", "home:^")
+            shown = self.home.tmux(self.remote, "display-message", "-p", "-t", "home:", "#{window_start_flag}").stdout
+            self.assertEqual(shown, b"1\n", "the pane whose log is read is the one shown")
 
         # The engine is another view's: the dictation fails with a key set aside.
         for change, undo in ((question, question), (window, back)):
@@ -1264,11 +1277,17 @@ class DropRules(unittest.TestCase):
     def test_the_copies_of_one_paste_share_one_bound_and_one_past_it_is_never_run(self):
         paths = [self.file("%d.png" % k) for k in range(3)]
         calls = os.path.join(self.dir, "calls")
-        # The first copy answers at once, the second never does.
-        argv = self.ssh("echo x >> %s; [ $(wc -l < %s) -eq 1 ] || exec sleep 30" % ((shlex.quote(calls),) * 2))
-        began = time.monotonic()
-        results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=3.0)
-        self.assertLess(time.monotonic() - began, 15)
+        # The first copy takes a second and answers, the second never does.
+        argv = self.ssh("echo x >> %s; [ $(wc -l < %s) -eq 1 ] || exec sleep 30; sleep 1" % ((shlex.quote(calls),) * 2))
+        left, run = [], subprocess.run
+
+        def ran(*args, **options):
+            left.append(options["timeout"])
+            return run(*args, **options)
+
+        with mock.patch.object(vv.subprocess, "run", ran):
+            results = vv.copy_images(argv, vv.dropped(" ".join(paths)), timeout=5.0)
+        self.assertLessEqual(left[1], left[0] - 1, "the second is given what the first left")
         self.assertIsNotNone(results[0][0])
         self.assertEqual(results[1:], [(None, "too slow")] * 2)
         with open(calls) as handle:
