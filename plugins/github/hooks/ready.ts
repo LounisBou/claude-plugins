@@ -960,6 +960,11 @@ export function passOverFailRefusal(head: string): string {
     + ' their reasons ({"verdict": "' + ACCEPTANCE.result + '", "set_asides": [...]}), or fix them and review the new head.'
 }
 
+/** The same refusal to a reviewer agent, which sets no point aside. */
+export function reviewedOnceRefusal(head: string): string {
+  return 'github: the latest review at ' + head7(head) + ' failed: no second agent passes it at the same head. Correct what it found, and push.'
+}
+
 // A plugin's name as a producer slug.
 export function producerSlug(origin: string): string {
   return origin === 'engine' ? 'session-e2e' : origin.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
