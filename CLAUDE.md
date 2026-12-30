@@ -35,6 +35,10 @@ A monorepo of independent Claude Code plugins under `plugins/<name>/`.
 - This repository is in auto-merge, with a merge commit. The method the plugins give other projects
   is in `docs/conventions.md`, « What the method is »; what CI runs, and when, is in
   `docs/architecture.md`, « What CI holds ».
+- The orchestrated mode (orchestrator, worker and reviewer roles) is frozen, by his word of 2026-12-30: what
+  blocks a project in it is repaired, nothing is added to it, and it is removed once he has validated the new
+  method, a session with no role and Claude Code's own agents (`plugins/implement/README.md`). The coordinator
+  and the auditor stay.
 - The repository's objectives are `docs/objectives.md`.
 - A friction met only while working on claude-plugins becomes no new rule, guard, gate or check of
   the method unless the same problem is seen on one of the operator's other projects; it is fixed by

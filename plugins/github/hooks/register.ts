@@ -51,6 +51,7 @@ type Sink = 'transcript' | 'debug'
 
 // The host's nouns the module calls, its `ui.log` taking a sink too, which core's type does not name.
 type Mod = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'tool' | 'command' | 'clock'>
+  & { readonly agent: { list(): Promise<ReadonlyArray<{ readonly id: string; readonly type: string }>> } }
   & { readonly ui: { log(text: string, options?: { to: Sink }): void } }
 
 // What a tool call hands a hook: the tool's arguments, each read through a validator.
@@ -595,8 +596,8 @@ const PUSHED_DIR = 'pushed-heads'
 // A review record refused when the session writing it pushed the head it reviews.
 export function selfReviewRefusal(kind: string, head: string, pushed: ReadonlySet<string>): string | null {
   if (kind !== 'review' || !pushed.has(head)) return null
-  return 'github: this session pushed ' + head.slice(0, 7) + ': a review is made by another session, never by the one that'
-    + ' wrote or pushed the code. Run the review from another session (implement: /implement:review).'
+  return 'github: this session pushed ' + head.slice(0, 7) + ': a review is made by an agent or a session that did not write it, never by the one that'
+    + ' wrote or pushed the code. Give it to a fresh agent (/implement:review).'
     + ' An orchestrator that wrote the fix itself tells its review session to record its own pass or fail.'
 }
 // The grants « Allow for this session » gave, by session, command and repository.
@@ -2778,7 +2779,7 @@ const CD_LEADING = /^\s*cd\s+(\/[^\s;&|$`"'()<>\\*?[\]{}!#~]*|~(?:\/[^\s;&|$`"'(
 // (the push is of another repository than the checkout) other than by a literal leading `cd <path> &&`, whose
 // directory is then the checkout read, nor when its remote is no GitHub repository (a scratch repository's
 // local remote).
-async function notePushedHead($: Mod, line: string): Promise<void> {
+async function notePushedHead($: Mod, line: string, agent?: string): Promise<void> {
   try {
     const lead = CD_LEADING.exec(line)
     const { pushes, moves } = bashPushes(lead ? line.slice(lead[0].length) : line)
@@ -2809,7 +2810,9 @@ async function notePushedHead($: Mod, line: string): Promise<void> {
     if (!SHA.test(sha) || !dir || session === '') return
     const path = dir + '/' + PUSHED_DIR + '/' + sha
     const before = await pushersOf($, sha)
-    if (!before.has(session)) await $.fs.write(path, [...before, session].join('\n') + '\n')
+    // An agent's push is its session's, and its own.
+    const pushers = new Set([...before, session, ...(agent === undefined ? [] : [session + '/' + agent])])
+    if (pushers.size > before.size) await $.fs.write(path, [...pushers].join('\n') + '\n')
   } catch (err: unknown) {
     note($, 'github: the pushed head could not be kept: ' + reasonOf(err))
   }
@@ -3421,7 +3424,18 @@ async function recordWithCompanions($: Mod, e: ToolInput, origin: string): Promi
   return { result: lines.join('\n'), ...(refused ? { isError: true } : {}) }
 }
 
-async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer> {
+// The agent whose review counts though its session wrote the code: its type is the host's word, never the caller's.
+const REVIEWER_AGENT = { plugin: 'implement', type: 'implement:reviewer' } as const
+
+async function reviewerAgent($: Mod, e: ToolInput): Promise<string | undefined> {
+  if (typeof e.agentId !== 'string') return undefined
+  const agents = await $.agent.list().catch(() => [])
+  return agents.some((agent) => agent.id === e.agentId && agent.type === REVIEWER_AGENT.type) ? e.agentId : undefined
+}
+
+async function writeRecord($: Mod, e: ToolInput, caller: string): Promise<Answer> {
+  const reviewer = caller === 'engine' ? await reviewerAgent($, e) : undefined
+  const origin = reviewer === undefined ? caller : REVIEWER_AGENT.plugin
   const verdict = await $.tool.check({ tool: RECORD_TOOL, input: { pr: e['pr'], repo: e['repo'], kind: e['kind'], result: e['result'], detail: e['detail'], dir: e['dir'], ran: e['ran'] } })
   if (verdict.decision === 'deny') return { deny: verdict.reason || 'refused by a permission rule' }
   // The checkout the tests ran in: named, or the session's directory.
@@ -3430,7 +3444,7 @@ async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer
   const notDir = dir === undefined ? undefined : await notDirectory($, dir)
   if (notDir) return { deny: 'github: ' + notDir }
   const inDir = dir ? { cwd: dir } : {}
-  const owned = recordKindFor(origin)
+  const owned = reviewer === undefined ? recordKindFor(origin) : REVIEWED
   const kind = e['kind'] === undefined || e['kind'] === null || e['kind'] === '' ? owned : String(e['kind'])
   // Refused before the call's repository and pull request are checked: they are journaled as it names them.
   const early = () => refusedAt($, { repo: e['repo'], args: {} }, e['pr'], dir)
@@ -3502,7 +3516,9 @@ async function writeRecord($: Mod, e: ToolInput, origin: string): Promise<Answer
   } catch {
     // Without its id the session is known as no pusher.
   }
-  const selfReview = selfReviewRefusal(kind, gate.head, (await pushersOf($, gate.head)).has(self) && self !== '' ? new Set([gate.head]) : new Set<string>())
+  // A reviewer agent is told from its session: what the session or another of its agents pushed is not its own work.
+  const writer = reviewer === undefined ? self : self + '/' + reviewer
+  const selfReview = selfReviewRefusal(kind, gate.head, self !== '' && (await pushersOf($, gate.head)).has(writer) ? new Set([gate.head]) : new Set<string>())
   if (selfReview) return await refuse($, REFUSED.recordSelfReview, selfReview, { repo, pr })
   // The orchestrator's pass does not override another session's failed review at its head: it sets the points aside.
   if (origin === ACCEPTANCE.plugin && result === 'pass' && passOverFail(gate, await headRecords($, gate), self)) {
@@ -3889,7 +3905,7 @@ export function register(on: On<Mod>): void {
         }
       }
       await followPushes($, line)
-      await notePushedHead($, line)
+      await notePushedHead($, line, e.agentId)
     }
     return result
   }).catch(async ($, e, next) => {

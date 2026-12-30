@@ -16619,6 +16619,8 @@ check "with the account's connectors the removed set is followed by the mode" "1
 # The two options.
 check "--keep-tool Artifact takes it out of the removed set" "SendFeedback Workflow ScheduleWakeup ReportFindings $LEANAGENT" \
   "$(leanl --title 'Agent: x' --keep-tool Artifact | leanset)"
+check "a session of no role keeps Workflow" "0|1" \
+  "$(leanl --title-free --title 'Claude: x' | leanset | grep -cw Workflow)|$(leanl --title 'Agent: x' | leanset | grep -cw Workflow)"
 check "--drop-tool adds any name, once, after the defaults" "$LEANBASE $LEANAGENT 'Bash(git push:*)'" \
   "$(leanl --title 'Agent: x' --drop-tool 'Bash(git push:*)' --drop-tool Artifact | leanset)"
 check "--drop-tool given the same name twice removes it once, on the launch line and in the dry run" "$LEANBASE $LEANAGENT WebSearch|1" \

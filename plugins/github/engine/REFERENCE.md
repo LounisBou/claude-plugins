@@ -217,16 +217,16 @@ Core's `pr-record.ts` declares each kind's producer, the only plugin github writ
 | norms `/norms:check` (`hooks/record.ts`, `mcp__norms__check_done`) | norms | `{open, fixed, passed}`: `pass` when `open` is 0, else `fail`, at the head. None on a dirty tree or with no PR |
 | orchestrator `mcp__orchestrator__review` | review | `verdict: pass\|fail\|accepted` from an orchestrator, `pass\|fail` from `Review:`, at a clean checkout's head: `accepted` sets each point aside with its reason; no `pass` over another's failed review |
 | github `mcp__github__light_ci` | tests | « Light CI » below |
+| `implement:reviewer` agent (`mcp__github__record`) | review | `pass\|fail`, its head not its own push |
 | any session that runs the E2E (`mcp__github__record`, module-only) | e2e | `{pr, repo?, ran, detail?, dir?}` or `{pr, repo?, result: waived\|not-applicable, detail, dir?}`, producer `session-e2e` (below, and « Guards ») |
 
-A review record is refused from a session that pushed the head it reviews
-(`pushed-heads/<sha>` beside `pr-records`, machine-wide, pruned with the records).
+A review is refused from who pushed its head (`pushed-heads/<sha>`, beside `pr-records`).
 
 **E2E from its run.** `ran` names a foreground Bash command run to its end in the checkout (its dir, or after `cd <absolute path> &&`) since `HEAD` moved, given alone or as typed: `source …/nvm.sh`, `nvm use`, `export NAME=value` (each `&&`) and leading `NAME=value` set aside. A pipe, `;`, `&` (not `N>&M`), newline (a whole line `set -o pipefail;|&& <cmd> 2>&1 | tail -<N>` without `cd` observes `<cmd>`), open quote, `\` or non-plain first word: quoted, never matched. Exit 0 is `pass`, else `fail`.
 `result: pass|fail` with neither, or a `ran` not seen, is written `stated, not
 computed: `, and observed. `waived`, `not-applicable`: no run.
 
-Not producers: `start-review`, `process-comments`, a human `APPROVED`.
+A human `APPROVED` is no record.
 
 ### E2E a pull request does not need
 

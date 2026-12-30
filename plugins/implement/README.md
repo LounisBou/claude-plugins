@@ -2,8 +2,8 @@
 
 The feature lifecycle in a repository — brainstorm, branch, plan, phases, close —
 with nothing in it that belongs to one project. It runs the `method` plugin's lifecycle
-alone, in one session; the review of its pull request is made by another session
-(`/implement:review`).
+in one session, with agents for what can go in parallel; the review of its pull request is made
+by a fresh agent (`/implement:review`).
 
 ## Requires three plugins
 
@@ -14,7 +14,7 @@ alone, in one session; the review of its pull request is made by another session
 - `method@lounisbou`, the lifecycle, the definition of done and the formats this plugin's
   skills follow. Until the session has loaded its kernel (`method:lifecycle`), the hooks
   module leads each skill's text with a line asking to load it.
-- `orchestrator@lounisbou`, whose launcher starts the reviewer's session (`/implement:review`).
+- `github@lounisbou`, which keeps the review's record and the ready gate.
 
 ## Install
 
@@ -47,20 +47,21 @@ below.
 - **`/implement:prepare`** — plan a future feature onto `ROADMAP.md` without
   touching a branch, so it coexists with a feature in progress on another one.
 
-One more command, answered by the hooks module:
+## The agents, and three more commands
 
-- **`/implement:review`** — typed, or asked by the session itself through the Skill tool:
-  launch the review of the branch's pull request in another
-  session: on macOS with the orchestrator installed, an iTerm tab through its launcher, on the
-  model and effort of the session that asks;
-  anywhere else, a headless `claude -p` session whose report goes to
-  `implement-review.log` in the checkout's git directory, both named `Review: <codename>`. The reviewer reads the diff
-  with `orchestrator:lens` readers and records its pass or fail through `mcp__orchestrator__review`,
-  which takes a verdict from a session of that name; github's ready gate refuses a record written
-  by the session that pushed the head. A reviewer launched through the launcher sends the session
-  that asked its verdict and its report when its turn ends, then closes by itself (one an
-  orchestrator launched is left to its orchestration): there is nothing to wait for or poll. The
-  headless one's verdict is read on its record alone. It needs the orchestrator plugin installed.
+Claude Code runs the agents: they report to the session that launched them, which waits for nothing.
+
+- **`implement:coder`** (Sonnet) writes one bounded change in a worktree of its own and leaves it in a
+  draft pull request.
+- **`implement:reviewer`** (Opus) reads a pull request it did not write and records its pass or fail
+  through `mcp__github__record`. github takes the record when the host says the caller is this agent
+  and it did not push the head itself.
+- **`/implement:review`** gives the branch's pull request to a fresh `implement:reviewer`.
+- **`/implement:workflow <task>`** runs a large task (an audit, a migration, a cross-checked search) as a
+  workflow of Claude Code: many agents, followed in `/workflows`.
+- **`/implement:team <question>`** has two to four named agents debate a question, writing to each other
+  directly. In a session started with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` they are a Claude Code agent
+  team; without it, agents that talk to each other, at less cost.
 
 ## The hooks module
 
@@ -71,7 +72,7 @@ it fails.
 
 - **The commands answer at once.** `/implement:install` and `/implement:doctor`
   are answered by the module, without a model turn, from the merged settings of
-  every scope; so is `/implement:review`.
+  every scope.
 - **The preflight runs before the skill.** The module checks the dependency and
   the repository as the skill's text is loaded: a failure replaces the text with
   the `error:`/`fix:` lines, a pass leads it with a `Preflight: passed` line and
@@ -87,7 +88,7 @@ it fails.
   from `HEAD`). The skills use it in place of their derivation blocks when it is
   listed.
 - **No commit trailer is asked for** while `feature`, `phase` or `close` is armed. Nothing else
-  is watched or refused at the call: a check's reading, a phase's subagents, a push, a merge or
+  is watched or refused at the call: a check's reading, a phase's agents, a push, a merge or
   a pull request are the skills' own rules, written in them.
 - **A band above the prompt** shows the phase run: phase N of M, its status, the
   sha it started from, and the head.

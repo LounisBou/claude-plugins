@@ -3,7 +3,6 @@ import type { Engine, Reply, TestOn } from 'claude-code/testing'
 import { TOOL } from './register.ts'
 import { METHOD_LINE } from './core.ts'
 import { fieldsOf, listOf, type Events, type ToolSpec } from '../core/host.ts'
-import { SPAWN_TIMEOUT_MS } from '../core/orchestration.ts'
 
 const FIXTURE = `**Codename**: demo
 **Bump**: minor
@@ -273,122 +272,6 @@ test('a skill points at the method until the session loads it, then no more', as
   expect((await skill($, 'feature')).text).toContain(METHOD_LINE)
   expect((await $.skill.prompt({ skill: 'method:lifecycle', text: 'KERNEL' })).text).toBe('KERNEL')
   expect((await skill($, 'phase')).text).not.toContain(METHOD_LINE)
-})
-
-// ── /implement:review ────────────────────────────────────────────────────────
-
-const RECORD = JSON.stringify({ plugins: { 'orchestrator@lounisbou': [{ installPath: '/cache/orchestrator/0.60.0' }] } })
-const LAUNCHER = '/cache/orchestrator/0.60.0/skills/iterm-agents/scripts/iterm-agent.sh'
-
-// A machine: its system, its install record, whether the launcher exists, what it answers.
-function machine(on: TestOn, m: { system: string; record?: string; launcher?: boolean; spawn?: { exitCode: number; stdout: string; stderr: string }; branch?: string; gitDir?: string }) {
-  const runs: string[][] & { launcherTimeout?: number | undefined; launcherEnv?: Record<string, string> | undefined } = []
-  const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '' } })
-  on('session.id', () => ({ value: 'session-1' }))
-  on('env.get', (_$, e) => ({ value: { HOME: '/home/op' }[e.name] }))
-  on('fs.read', (_$, e) => (e.path === '/home/op/.claude/plugins/installed_plugins.json' && m.record !== undefined ? { value: m.record } : { deny: 'ENOENT' }))
-  on('fs.exists', (_$, e) => ({ value: m.launcher === true && e.path === LAUNCHER }))
-  on('process.run', (_$, e) => {
-    runs.push([...e.argv])
-    const args = e.argv.join(' ')
-    if (args === 'git branch --show-current') return ok(m.branch ?? 'feat/demo')
-    if (args === 'git rev-parse --show-toplevel') return ok('/work')
-    if (args === 'git rev-parse --absolute-git-dir') return m.gitDir === '' ? { value: { exitCode: 128, stdout: '', stderr: 'fatal' } } : ok(m.gitDir ?? '/work/.git')
-    if (args === 'uname -s') return ok(m.system)
-    if (e.argv[0] === LAUNCHER) runs.launcherTimeout = e.init?.timeoutMs
-    if (e.argv[0] === LAUNCHER) runs.launcherEnv = e.init?.env
-    if (e.argv[0] === LAUNCHER) return { value: m.spawn ?? { exitCode: 0, stdout: 'spawned\n/dev/ttys004', stderr: '' } }
-    return ok()
-  })
-  return runs
-}
-
-const review = ($: Engine) => $.command.run({ command: 'implement:review', args: '' })
-
-test('on macOS with the orchestrator, the reviewer opens in iTerm through its launcher', async ($, on) => {
-  const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
-  const out = await review($)
-  const spawn = runs.find(argv => argv[0] === LAUNCHER) ?? []
-  expect(spawn.slice(0, 6)).toEqual([LAUNCHER, 'spawn', '--dir', '/work', '--title', 'Review: demo'])
-  expect(spawn[7]).toContain('mcp__orchestrator__review')
-  expect(spawn.slice(-2)).toEqual(['--keep-tool', 'mcp__orchestrator__review'])
-  // No orchestrator names its model: it runs on the asking session's, which the launcher finds by this id.
-  expect(spawn).toContain('--inherit-model')
-  expect(runs.launcherEnv).toEqual({ CLAUDE_CODE_SESSION_ID: 'session-1' })
-  expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
-})
-
-test('the review the session asks for itself, through the Skill tool, is launched as his typed command is', async ($, on) => {
-  const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
-  const out = await $.skill.prompt({ skill: 'implement:review', text: 'Reading this text means the module is not loaded here' })
-  expect(runs.filter(argv => argv[0] === LAUNCHER).length).toBe(1)
-  expect(String(out.text)).toContain('launched in iTerm on /dev/ttys004')
-  expect(String(out.text)).not.toContain('not loaded')
-})
-
-test('the launcher is given core\'s spawn deadline, above its worst case', async ($, on) => {
-  const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true })
-  await review($)
-  expect(runs.launcherTimeout).toBe(SPAWN_TIMEOUT_MS)
-})
-
-test('a launcher that refuses is said as it stands, and nothing is launched another way', async ($, on) => {
-  const runs = machine(on, { system: 'Darwin', record: RECORD, launcher: true, spawn: { exitCode: 2, stdout: '', stderr: 'no iTerm2 running' } })
-  const out = await review($)
-  expect(String(out.text)).toContain('The launcher refused the reviewer (exit 2): no iTerm2 running')
-  expect(runs.some(argv => argv[0] === 'sh')).toBe(false)
-})
-
-test('elsewhere, or without the launcher, the reviewer runs headless with its report in a log', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', record: RECORD, launcher: true })
-  const out = await review($)
-  const headless = runs.find(argv => argv[0] === 'sh') ?? []
-  expect(headless[2]).toContain('claude -p "$1" --permission-mode auto')
-  expect(headless[5]).toBe('/work/.git/implement-review.log')
-  expect(runs.some(argv => argv[0] === LAUNCHER)).toBe(false)
-  expect(String(out.text)).toContain('launched headless')
-})
-
-test('in a worktree the headless reviewer\'s log goes to the worktree\'s git directory, where it can be written', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', gitDir: '/main/.git/worktrees/demo' })
-  const out = await review($)
-  expect((runs.find(argv => argv[0] === 'sh') ?? [])[5]).toBe('/main/.git/worktrees/demo/implement-review.log')
-  expect(String(out.text)).toContain('its report goes to /main/.git/worktrees/demo/implement-review.log')
-})
-
-test('a checkout whose git directory cannot be read starts no headless reviewer, and says so', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', gitDir: '' })
-  const out = await review($)
-  expect(runs.some(argv => argv[0] === 'sh')).toBe(false)
-  expect(String(out.text)).toBe('The headless reviewer was not started: git names no directory of its own for this checkout.')
-})
-
-test('the headless reviewer starts with Remote Control off', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', record: RECORD, launcher: true })
-  await review($)
-  const headless = runs.find(argv => argv[0] === 'sh') ?? []
-  expect(headless[2]).toContain(`--settings '{"remoteControlAtStartup":false}'`)
-})
-
-test('the headless reviewer carries its session name, the one the review tool knows a review session by', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', record: RECORD, launcher: true })
-  await review($)
-  const headless = runs.find(argv => argv[0] === 'sh') ?? []
-  expect(headless[2]).toContain('-n "$3"')
-  expect(headless[6]).toBe('Review: demo')
-})
-
-test('a macOS without the orchestrator installed runs the reviewer headless too', async ($, on) => {
-  const runs = machine(on, { system: 'Darwin' })
-  await review($)
-  expect(runs.some(argv => argv[0] === 'sh')).toBe(true)
-})
-
-test('outside a branch, nothing is launched', async ($, on) => {
-  const runs = machine(on, { system: 'Linux', branch: '' })
-  const out = await review($)
-  expect(String(out.text)).toContain('needs a git repository on a branch')
-  expect(runs.some(argv => argv[0] === 'sh')).toBe(false)
 })
 
 // ── The learning retrospective, started where a close ends ───────────────────

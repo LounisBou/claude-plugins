@@ -12,13 +12,11 @@ type confirmed once, the plan written phase by phase, and one line appended to t
 roadmap. It creates no branch and no state file, so it runs while another feature is
 in progress on another branch. `implement:feature` later offers it as a start.
 
-**Preflight:** when this text opens on a `Preflight: passed` line, the check already
-ran before the text was loaded: skip it. Otherwise run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` as the first action. A non-zero
-exit stops the skill: print its output verbatim and do nothing else.
+**Preflight:** unless this text opens on a `Preflight: passed` line, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` first; a non-zero exit stops the skill: print its
+output verbatim and do nothing else.
 
-**Announce at start:** "I am using implement:prepare to plan this ahead." Speak to
-the user in the user's language; write every artifact in English.
+Speak to the user in the user's language; write every artifact in English.
 
 ---
 
@@ -38,7 +36,6 @@ would then be running.
 ## Preconditions
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 MODE=$(python3 -c 'import json,os; print(json.load(open(".implement.json")).get("artifacts","local") if os.path.exists(".implement.json") else "local")')
 if [ "$MODE" = committed ]; then
   if git check-ignore -q docs/features/probe || git check-ignore -q ROADMAP.md; then
@@ -50,17 +47,10 @@ fi
 echo "artifacts $MODE"
 ```
 
-Both paths are tested one by one, because this skill writes to both: the design and
-the plan under `docs/features/`, one line in `ROADMAP.md` at the root. An unignored
-roadmap in `local` mode leaves a dirty tree behind, which `implement:feature` and
-`implement:close` then refuse. In `committed` mode the test inverts rather than
-being skipped: neither path may be ignored there. The guard reads
-`docs/features/probe`, not `docs/features`: before the directory exists,
-`check-ignore` on the bare path reads not ignored, while the inner path is matched by
-every form the pattern takes.
+This skill writes to both paths: the design and the plan under `docs/features/`, one
+line in `ROADMAP.md` at the root.
 
-The branch does not matter here and is not read: whatever is checked out stays
-checked out, dirty or clean.
+The branch checked out stays as it is.
 
 ---
 

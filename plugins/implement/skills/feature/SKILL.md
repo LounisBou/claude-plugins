@@ -12,13 +12,11 @@ its codename, title, branch type and bump type, a branch cut from the main branc
 and a plan written phase by phase. It ends on a planned branch with the state file
 every later command reads. No code is written here.
 
-**Preflight:** when this text opens on a `Preflight: passed` line, the check already
-ran before the text was loaded: skip it. Otherwise run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` as the first action. A non-zero
-exit stops the skill: print its output verbatim and do nothing else.
+**Preflight:** unless this text opens on a `Preflight: passed` line, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` first; a non-zero exit stops the skill: print its
+output verbatim and do nothing else.
 
-**Announce at start:** "I am using implement:feature to open this feature." Speak to
-the user in the user's language; write every artifact in English.
+Speak to the user in the user's language; write every artifact in English.
 
 ---
 
@@ -35,7 +33,6 @@ NEVER stage or commit anything under docs/features in local mode
 ## Preconditions
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 MAIN=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##'); MAIN=${MAIN:-$(git branch --show-current)}
 BRANCH=$(git branch --show-current) || exit 1
 [ "$BRANCH" = "$MAIN" ] || { echo "start from $MAIN, not from $BRANCH"; exit 1; }
@@ -76,7 +73,6 @@ Step 5. What remains is the one question, the branch, the state file, the summar
 Its `ROADMAP.md` line goes too: the roadmap lists what is prepared and not started.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 CODENAME=<the prepared feature the user named>
 [ -f ROADMAP.md ] && { TRIMMED=$(mktemp); grep -v "^- $CODENAME " ROADMAP.md > "$TRIMMED"; mv "$TRIMMED" ROADMAP.md; }
 [ -s ROADMAP.md ] || rm -f ROADMAP.md
@@ -118,7 +114,6 @@ known only now, which is why the brainstorm came first, and the directory is mad
 here rather than at Step 4 so the design has somewhere to land:
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 CODENAME=<the confirmed codename>
 mkdir -p "docs/features/$CODENAME"
 ```
@@ -131,7 +126,6 @@ this write: its design is already there, unchanged.
 ## Step 4 — Branch
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 MAIN=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##'); MAIN=${MAIN:-$(git branch --show-current)}
 CODENAME=<the confirmed codename>
 git checkout -b <feat-or-fix>/"$CODENAME" "$MAIN"
@@ -148,9 +142,8 @@ definition of done.
 
 What does not. Its mandatory plan header, the one naming a REQUIRED SUB-SKILL and
 `superpowers:subagent-driven-development`, is omitted, and so is its execution
-handoff, the closing question offering that same choice: `implement:phase` writes
-every sub-phase inline, and its Iron Rule forbids handing that writing to a
-subagent. Its output goes under `docs/features/<codename>/plan/` — `INDEX.md`
+handoff, the closing question offering that same choice: `implement:phase` runs the
+plan. Say of each phase which sub-phases share no file, so they can run at once. Its output goes under `docs/features/<codename>/plan/` — `INDEX.md`
 listing the phases, and one `phase-NN-<slug>.md` per phase — never under
 `docs/superpowers/plans`. Its commit example does not apply either: the convention
 is read from `git log` at commit time, in `implement:phase`.
@@ -170,7 +163,6 @@ One row per phase of `plan/INDEX.md`, in its order, `NN` on two digits, status
 new branch still points at:
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 git rev-parse --short HEAD          # the Base line: nothing is committed yet
@@ -208,8 +200,8 @@ and the title of the first one, the artifacts mode, and the next command,
 | The user has not answered the one question | wait; nothing is derived from a value they did not confirm |
 | The design has no heading to derive a title from | ask for the title in one line, then wait |
 
-Each stop says its line once (`method:lifecycle`); in an orchestrated build
-(`ORCHESTRATOR_SPAWNED` set) the orchestrator answers it, not the operator.
+Each stop says its line once (`method:lifecycle`), to the orchestrator when
+`ORCHESTRATOR_SPAWNED` is set.
 
 ---
 

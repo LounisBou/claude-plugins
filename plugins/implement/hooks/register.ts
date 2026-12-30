@@ -10,10 +10,8 @@ import {
   preflightLines, silencesAttribution, skillOf, skillText, stateLine,
   type Band, type Guard, type Snapshot,
 } from './core.ts'
-import { CHILD_CWD, fieldsOf, reasonOf, type Host, type On, type OnStream } from '../core/host.ts'
-import { SPAWN_TIMEOUT_MS, spawnArgv } from '../core/orchestration.ts'
+import { fieldsOf, reasonOf, type Host, type On, type OnStream } from '../core/host.ts'
 import { startRetrospective } from './retrospective.ts'
-import { candidateLaunchers, headlessArgv, lastLine, reviewerPrompt, reviewerTitle } from './review.ts'
 
 export const TOOL = 'mcp__implement__state'
 
@@ -138,48 +136,6 @@ function touchesState(command: string): boolean {
   return shellActions(command).includes('commit') || command.includes('IMPLEMENTATION.md')
 }
 
-// /implement:review: the reviewer launched as another session, in iTerm when the orchestrator's
-// launcher is installed on macOS, headless otherwise. Never the implementer's own review.
-async function launchReviewer($: ImplementHost): Promise<string> {
-  const branch = await git($, ['branch', '--show-current'])
-  const top = await git($, ['rev-parse', '--show-toplevel'])
-  if (branch.code !== 0 || !branch.out || top.code !== 0) return 'implement:review needs a git repository on a branch: nothing was launched.'
-  const prompt = reviewerPrompt(branch.out)
-  const config = String((await $.env.get('CLAUDE_CONFIG_DIR')) || `${String((await $.env.get('HOME')) ?? '')}/.claude`)
-  const uname = await $.process.run(['uname', '-s'], { timeoutMs: 10_000, cwd: CHILD_CWD })
-  let launcher: string | null = null
-  if (String(uname.stdout ?? '').trim() === 'Darwin') {
-    const record = await readText($, `${config}/plugins/installed_plugins.json`)
-    for (const path of record === null ? [] : candidateLaunchers(record)) {
-      if (await $.fs.exists(path)) {
-        launcher = path
-        break
-      }
-    }
-  }
-  // The review tool knows a review session by this name, in iTerm and headless alike.
-  const title = reviewerTitle(codenameOf(branch.out))
-  if (launcher !== null) {
-    // No orchestrator names this reviewer's model and effort: it runs on those of the session that asks for it, which the launcher
-    // reads on that session's transcript (a launch naming neither was refused: « a worker needs --tier or --model »).
-    const spawned = await $.process.run(spawnArgv(launcher, { dir: top.out, title, prompt, inherit: true, keepTools: ['mcp__orchestrator__review'] }),
-      { cwd: top.out, timeoutMs: SPAWN_TIMEOUT_MS, env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
-    const tty = lastLine(spawned.stdout)
-    if (spawned.exitCode === 0 && tty.startsWith('/dev/')) return `Reviewer « ${title} » launched in iTerm on ${tty}. It sends this session its verdict and its report when its turn ends, then closes: nothing to wait for or poll here.`
-    return `The launcher refused the reviewer (exit ${spawned.exitCode}): ${lastLine(spawned.stderr) || tty || 'no tty printed'}. Nothing was launched another way.`
-  }
-  // The checkout's own git directory: in a worktree `.git` is a file, and a log under it is never written.
-  const gitDir = await git($, ['rev-parse', '--absolute-git-dir'])
-  if (gitDir.code !== 0 || !gitDir.out) return 'The headless reviewer was not started: git names no directory of its own for this checkout.'
-  const log = `${gitDir.out}/implement-review.log`
-  const started = await $.process.run(headlessArgv(prompt, log, title), { cwd: top.out, timeoutMs: 10_000 })
-  if (started.exitCode !== 0) return `The headless reviewer did not start (exit ${started.exitCode}): ${lastLine(started.stderr) || 'no output'}.`
-  return `Reviewer launched headless (no iTerm launcher here); its report goes to ${log}. Its review record is the ready gate's.`
-}
-
-// The review command, typed by him or asked by the session through the Skill tool.
-const REVIEW_COMMAND = 'implement:review'
-
 // Whether this session loaded the method's kernel: the skills point at it until it is.
 const METHOD_SKILL = 'method:lifecycle'
 const method = { isLoaded: false }
@@ -222,18 +178,12 @@ export function register(on: On<ImplementHost> & OnStream<ImplementHost>): void 
     }).catch(async ($, e, next) => next(e))
   }
 
-  on('command.run', { command: REVIEW_COMMAND }, async ($) => ({ text: await launchReviewer($) }))
-    .catch(async ($, e, next) => next(e))
-
   // The preflight ahead of the skill's text, and what the skill arms.
   on('skill.prompt', async ($, e, next) => {
     if (String(e.skill ?? '') === METHOD_SKILL) {
       method.isLoaded = true
       return next(e)
     }
-    // The review asked by the session itself (the Skill tool) is launched as his typed command is: the command's file,
-    // which says the module is not loaded, sent a session back to him for each pull request of its batch (2026-12-24).
-    if (String(e.skill ?? '') === REVIEW_COMMAND) return { text: await launchReviewer($) }
     const skill = skillOf(String(e.skill ?? ''))
     if (skill === null) return next(e)
     await writeGuard($, armedBy(await readGuard($), skill))
