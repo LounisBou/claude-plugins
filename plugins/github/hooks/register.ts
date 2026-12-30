@@ -36,7 +36,7 @@ import { appendEventOver, journalIoOf, randomPart } from '../core/journal.ts'
 import { auditEvent, journalDir } from '../core/learning.ts'
 import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe.ts'
 import {
-  acceptanceOriginRefusal, unpinnedMergeRefusal, passOverFail, passOverFailRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
+  acceptanceOriginRefusal, unpinnedMergeRefusal, passOverFail, passOverFailRefusal, reviewedOnceRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
   carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, ciUndraftLine, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
@@ -3521,8 +3521,9 @@ async function writeRecord($: Mod, e: ToolInput, caller: string): Promise<Answer
   const selfReview = selfReviewRefusal(kind, gate.head, self !== '' && (await pushersOf($, gate.head)).has(writer) ? new Set([gate.head]) : new Set<string>())
   if (selfReview) return await refuse($, REFUSED.recordSelfReview, selfReview, { repo, pr })
   // The orchestrator's pass does not override another session's failed review at its head: it sets the points aside.
-  if (origin === ACCEPTANCE.plugin && result === 'pass' && passOverFail(gate, await headRecords($, gate), self)) {
-    return await refuse($, REFUSED.recordPassOverFail, passOverFailRefusal(gate.head), { repo, pr })
+  // Nor does a second reviewer agent's, whoever failed the head: agents of one session share its id, so none lifts a fail.
+  if (result === 'pass' && (origin === ACCEPTANCE.plugin || reviewer !== undefined) && passOverFail(gate, await headRecords($, gate), reviewer === undefined ? self : '')) {
+    return await refuse($, REFUSED.recordPassOverFail, reviewer === undefined ? passOverFailRefusal(gate.head) : reviewedOnceRefusal(gate.head), { repo, pr })
   }
   if (result === 'not-applicable') {
     const refused = await runtimeRefusal($, repo, pr, gate.head)
