@@ -12,13 +12,11 @@ feature declared, a summary of everything the branch carries, and the removal of
 local working notes. It refuses while a phase is not done or the tree is not clean.
 What comes after the branch follows `method:lifecycle`.
 
-**Preflight:** when this text opens on a `Preflight: passed` line, the check already
-ran before the text was loaded: skip it. Otherwise run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` as the first action. A non-zero
-exit stops the skill: print its output verbatim and do nothing else.
+**Preflight:** unless this text opens on a `Preflight: passed` line, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` first; a non-zero exit stops the skill: print its
+output verbatim and do nothing else.
 
-**Announce at start:** "I am using implement:close to finish this branch." Speak to
-the user in the user's language; write every artifact in English.
+Speak to the user in the user's language; write every artifact in English.
 
 ---
 
@@ -32,8 +30,7 @@ NEVER touch a version file when the bump type is none
 
 This skill's own steps end at the branch (`method:lifecycle`: self-review, consent, ready). The
 self-review comes after the last step below and before the pull request opens. Once the pull
-request is open at its final head, run `/implement:review`: the review is made by another
-session, never by this one.
+request is open at its final head, run `/implement:review`: a fresh agent reads it.
 
 ---
 
@@ -50,7 +47,6 @@ other than `ok` is the stop it names, `artifacts path given, ignore guard skippe
 not one. Without the tool, the blocks below compute the same values.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -124,7 +120,6 @@ Then one commit, with no trailer, carrying the version file alone — and, in
 the repository's last release commit:
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 git log --format=%s -E --grep='^([a-z]+(\([^)]*\))?: )?[Rr]elease' -3
 ```
 
@@ -139,7 +134,6 @@ five looked for, and wait. Guessing is how a version lands in a file nothing rea
 ## Step 3 — The summary
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -161,7 +155,6 @@ In `local` mode, and only there, the feature's own working notes go: that direct
 and no other, plus the feature's line in the roadmap when it has one.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}

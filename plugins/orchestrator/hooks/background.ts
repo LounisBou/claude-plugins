@@ -5,7 +5,7 @@
 // to run the daemon that hosts them (`daemon run`, or `daemon` bare, which runs it when piped) is
 // refused before it runs. At start, a session that is itself a background one ends at once: the host
 // marks the sessions its daemon starts with two variables, the ones its own test of a background
-// session reads (isBackgroundSession). The line is read by core's shell reader (core/shell.ts), the
+// session reads (isBackgroundSession), one started from the operator's own agents screen apart. The line is read by core's shell reader (core/shell.ts), the
 // strings a shell runs with -c, eval runs or a shell reads on its standard input read as lines
 // themselves; the CLI goes by the basenames ORCHESTRATOR_HOST_CLI spells, as the launcher's.
 import { innerLine, readCommands, stdinLines, unwrapPath, type ShellCommand } from '../core/shell.ts'
@@ -23,6 +23,9 @@ type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui'> & {
 export const BACKGROUND_DENY = 'background session refused, by the operator\'s order: a session lives in its terminal and ends with it. '
   + 'Start it in a tab (the launcher\'s spawn) or run it with -p in the foreground.'
 export const BACKGROUND_END = 'background session ended at start, by the operator\'s order: a session lives in its terminal and ends with it.'
+// Set in every session the operator starts from the agents screen this plugin opens for him (/agents-view), by the
+// screen's own --settings: the one background session he asked for (his answer, 2026-12-30), kept.
+export const AGENTS_SCREEN_ENV = 'ORCHESTRATOR_AGENTS_SCREEN'
 // The CLI's options whose value is the next word: that word is no subcommand.
 const VALUED = new Set([
   '--model', '--name', '-n', '--effort', '--agent', '--agents', '--settings', '--permission-mode', '--add-dir',
@@ -329,6 +332,7 @@ export function register(on: On<Held>): void {
 // on: ending a session is never guessed.
 export async function endIfBackground($: Held): Promise<void> {
   if (!isBackgroundSession(await $.env.get('CLAUDE_CODE_SESSION_KIND'), await $.env.get('CLAUDE_JOB_DIR'))) return
+  if ((await $.env.get('ORCHESTRATOR_AGENTS_SCREEN')) === '1') return
   if (await movedFromTerminal($)) {
     await takeHomeAgain($)
     await logLine($, 'background', BACKGROUND_KEPT)

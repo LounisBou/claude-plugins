@@ -302,7 +302,7 @@ FORMER_ROLE = re.compile(r"^(%s) : " % "|".join(READ_WORDS))
 def current_name(name):
     """`name` with a former-shape role written the current way; any other name as given."""
     return FORMER_ROLE.sub(r"\1: ", name, count=1) if name else name
-# What a session is not given, whatever its role: tools no session has ever called, each
+# What a session of a role is not given: tools no such session has ever called, each
 # one a schema the host sends on EVERY call (§65). Artifact is removed by name and never
 # through the host's `enableArtifact` setting, which also drops the « Scratchpad
 # directory » line every agent brief relies on.
@@ -6346,9 +6346,11 @@ def default_removed(role):
     """The tools a session of this role is not given unless its spawn keeps them. An agent
     (or a title of no role) loses the three an orchestrator alone calls and what an
     implementer never calls, an orchestrator the servers it never calls, and a coordinator or
-    an auditor those and the review tools."""
+    an auditor those and the review tools. A session of no role keeps `Workflow`
+    (`/implement:workflow`)."""
     if role not in ORCH_TOOLS_KEPT:
-        return LEAN_REMOVED + ORCH_TOOLS + AGENT_UNUSED
+        lean = LEAN_REMOVED if role else tuple(n for n in LEAN_REMOVED if n != "Workflow")
+        return lean + ORCH_TOOLS + AGENT_UNUSED
     return LEAN_REMOVED + (ORCH_UNUSED if role == ORCH else WATCHER_UNUSED)
 
 

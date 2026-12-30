@@ -1,8 +1,6 @@
 ---
 name: review
-description: Launch the review of this branch's pull request in another session, as the method requires
+description: Have this branch's pull request reviewed by a fresh agent that did not write it
 ---
 
-This plugin's hooks module answers this command itself. Reading this text means the module is
-not loaded here: tell the user to run the review from another session (lens readers, then
-`mcp__orchestrator__review`), in one line, and do nothing else.
+Launch one `implement:reviewer` agent on this branch's pull request ($ARGUMENTS when one is named). Its prompt is the repository and the pull request's number, nothing of what you think of the code. Correct what it kept, merge on green CI with no second review, then `git worktree remove` the coder's directory.

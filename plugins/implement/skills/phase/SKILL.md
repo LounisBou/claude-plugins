@@ -9,17 +9,16 @@ description: Use to run the plan's phases, continue a feature already branched a
 
 Runs every phase of the plan that is not done, in order, without pausing between
 them; given a number, that phase only, then stops and reports. Each sub-phase is
-written here, inline: failing tests first, the code, the project's own gate, one
-commit, then `implement:check <base>..HEAD --phase <N> --docs <path when given>` on its range. Read-only search subagents
-are welcome; the work itself is never handed to one.
+written: failing tests first, the code, the project's own gate, one
+commit, then `implement:check <base>..HEAD --phase <N> --docs <path when given>` on its range. A sub-phase whose
+files no other one touches may go to an `implement:coder` agent, several at once: you merge its
+branch here, then run the gate and the check yourself.
 
-**Preflight:** when this text opens on a `Preflight: passed` line, the check already
-ran before the text was loaded: skip it. Otherwise run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` as the first action. A non-zero
-exit stops the skill: print its output verbatim and do nothing else.
+**Preflight:** unless this text opens on a `Preflight: passed` line, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` first; a non-zero exit stops the skill: print its
+output verbatim and do nothing else.
 
-**Announce at start:** "I am using implement:phase to run the plan." Speak to the
-user in the user's language; write every artifact in English.
+Speak to the user in the user's language; write every artifact in English.
 
 ---
 
@@ -44,7 +43,6 @@ given) answers these values and the parsed state file in one call; a verdict oth
 the sha itself. Without the tool, the blocks below compute the same values.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -88,7 +86,6 @@ it is written before the work, so that a run taken up again checks a sub-phase i
 not begin.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -108,7 +105,6 @@ git rev-parse --short HEAD   # this sub-phase's base, into "$DOCS/IMPLEMENTATION
 4. **The commit.** Read the convention rather than impose one:
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 git log --format=%s -10
 ```
 
@@ -125,7 +121,6 @@ When the last sub-phase is green, close the phase: set its row to `done`, the
 milestone column giving up the last base it held for the last commit of the phase.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -182,24 +177,9 @@ question the plan does not answer.
 ## The Iron Rule
 
 ```
-NEVER dispatch a subagent to write code, tests or commits: the work is written here
 NEVER report an exit code that was not read, or skip the gate because the change looks small
 NEVER mark a phase done while its check is red or its gate is untested
 ```
 
-Read-only search subagents are the exception: they only read.
-
 This skill's own steps end at the branch; the self-review before the pull request, consent, ready
 and merge are `method:lifecycle`'s.
-
----
-
-## Red Flags
-
-| Thought | Reality |
-|---|---|
-| "The change is small, the gate can wait" | An unrun gate is a red gate you have not seen yet. Run it. |
-| "The test passes, no need to see it fail first" | A test never seen red proves the code, not the test. Write it failing. |
-| "This neighbouring file obviously needs the same fix" | Drift. The plan names the files; anything else is a decision to bring back. |
-| "The check is nearly green, the last row is cosmetic" | Rows are not weighted here. Repair it or report it, do not round it up. |
-| "I will summarise the phases at the end" | The report is per phase, written when the phase closes. Later means never. |

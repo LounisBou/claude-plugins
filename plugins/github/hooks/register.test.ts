@@ -1742,7 +1742,7 @@ test('a failed guard refuses, from the call alone, what it still refuses and let
 test('a review of a head this session pushed is refused; another kind, or another head, is not', () => {
   const head = 'a'.repeat(40)
   const pushed = new Set([head])
-  expect(String(selfReviewRefusal('review', head, pushed))).toContain('a review is made by another session')
+  expect(String(selfReviewRefusal('review', head, pushed))).toContain('a review is made by an agent or a session that did not write it')
   expect(selfReviewRefusal('review', 'b'.repeat(40), pushed)).toBe(null)
   expect(selfReviewRefusal('e2e', head, pushed)).toBe(null)
   expect(selfReviewRefusal('norms', head, pushed)).toBe(null)

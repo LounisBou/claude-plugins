@@ -12,13 +12,11 @@ verifications, each carrying the evidence that produced it, then one table and o
 verdict. It re-runs the project's gate itself rather than believing a report of it.
 It edits nothing: a defect is named here and repaired elsewhere.
 
-**Preflight:** when this text opens on a `Preflight: passed` line, the check already
-ran before the text was loaded: skip it. Otherwise run
-`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` as the first action. A non-zero
-exit stops the skill: print its output verbatim and do nothing else.
+**Preflight:** unless this text opens on a `Preflight: passed` line, run
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` first; a non-zero exit stops the skill: print its
+output verbatim and do nothing else.
 
-**Announce at start:** "I am using implement:check to verify this delivery against
-its plan." Speak to the user in the user's language; write every artifact in English.
+Speak to the user in the user's language; write every artifact in English.
 
 ---
 
@@ -60,7 +58,6 @@ given) answers these values in one call; a verdict other than `ok` is the stop i
 verification 2. Without the tool, the blocks below compute the same values.
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 BRANCH=$(git branch --show-current) || exit 1
 CODENAME=${BRANCH#*/}
 DOCS=${DOCS_OVERRIDE:-docs/features/$CODENAME}
@@ -90,7 +87,6 @@ prose disagrees with what follows it, or when the text ends on an unclosed fence
 ### 2. The git range says what is claimed
 
 ```bash
-# Each bash block is its own shell; derive rather than inherit.
 RANGE=${RANGE:-}
 [ -n "$RANGE" ] || { echo "give me a range: implement:check <base>..<head>"; exit 1; }
 git log --format='%h %s' "$RANGE"
@@ -186,6 +182,5 @@ not settle.
 | A gate command cannot run | a `FAIL` row naming the missing tool, and the run continues |
 | The design is absent | checks 6 and 7 are `FAIL` rows naming it, never silent passes |
 
-Each stop says its line once and waits for its answer, the orchestrator's in an
-orchestrated build (`ORCHESTRATOR_SPAWNED` set). This skill never repairs what it finds and
+Each stop says its line once (`method:lifecycle`), to the orchestrator when `ORCHESTRATOR_SPAWNED` is set. This skill never repairs what it finds and
 never asks whether it should continue.

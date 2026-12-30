@@ -40,7 +40,7 @@ check_status() {
 echo "== manifests =="
 MAN="$ROOT/.claude-plugin/plugin.json"
 check "plugin is named implement" "implement" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$MAN")"
-check "the dependencies are superpowers, the method and the orchestrator" "superpowers method orchestrator" \
+check "the dependencies are superpowers, the method and github" "superpowers method github" \
   "$(python3 -c 'import json,sys; print(" ".join(d.split("@")[0] if isinstance(d, str) else d["name"] for d in json.load(open(sys.argv[1]))["dependencies"]))' "$MAN")"
 check "both commands run the preflight" "2" "$(grep -l 'scripts/preflight.sh' "$ROOT"/commands/*.md | wc -l | tr -d ' ')"
 check "both commands check the dependency only" "2" "$(grep -l 'scripts/preflight.sh" --deps-only$' "$ROOT"/commands/*.md | wc -l | tr -d ' ')"
@@ -174,7 +174,7 @@ phantoms=$(for skill in feature phase check close prepare; do
   grep -oE '(superpowers|implement|method):[a-z-]+' "$ROOT/skills/$skill/SKILL.md" 2>/dev/null | sort -u | while read -r ref; do
     case "$ref" in
       (superpowers:*) [ -d "$SP_ROOT/skills/${ref#superpowers:}" ] || printf '%s:%s ' "$skill" "$ref" ;;
-      (implement:*)   [ -d "$ROOT/skills/${ref#implement:}" ] || [ -f "$ROOT/commands/${ref#implement:}.md" ] || printf '%s:%s ' "$skill" "$ref" ;;
+      (implement:*)   [ -d "$ROOT/skills/${ref#implement:}" ] || [ -f "$ROOT/commands/${ref#implement:}.md" ] || [ -f "$ROOT/agents/${ref#implement:}.md" ] || printf '%s:%s ' "$skill" "$ref" ;;
       (method:*)      [ -d "$ROOT/../method/skills/${ref#method:}" ] || printf '%s:%s ' "$skill" "$ref" ;;
     esac
   done
@@ -205,12 +205,12 @@ check "check never assigns RANGE from a positional argument" "" \
 echo "== phase =="
 PHASE_DOC="$ROOT/skills/phase/SKILL.md"
 
-# The three NEVER lines are the whole of what this skill refuses. Two of them
+# The two NEVER lines are the whole of what this skill refuses. One of them
 # would still read as a complete rule, which is why the count is the check and
 # not the presence of the fence. The rule itself lives in a fence, so the heading
 # tracking runs through $FENCE_TRACK: a "## " line shown inside that fence is
 # content the reader is given, not the start of the section after it.
-check "phase's iron rule holds three NEVER lines" "3" \
+check "phase's iron rule holds two NEVER lines" "2" \
   "$(awk "$FENCE_TRACK"'
      !f && /^## The Iron Rule$/ { in_rule = 1; next }
      !f && /^## / { in_rule = 0 }
@@ -336,7 +336,7 @@ check "the module leads a skill with the line the skills skip on" "1" \
   "$(grep -c "^export const PREFLIGHT_PASSED = 'Preflight: passed'$" "$ROOT/hooks/core.ts")"
 for skill in feature phase check close prepare; do
   check "$skill skips its preflight on the module's line" "1" \
-    "$(grep -c 'when this text opens on a `Preflight: passed` line' "$ROOT/skills/$skill/SKILL.md")"
+    "$(grep -c 'unless this text opens on a `Preflight: passed` line' "$ROOT/skills/$skill/SKILL.md")"
 done
 for skill in phase check close; do
   check "$skill names the state tool" "1" \

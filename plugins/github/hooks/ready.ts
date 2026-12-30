@@ -942,8 +942,8 @@ export function kindRefusal(kind: string, origin: string, owned: string): string
     return 'github: ' + kind + ' records are written by ' + SCRIPTED.tool + ' alone, from the run of the project\'s command: '
       + (origin === 'engine' ? 'this tool' : origin) + ' writes ' + owned + ' only.'
   }
-  const producers = producersOf(kind)
-  const by = producers.length > 0 ? ' (' + producers.map((p) => p.plugin + ', ' + p.tool).join('; ') + ')' : ''
+  const producers = [...producersOf(kind).map((p) => p.plugin + ', ' + p.tool), ...(kind === ACCEPTANCE.kind ? ['a fresh implement:reviewer agent, /implement:review'] : [])]
+  const by = producers.length > 0 ? ' (' + producers.join('; ') + ')' : ''
   return 'github: ' + kind + ' records are written by their producer' + by + ': '
     + (origin === 'engine' ? 'this tool' : origin) + ' writes ' + owned + ' only.'
 }
@@ -958,6 +958,11 @@ export function acceptanceOriginRefusal(origin: string): string {
 export function passOverFailRefusal(head: string): string {
   return 'github: the latest review at ' + head7(head) + ' failed: a pass does not override it. Set its points aside with'
     + ' their reasons ({"verdict": "' + ACCEPTANCE.result + '", "set_asides": [...]}), or fix them and review the new head.'
+}
+
+/** The same refusal to a reviewer agent, which sets no point aside. */
+export function reviewedOnceRefusal(head: string): string {
+  return 'github: the latest review at ' + head7(head) + ' failed: no second agent passes it at the same head. Correct what it found, and push.'
 }
 
 // A plugin's name as a producer slug.

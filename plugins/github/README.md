@@ -241,7 +241,8 @@ records are small JSON files under
 `${CLAUDE_CONFIG_DIR:-~/.claude}/pr-records/<owner>/<name>/<head>/` (`PR_RECORDS_DIR`, when set, is that
 directory itself: a trial host's, with `GH_TOKEN` set to a non-credential), written by the producers
 core's `pr-record.ts` declares; a review record written by the session that pushed the head is
-refused (the pushed heads are kept on disk, `pushed-heads/`); an E2E pass or fail is computed from a
+refused (the pushed heads are kept on disk, `pushed-heads/`), unless the host says the caller is an
+`implement:reviewer` agent, which did not push it itself; an E2E pass or fail is computed from a
 run observed in the session's Bash calls (`ran`): the E2E command alone, one foreground line (a leading
 `cd <checkout> &&`, its env as leading `NAME=value`, no pipe, no `; echo`, no `&&` chain); a refusal names in one word
 why the closest run did not match (`pipe`, `chain`, `background`, `text`, `directory`, `moved`). With none, or a `ran` not seen,

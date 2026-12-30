@@ -5333,6 +5333,51 @@ test('the record refusal self-review carries the repository and the pull request
   expect(subjects(seen)).toEqual([['refusal', 'github.record.self-review', 'acme/thing', 12]])
 })
 
+// The host says which agent calls and of what type: the review of a fresh reviewer counts in the session that pushed the head.
+const AGENTS = [{ id: 'a-coder', type: 'implement:coder' }, { id: 'a-reviewer', type: 'implement:reviewer' }, { id: 'a-other', type: 'general-purpose' }]
+
+async function pushedBy($: Engine, on: Parameters<typeof world>[1], agentId?: string, records: World['records'] = {}) {
+  // An event of the host that core does not type.
+  ;(on as unknown as (event: string, hook: () => unknown) => void)('agent.list', () => ({ value: AGENTS }))
+  const tree: NonNullable<World['tree']> = {}
+  const seen = await world($, on, { git: { ...SESSION_ORIGIN, ...CLEAN }, tree, records })
+  await $.tool.call({ ...bash('git push origin feat-a'), ...(agentId === undefined ? {} : { agentId }) })
+  const kept = '/cfg/pushed-heads/' + HEAD
+  tree[kept] = { kind: 'file', mtimeMs: 1, text: String(seen.writes.find((one) => one.path === kept)?.text) }
+  return seen
+}
+const agentReview = ($: Engine, agentId: string, over: Record<string, unknown> = {}) =>
+  $.tool.call({ tool: 'mcp__github__record', pr: 12, kind: 'review', result: 'pass', detail: 'nothing kept', agentId, ...NAMED, ...over })
+
+for (const pusher of [undefined, 'a-coder']) {
+  test('a reviewer agent records the review of a head pushed by ' + (pusher ?? 'its session'), async ($, on) => {
+    const seen = await pushedBy($, on, pusher)
+    const out = await agentReview($, 'a-reviewer')
+    expect(out.deny).toBeUndefined()
+    const written = seen.runs.map((run) => run.argv.join(' ')).filter((line) => line.includes('/engine/record.py'))
+    expect(written.length > 0 && written.every((line) => line.includes('--kind review --result pass --producer implement '))).toBe(true)
+  })
+}
+
+for (const failer of ['another session', 'an agent of its own session'] as const) {
+  test('no reviewer agent passes a head whose review ' + failer + ' failed; it may fail it again', async ($, on) => {
+    const session = failer === 'another session' ? 'elsewhere' : 'guard-session-' + (sessions + 1)
+    const failed = Object.fromEntries([record('review', 'fail', '2026-11-01T11:00:00Z', { producer: 'implement', session })])
+    const seen = await pushedBy($, on, undefined, failed)
+    expect(String((await agentReview($, 'a-reviewer')).deny)).toContain('no second agent passes it at the same head')
+    expect(recordRun(seen)).toBeUndefined()
+    expect((await agentReview($, 'a-reviewer', { result: 'fail' })).deny).toBeUndefined()
+  })
+}
+
+test('a reviewer agent that pushed the head itself, or an agent of another type, records no review', async ($, on) => {
+  await pushedBy($, on, 'a-reviewer')
+  expect(String((await agentReview($, 'a-reviewer')).deny)).toContain('that did not write it')
+  expect(String((await agentReview($, 'a-other')).deny)).toContain('review records are written by their producer')
+  expect(String((await agentReview($, 'a-other')).deny)).toContain('/implement:review')
+  expect(String((await agentReview($, 'a-coder')).deny)).toContain('review records are written by their producer')
+})
+
 test('a record refused before its repository is checked carries the one the call names, ahead of the origin of its dir', async ($, on) => {
   const seen = await world($, on, { git: SESSION_ORIGIN, gitIn: { [REVIEW_DIR]: REVIEW_ORIGIN }, tree: CHECKOUTS })
   await $.tool.call(planCall({ e2e: 'none: docs only' }, { repo: 'Acme/Named', dir: REVIEW_DIR }))
