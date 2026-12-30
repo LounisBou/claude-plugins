@@ -942,8 +942,8 @@ export function kindRefusal(kind: string, origin: string, owned: string): string
     return 'github: ' + kind + ' records are written by ' + SCRIPTED.tool + ' alone, from the run of the project\'s command: '
       + (origin === 'engine' ? 'this tool' : origin) + ' writes ' + owned + ' only.'
   }
-  const producers = producersOf(kind)
-  const by = producers.length > 0 ? ' (' + producers.map((p) => p.plugin + ', ' + p.tool).join('; ') + ')' : ''
+  const producers = [...producersOf(kind).map((p) => p.plugin + ', ' + p.tool), ...(kind === ACCEPTANCE.kind ? ['a fresh implement:reviewer agent, /implement:review'] : [])]
+  const by = producers.length > 0 ? ' (' + producers.join('; ') + ')' : ''
   return 'github: ' + kind + ' records are written by their producer' + by + ': '
     + (origin === 'engine' ? 'this tool' : origin) + ' writes ' + owned + ' only.'
 }

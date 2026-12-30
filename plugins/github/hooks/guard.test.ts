@@ -5374,6 +5374,7 @@ test('a reviewer agent that pushed the head itself, or an agent of another type,
   await pushedBy($, on, 'a-reviewer')
   expect(String((await agentReview($, 'a-reviewer')).deny)).toContain('that did not write it')
   expect(String((await agentReview($, 'a-other')).deny)).toContain('review records are written by their producer')
+  expect(String((await agentReview($, 'a-other')).deny)).toContain('/implement:review')
   expect(String((await agentReview($, 'a-coder')).deny)).toContain('review records are written by their producer')
 })
 

@@ -159,9 +159,11 @@ skip_as_root() {
 check_status() {
   local name="$1" expected="$2"
   shift 2
-  "$@" >/dev/null 2>&1
+  "$@" >"$WORK/status-said" 2>&1
   local code=$?
   check "$name" "exit $expected" "exit $code"
+  # What a fallen command said: an exit code alone names no cause.
+  [ "$code" = "$expected" ] || tail -25 "$WORK/status-said" | cut -c1-300 | sed 's/^/       | /'
 }
 
 # Read as presence, not as a count: a document may spell a literal on one line or on five,
