@@ -150,7 +150,8 @@ it. `/github:doctor` then confirms everything is ready.
 - **`ci-cost`** (a read of the tool, `{"days", "workflow", "sample"}`) — what a repository's CI costs,
   in figures with no threshold, the same on every repository: per workflow its runs by event and
   conclusion, their median and p90 duration, wall minutes, what was cancelled, runs per pull request
-  branch and runs past the first at one head (`same_head`: started again with no new commit); what a
+  branch and runs past the first at one head (`same_head`: started again with no new commit), the runs that tested nothing counted apart
+  (`stood_down`: skipped, or relying on an earlier run); what a
   green run of the heaviest workflow is billed, whole and by event; and the workflow files a label
   event starts, each file it could not read named. A span of more than 1 000 runs is read in halves,
   and `truncated` says when runs were left unread.
