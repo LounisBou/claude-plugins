@@ -98,6 +98,21 @@ def a_second_run_at_one_head_is_counted_with_its_minutes():
 
 
 @case
+def a_run_that_tested_nothing_hides_neither_the_suite_nor_a_repeat():
+    # One suite at s1, then a label's run that relied on it and a draft's skipped one; at s2, the suite twice.
+    runs = [run(1, "pull_request", "a", "s1", "success", 12, age=7000), run(2, "pull_request", "a", "s1", "success", 0.3, age=6000),
+            run(3, "pull_request", "a", "s2", "skipped", 0, age=5000), run(4, "pull_request", "a", "s2", "success", 10, age=4000),
+            run(5, "pull_request", "a", "s2", "failure", 0.5, age=3000)]
+    ci = cicost.workflow_figures("CI", runs)
+    same(ci["stood_down"], {"runs": 2, "min": 0.3})
+    same(ci["finished"], {"runs": 3, "median_min": 10.0, "p90_min": 12.0})
+    # A quick failure is a run that said something.
+    same(ci["same_head"], {"runs": 1, "min": 0.5})
+    # A workflow whose runs are all short stands none down.
+    same(cicost.workflow_figures("CI", [run(i, "push", "main", "s%d" % i, "success", 0.4) for i in range(3)])["stood_down"], {"runs": 0, "min": 0})
+
+
+@case
 def a_job_is_billed_its_minutes_rounded_up():
     same(cicost.job_figures(JOBS[1])[:3], (3, 2, 1))
     same(cicost.job_figures(JOBS[5])[:3], (12, 2, 0))

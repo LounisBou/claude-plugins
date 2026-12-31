@@ -141,17 +141,28 @@ def _count(values):
     return counted
 
 
+def stood_down(runs):
+    """The runs of one workflow that tested nothing: skipped whole, or green in under a tenth of what the long ones take
+    (nine finished runs of ten last less). A workflow that relies on an earlier run at the same head or tree, or that a draft
+    holds back, ends so; counted as runs of the suite they hide what the suite takes and what is run twice."""
+    finished = [_minutes(run) for run in runs if run.get("status") == "completed" and run.get("conclusion") in ("success", "failure")]
+    floor = _p90(finished) / 10 if finished else 0
+    return [run for run in runs if run.get("conclusion") == "skipped" or run.get("conclusion") == "success" and _minutes(run) < floor]
+
+
 def workflow_figures(name, runs):
     """One workflow's figures over its runs."""
+    down = stood_down(runs)
+    idle = {id(run) for run in down}
     done = [run for run in runs if run.get("status") == "completed"]
-    finished = [_minutes(run) for run in done if run.get("conclusion") in ("success", "failure")]
+    finished = [_minutes(run) for run in done if run.get("conclusion") in ("success", "failure") and id(run) not in idle]
     cancelled = [_minutes(run) for run in done if run.get("conclusion") == "cancelled"]
     measured = [run for run in done if run.get("conclusion") in ("success", "failure", "cancelled")]
     pulls = [run for run in runs if run.get("event") in _PR_EVENTS]
     per_branch = sorted(_count(run.get("head_branch") for run in pulls).values())
     # Runs past the first at one head: started again with no new commit (a label, a reopening, leaving draft, a re-run request).
     heads = {}
-    for run in sorted(pulls, key=lambda run: str(run.get("created_at"))):
+    for run in sorted((run for run in pulls if id(run) not in idle), key=lambda run: str(run.get("created_at"))):
         heads.setdefault(run.get("head_sha"), []).append(run)
     again = [run for same in heads.values() for run in same[1:]]
     return {
@@ -165,6 +176,7 @@ def workflow_figures(name, runs):
             "median_min": _median(finished),
             "p90_min": _round(_p90(finished)) if finished else None,
         },
+        "stood_down": {"runs": len(down), "min": _round(sum(_minutes(run) for run in down))},
         "wall_min": _round(sum(_minutes(run) for run in measured)),
         "cancelled": {"runs": len(cancelled), "min": _round(sum(cancelled))},
         "pr_branches": {
@@ -241,7 +253,9 @@ def sample_figures(name, sampled):
 
 def _sample(owner, name, heaviest, runs, size):
     """The last green runs of the heaviest workflow (its figures) with their jobs, read until the call's time runs short."""
-    green = [run for run in runs if _key(run) == (heaviest["path"] or heaviest["name"]) and run.get("conclusion") == "success"]
+    own = [run for run in runs if _key(run) == (heaviest["path"] or heaviest["name"])]
+    idle = {id(run) for run in stood_down(own)}
+    green = [run for run in own if run.get("conclusion") == "success" and id(run) not in idle]
     green.sort(key=lambda run: str(run.get("created_at")), reverse=True)
     sampled = []
     for run in green[:size]:

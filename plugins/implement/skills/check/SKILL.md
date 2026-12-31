@@ -9,7 +9,7 @@ description: Use to check a delivery, verify a phase, or check a commit range ag
 
 Verifies one delivery against the plan and the design on a commit range: seven
 verifications, each carrying the evidence that produced it, then one table and one
-verdict. It re-runs the project's gate itself rather than believing a report of it.
+verdict. It believes no report of a test run.
 It edits nothing: a defect is named here and repaired elsewhere.
 
 **Preflight:** unless this text opens on a `Preflight: passed` line, run
@@ -73,8 +73,7 @@ stop on the line the block prints.
 
 ## The seven verifications
 
-Run the seven in this order: a delivery is read before it is compared, compared
-before the gate is re-run, and the design is the last word. Each produces one row
+Run the seven in this order. Each produces one row
 of the report, with the command or the quotation that is its evidence.
 
 ### 1. The delivery is not truncated
@@ -109,11 +108,11 @@ no commit, or on a test the plan requires and the diff does not add. A sub-phase
 the file this delivery does not claim has not been delivered yet, and is not a row
 here.
 
-### 4. The gate, re-run here
+### 4. The gate
 
-The commands are the ones the repository names: read `CLAUDE.md`, else
-`CONTRIBUTING.md`, else run the tests covering the files the diff touches. Run each
-one synchronously and read its exit code; state the command and the code side by
+The tests covering the files the diff touches, the repository's type check and linter; the whole
+suite is CI's. A command this session ran since the last change of the files it reads, its exit code
+read, is quoted, not run again. Run each other one synchronously; state the command and the code side by
 side. **FAIL** on any non-zero code. A command that cannot run at all — a missing
 tool, a missing dependency — is its own `FAIL` row naming what is missing, never a
 guess and never a skip.
