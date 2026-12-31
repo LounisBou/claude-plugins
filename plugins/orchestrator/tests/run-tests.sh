@@ -287,6 +287,24 @@ app=App([W([T("1",S("S-LIVE","/dev/ttys801")), T("2",S("S-AGENT","/dev/ttys802")
 printf '/dev/ttys901 5100 a-host --name outer\n/dev/ttys901 5101 a-host --nested\n' > "$WORK/ps-two.txt"
 field() { printf '%s\n' "$1" | sed -n "s/^$2://p"; }
 
+# The launcher's module, for one statement, and the host's prompt box, empty then typed in: read by two parts.
+ipy() { "$py" -c "
+import sys
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as ia
+$1
+"; }
+PRULE="$(printf '\033[38;5;244m')$(printf '─%.0s' $(seq 1 40))$(printf '\033[39m')"
+PEMPTY="$PRULE Orch: x
+$(printf '\033[39m❯\302\240\033[2mTry "write a test"\033[0m')
+$PRULE
+  x │ Opus"
+PTYPED="$PRULE Orch: x
+$(printf '\033[39m❯\302\240')je réponds
+  sur deux lignes
+$PRULE
+  x │ Opus"
+
 # The suite runs in four parts that CI runs in parallel. SUITE_SHARD=<1-4> runs the
 # sections of that part and nothing else; unset, the whole suite runs. Each section sits in exactly one
 # part, between its `if shard_has` and its `fi`. What a section of a later part reads from an earlier
@@ -6712,7 +6730,7 @@ check "an entry another session wrote is not the caller's to move" "False" "$(ow
 
 fi
 
-if shard_has 3; then
+if shard_has 4; then
 echo "== iterm-agents: iTerm2 answers, or it is said why (§46) =="
 # Every reading here is about the fault that made the launcher unkillable: the app stopped
 # dispatching AppleEvents, the library asked it for a cookie through an UNBOUNDED
@@ -6727,13 +6745,6 @@ printf '#!/bin/bash\ncat >/dev/null\necho 3.7.0\n' > "$IBIN/osascript-live"
 # One that fails the way a missing app does.
 printf '#!/bin/bash\ncat >/dev/null\necho "execution error: iTerm2 got an error" >&2\nexit 1\n' > "$IBIN/osascript-broken"
 chmod +x "$IBIN"/osascript-*
-
-ipy() { "$py" -c "
-import sys
-sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
-import iterm_agent as ia
-$1
-"; }
 
 check "a bounded osascript that never answers is killed and reported as a timeout" "timeout" \
   "$(ORCHESTRATOR_OSASCRIPT="$IBIN/osascript-deaf" ORCHESTRATOR_PROBE_TIMEOUT=2 \
@@ -7647,16 +7658,6 @@ echo "== iterm-agents: a close never destroys what the operator typed and has no
 # text was lost. A close reads the host's prompt box first (faint cells left out: the host draws
 # its placeholder and its suggestions faint), waits for what he typed to be sent or cleared, and
 # past its bound refuses, the tab kept and his text on the refusal's line.
-PRULE="$(printf '\033[38;5;244m')$(printf '─%.0s' $(seq 1 40))$(printf '\033[39m')"
-PEMPTY="$PRULE Orch: x
-$(printf '\033[39m❯\302\240\033[2mTry "write a test"\033[0m')
-$PRULE
-  x │ Opus"
-PTYPED="$PRULE Orch: x
-$(printf '\033[39m❯\302\240')je réponds
-  sur deux lignes
-$PRULE
-  x │ Opus"
 check "the prompt box: a faint placeholder is nothing typed, the operator's lines are his text, no box is never an empty one" \
   "||je réponds⏎sur deux lignes|None|" \
   "$(PE="$PEMPTY" PT="$PTYPED" ipy "
