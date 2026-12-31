@@ -7,9 +7,8 @@ description: Use to close a feature, finish a branch, or cut the release commit 
 
 ## Overview
 
-Closes one feature on its branch: the project's full gate, the version bump the
-feature declared, a summary of everything the branch carries, and the removal of the
-local working notes. It refuses while a phase is not done or the tree is not clean.
+Closes one feature on its branch: the version bump the feature declared, the whole suite where no
+CI runs it, a summary of everything the branch carries, and the removal of the local working notes. It refuses while a phase is not done or the tree is not clean.
 What comes after the branch follows `method:lifecycle`.
 
 **Preflight:** unless this text opens on a `Preflight: passed` line, run
@@ -74,21 +73,7 @@ responsibility. Step 4 derives `MODE` again, in its own shell.
 
 ---
 
-## Step 1 — The full gate
-
-The whole project, not the files of one phase. The commands are the ones the
-repository names, in this order of discovery: the check and test commands of its
-`CLAUDE.md`, else those of its `CONTRIBUTING.md`, else its test suite as its own
-documentation describes it. Run each one synchronously, in the call that waits for
-it, and state it with its exit code.
-
-A non-zero code stops here: name the command, its exit code and the first lines of
-its output, and repair nothing. A feature is not closed over a red gate, and a gate
-whose exit code was not read was not run.
-
----
-
-## Step 2 — The version
+## Step 1 — The version
 
 Only when the bump type read above is not `none`. Detect the version file in this
 order, and take the first one that exists:
@@ -108,14 +93,7 @@ the second and resets the third, `patch` raises the third. Write it back in plac
 `python3` for a JSON field or a TOML field, so the rest of the file is untouched;
 `printf` for a plain `VERSION` file.
 
-Run the full gate of Step 1 again, every command with its exit code. A non-zero
-code stops here with the status `question` and one line:
-`version written in <file>, gate red: <the first failing line>` — a repository that
-mirrors its version elsewhere (a marketplace entry, a suite literal) says so through
-its own gate, and aligning those places is the repository's decision, not this
-skill's guess.
-
-Then one commit, with no trailer, carrying the version file alone — and, in
+Run Step 2, then one commit, with no trailer, carrying the version file alone — and, in
 `committed` mode, the feature's artifacts with it. Its subject takes the shape of
 the repository's last release commit:
 
@@ -128,6 +106,19 @@ git log --format=%s -E --grep='^([a-z]+(\([^)]*\))?: )?[Rr]elease' -3
 
 A bump other than `none` with none of the five files present stops the skill: name the
 five looked for, and wait. Guessing is how a version lands in a file nothing reads.
+
+---
+
+## Step 2 — The whole suite, once
+
+Where the repository's workflows (`.github/workflows`) test its pull requests, CI runs it on this
+branch's: run nothing here. Elsewhere run it here, once, after the version is written: the check and
+test commands of its `CLAUDE.md`, else those of its `CONTRIBUTING.md`, else its suite as its
+documentation describes it, each run synchronously and stated with its exit code.
+
+A non-zero code stops here: name the command, its exit code and the first lines of its output,
+and repair nothing. After a version write, the status is `question`: a repository may mirror its
+version elsewhere, and aligning those places is its decision.
 
 ---
 
@@ -144,7 +135,7 @@ git diff --stat "$BASE"..HEAD
 ```
 
 The summary states, in the user's language: the branch, every commit since the base,
-the version if written, each gate command with its exit code. It ends on one sentence,
+the version if written, each gate command with its exit code or « CI ». It ends on one sentence,
 said once: the steps end at the branch; ready and merge follow the method's gate.
 
 ---
@@ -197,9 +188,7 @@ action that no instruction calls for.
 branch:    <type>/<codename>, base <sha>
 commits:   <short sha> <subject>   (every commit since the base)
 files:     the version file if one was written
-gate:      <command> exit <code>   (one line per command: both runs when a
-           version was written — the full gate of Step 1, then the same gate
-           again — otherwise the one gate of Step 1)
+gate:      <command> exit <code>   (one line per command), or « CI, on the pull request »
 checks:    every phase row done, tree clean before and after
 deviations: what departs from the plan or the bump type the feature declared
 open questions: what the branch leaves open

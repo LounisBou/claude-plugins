@@ -22,7 +22,7 @@ each step, the same, smaller.
 
 | phase | title | status | milestone |
 |---|---|---|---|
-| 01 | <title> | doing | <commit the current step started from> |
+| 01 | <title> | doing | <commit the phase started from> |
 ```
 
 Status: `todo`, `doing` or `done`. Core parses it: keep this shape.

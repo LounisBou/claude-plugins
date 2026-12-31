@@ -37,11 +37,11 @@ below.
 
 - **`/implement:feature`** — start a feature: brainstorm, confirm the codename,
   title, branch type and bump type once, create the branch, write the plan.
-- **`/implement:phase`** — run the plan's phases, gated and checked, one sub-phase
-  at a time, without pausing unless a phase number is given.
+- **`/implement:phase`** — run the plan's phases, one sub-phase at a time, without pausing unless a phase
+  number is given. Each sub-phase runs the tests of what it touched, each phase is checked once.
 - **`/implement:check`** — verify a delivery against the plan and the design, on
   any commit range.
-- **`/implement:close`** — the full project gate, the version bump, the final
+- **`/implement:close`** — the version bump, the whole suite where no CI runs it, the final
   summary; its steps end at the branch: a push and a draft pull request need no
   consent, and ready and merge follow the method's gate (the `method` plugin).
 - **`/implement:prepare`** — plan a future feature onto `ROADMAP.md` without
@@ -52,7 +52,7 @@ below.
 Claude Code runs the agents: they report to the session that launched them, which waits for nothing.
 
 - **`implement:coder`** (Sonnet) writes one bounded change in a worktree of its own and leaves it in a
-  draft pull request.
+  draft pull request, or on the branch its brief names: several coders then cost one CI, not one each.
 - **`implement:reviewer`** (Opus) reads a pull request it did not write and records its pass or fail
   through `mcp__github__record`. github takes the record when the host says the caller is this agent
   and it did not push the head itself.
@@ -122,8 +122,8 @@ then one row per phase:
 ```
 
 Status is `todo`, `doing` or `done`. While a row is `doing` the milestone column
-holds the sha the current sub-phase started from, rewritten before each one; once
-the row is `done` it holds the phase's last commit; a `todo` row leaves it empty.
+holds the sha the phase started from; once the row is `done` it holds the phase's last
+commit; a `todo` row leaves it empty.
 `/implement:phase` resumes at the first row that is not done and refuses to run
 without this file; `/implement:close` refuses while a row is not done.
 `/implement:prepare` appends `- <codename> — <title> (<bump>)` to `ROADMAP.md` and
