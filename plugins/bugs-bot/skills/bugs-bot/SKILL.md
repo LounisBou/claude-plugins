@@ -11,9 +11,9 @@ description: Use when a project's bug reports must be read — text and screensh
 
 Testers of a project post bug reports and questions in the project's group (Telegram or Slack). One bot serves every project, each in its own group; the bot is an administrator of each. The `bugs-bot` command line (Python 3, standard library only) turns those messages into reports on disk, which any session can read.
 
-A project is set up by `/bugs-bot:init` in its repository: it writes the **project file** `.bugs-bot.json` there (never versioned: it is kept out of git through `.git/info/exclude`) — the project id, the group, the agent's title, the deployment URL and an optional deploy check, the docs the agent answers from, the language, the context gate (`gate_tokens`) and the follow-up delay (`follow_up_hours`, default 24) — and registers the group in `~/.bugs-bot/projects.json`.
+A project is set up by `/bugs-bot:init` in its repository: it writes the **project file** `.bugs-bot.json` there (never versioned: it is kept out of git through `.git/info/exclude`) — the project id, the group, the agent's title, the deployment URL and an optional deploy check, the docs the agent answers from, the language and the follow-up delay (`follow_up_hours`, default 24) — and registers the group in `~/.bugs-bot/projects.json`.
 
-Data: `~/.bugs-bot/<project>/` — `people/<author_id>.json` (one card per person: name, language, dated notes), `state.json`, `handover.md` (an unread handover note) and `inbox/<report-id>/` with `report.json` and the images `1.jpg`, `2.jpg`… A report id is `<YYYYMMDD-HHMMSS>-<message_id>` (UTC); a media group is one report.
+Data: `~/.bugs-bot/<project>/` — `people/<author_id>.json` (one card per person: name, language, dated notes), `state.json` and `inbox/<report-id>/` with `report.json` and the images `1.jpg`, `2.jpg`… A report id is `<YYYYMMDD-HHMMSS>-<message_id>` (UTC); a media group is one report.
 
 Tags: one bot reaction on each report's first message, each replacing the last — 👀 `seen` → 👨‍💻 `taken` → 👌 `fixed`. `done` closes a report without a fix and changes no reaction. A refused reaction is recorded in `report.json` (`reaction.error`) and retried at the next `pull`.
 
@@ -42,7 +42,7 @@ Run as the plain `bugs-bot <command>` (the fixed launcher `/bugs-bot:install` in
 | `deployed <commit>` | Runs the project's deploy check (split into words, run without a shell, a check that needs one names it: `sh -c '…'`) in its repository, the commit in `BUGS_BOT_COMMIT`: `deployed=yes` (exit 0), `deployed=no` (exit 1), or, with no deploy check, `deployed=unknown: the launcher's word decides` (exit 2). The commit must be a hexadecimal hash. |
 | `install`, `init`, `remove`, `doctor`, `token` | Set the machine up once, set a project up, unregister it (its data and file are kept), check the machine, set a platform's token: see `/bugs-bot:install`, `/bugs-bot:init`, `/bugs-bot:remove`, `/bugs-bot:doctor`. |
 
-The agent's own commands — `wait`, `triage <id> bug|question`, `pending`, `overdue`, `escalated <id>`, `gate [--set N] [--measure]`, `handover write|read`, `agent-prompt --launcher` — are described in `agent/AGENT.md` and below. `wait` prints `edited <id>` while a person's edit of a message of report `<id>` has not been shown: the agent runs `show <id>` and takes the new text as what the person says now.
+The agent's own commands — `wait`, `triage <id> bug|question`, `pending`, `overdue`, `escalated <id>`, `agent-prompt --launcher` — are described in `agent/AGENT.md` and below. `wait` prints `edited <id>` while a person's edit of a message of report `<id>` has not been shown: the agent runs `show <id>` and takes the new text as what the person says now.
 
 ## `/bugs-bot:start` — the project's agent session
 
@@ -59,10 +59,6 @@ Run by any session in the project's repository, which becomes the agent's **laun
 - A message « <agent title> — sans réponse <id> : … » says a person did not answer what the agent asked, even after its one reminder: yours to decide what next.
 - After a restart the agent asks nothing: only the reports never relayed reach you, each as a new bug or question in the usual shape.
 - To end it: send it « stop », then `$SCRIPT list` and `$SCRIPT close --tty <tty> --expect-title "<agent title>"`.
-
-### Succession
-
-The agent hands over by itself to a fresh agent of the same title at its context **gate** (`gate_tokens`, 300,000 by default, at most 80 % of the window; `gate --set N` changes it, the operator's to rule). You hear nothing of a succession: keep addressing the agent by that title.
 
 ## Talking to a reporter — ask, fix, verify
 

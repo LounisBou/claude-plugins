@@ -309,42 +309,6 @@ def test_a_repository_bound_to_a_slack_channel_is_refused(migrate, repo):
     assert migrate() == 1
 
 
-# --- the legacy gate -------------------------------------------------------------------------------
-
-
-def test_the_legacy_gate_is_printed_and_not_written(migrate, legacy, capsys):
-    (legacy / "settings.json").write_text(json.dumps({"context_gate_tokens": 200000}))
-
-    assert migrate() == 0
-
-    assert "200000" in capsys.readouterr().out
-    assert not any("200000" in p.read_text() for p in migrate.target.rglob("*") if p.is_file())
-
-
-def test_without_settings_the_default_gate_is_said(migrate, capsys):
-    assert migrate() == 0
-
-    assert "300000" in capsys.readouterr().out
-
-
-def test_a_settings_file_without_the_gate_says_the_default(migrate, legacy, capsys):
-    (legacy / "settings.json").write_text("{}")
-
-    assert migrate() == 0
-
-    assert "300000" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("content", ["not json", "[]", '{"context_gate_tokens": "big"}', '{"context_gate_tokens": true}'])
-def test_a_settings_file_that_cannot_be_read_is_refused_and_nothing_moves(migrate, legacy, content):
-    (legacy / "settings.json").write_text(content)
-
-    assert migrate() == 1
-
-    assert (legacy / "inbox").is_dir()
-    assert not migrate.target.exists()
-
-
 # --- preconditions and failures half-way -----------------------------------------------------------
 
 

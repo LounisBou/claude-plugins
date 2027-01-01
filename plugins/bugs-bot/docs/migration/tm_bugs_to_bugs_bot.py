@@ -9,8 +9,7 @@ is ``<bugs-home>/<project>/{inbox/, people/, state.json}`` plus the machine-wide
 Every source is read and every target checked before the first write, so a refused run changes
 nothing. The directories are written first, the offset and the token last: a failure half-way leaves
 no machine-wide file, and the run says which paths exist and must be dealt with before a re-run. The
-token value is never printed, and ``.env`` is created with mode 0600 from the start. The legacy
-context gate (``settings.json``) is printed, never written: ``init --gate-tokens`` carries it.
+token value is never printed, and ``.env`` is created with mode 0600 from the start.
 
 Standard library only; it does not import the plugin, so it runs from any checkout.
 """
@@ -27,9 +26,6 @@ from pathlib import Path
 
 PROJECT_ID = re.compile(r"[a-z0-9-]+")
 PROJECT_FILE = ".bugs-bot.json"
-SETTINGS_FILE = "settings.json"
-GATE_KEY = "context_gate_tokens"
-DEFAULT_GATE_TOKENS = 300_000  # bugs_bot.project.DEFAULT_GATE_TOKENS: this script does not import the plugin
 TOKEN_KEY = "TELEGRAM_BOT_TOKEN"
 MOVED_DIRS = ("inbox", "people")
 
@@ -87,23 +83,6 @@ def read_token_line(env_file: Path) -> str:
         if sep and key.strip() == TOKEN_KEY and value.strip().strip("'\""):
             return line
     raise Refused(f"{TOKEN_KEY} not found in {env_file}")
-
-
-def read_gate(legacy: Path) -> int | None:
-    """Return the legacy context gate from ``settings.json``, or ``None`` when there is none to carry.
-
-    Raises:
-        Refused: If the file exists but is unreadable, not an object, or the value is not a natural number.
-    """
-    path = legacy / SETTINGS_FILE
-    if not path.exists():
-        return None
-    gate = read_json_object(path, "legacy settings").get(GATE_KEY)
-    if gate is None:
-        return None
-    if isinstance(gate, bool) or not isinstance(gate, int) or gate < 1:
-        raise Refused(f"{path}: {GATE_KEY} is not a positive integer: {gate!r}")
-    return gate
 
 
 def _unreadable(error: OSError) -> None:
@@ -190,7 +169,6 @@ def migrate(legacy: Path, bugs_home: Path, project: str, repo: Path, env_file: P
         raise Refused(f"project must match [a-z0-9-]+, got {project!r}")
     state = read_json_object(legacy / "state.json", "legacy state")
     offset = check_offset(state)
-    gate = read_gate(legacy)
     token_line = read_token_line(env_file)
     check_repo(repo, project, state.get("chat_id"))
 
@@ -224,10 +202,6 @@ def migrate(legacy: Path, bugs_home: Path, project: str, repo: Path, env_file: P
     done.append(f"offset {offset} -> {bugs_home / 'state.json'}")
     write_text_private(bugs_home / ".env", token_line + "\n")
     done.append(f"token line -> {bugs_home / '.env'} (mode 0600)")
-    if gate is None:
-        done.append(f"legacy gate: none set, the default is {DEFAULT_GATE_TOKENS} tokens (nothing to carry)")
-    else:
-        done.append(f"legacy gate: {gate} tokens, not written: pass --gate-tokens {gate} to init")
 
 
 def main(argv: list[str] | None = None) -> int:

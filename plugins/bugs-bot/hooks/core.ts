@@ -126,8 +126,8 @@ export const TOOL = 'mcp__bugs-bot__bugs'
 export const TOOL_COMMANDS = [
   'list', 'show', 'reply', 'edit', 'delete', 'fixed', 'taken', 'done', 'triage',
   'pending', 'overdue', 'escalated', 'unask', 'post', 'backfill-authors',
-  'person', 'person-note', 'person-lang', 'agent-prompt', 'gate', 'deployed',
-  'handover', 'plugin-path',
+  'person', 'person-note', 'person-lang', 'agent-prompt', 'deployed',
+  'plugin-path',
 ]
 
 // The commands that only read the project's data. Any other one writes, to the
@@ -160,17 +160,6 @@ export function argsOf(raw: unknown): string[] | null {
   if (raw === undefined || raw === null) return []
   if (!Array.isArray(raw)) return null
   return raw.every(a => typeof a === 'string') ? (raw as string[]) : null
-}
-
-/*
- * `gate --measure` measured in-process: the session's own figures replace the
- * orchestrator's measure file, passed as `--tokens` and `--window`. Without
- * a figure (no answer yet) the arguments are kept, and the CLI reads the file.
- */
-export function measuredGateArgs(args: readonly string[], tokens: number | undefined, window: number | undefined): string[] | null {
-  if (!args.includes('--measure')) return null
-  if (!Number.isInteger(tokens) || !Number.isInteger(window) || (window as number) <= 0) return null
-  return [...args.filter(a => a !== '--measure'), '--tokens', String(tokens), '--window', String(window)]
 }
 
 export function toolText(stdout: string, stderr: string, exitCode: number): string {

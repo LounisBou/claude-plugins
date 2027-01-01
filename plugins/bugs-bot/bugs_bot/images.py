@@ -2,7 +2,7 @@
 
 The agent posts screenshots its launcher hands it (``reply … --image <path>``, ``post … --image``). Every
 image is checked first — all of them, before the first byte goes out — and each one sent is copied
-beside the report (``sent/<reply n>-<k>.<ext>``), so ``show`` and the handover note know what the
+beside the report (``sent/<reply n>-<k>.<ext>``), so ``show`` tells what the
 person saw.
 """
 

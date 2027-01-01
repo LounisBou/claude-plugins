@@ -310,7 +310,6 @@ def test_orchestrator_at_or_past_the_floor_passes(machine_env, tmp_path, version
 
 
 def test_orchestrator_below_the_floor_fails_naming_both_versions(machine_env, tmp_path):
-    """The measure file 0.2.0 reads exists from orchestrator 0.49 on: an older active install fails every gate."""
     claude = tmp_path / "claude"
     install_orchestrator(claude, "0.48.0-75b78a0ea1b2")
     # A newer version left in the cache is not the active one: the host's record decides.

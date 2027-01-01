@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 PROJECT_FILE = ".bugs-bot.json"
 # A project id names a directory under the bugs home: nothing that could leave it.
 PROJECT_ID = re.compile(r"[a-z0-9-]+")
-DEFAULT_GATE_TOKENS = 300_000
 DEFAULT_FOLLOW_UP_HOURS = 24
 DEFAULT_LANGUAGE = "fr"
 DEFAULT_CHANNEL = "telegram"
@@ -44,7 +43,6 @@ class Project:
     deploy_check: str | None = None
     docs: tuple[str, ...] = ()
     language: str = DEFAULT_LANGUAGE
-    gate_tokens: int = DEFAULT_GATE_TOKENS
     follow_up_hours: float = DEFAULT_FOLLOW_UP_HOURS
     channel: str = DEFAULT_CHANNEL
 
@@ -124,9 +122,6 @@ def build_project(data: dict, repo: Path) -> Project:
     language = data.get("language", DEFAULT_LANGUAGE)
     if not isinstance(language, str) or not language.strip():
         raise BugsError("language must be a non-empty string")
-    gate = data.get("gate_tokens", DEFAULT_GATE_TOKENS)
-    if not _is_int(gate) or gate <= 0:
-        raise BugsError(f"gate_tokens must be a positive integer, got {gate!r}")
     hours = data.get("follow_up_hours", DEFAULT_FOLLOW_UP_HOURS)
     if not (_is_int(hours) or isinstance(hours, float)) or isinstance(hours, bool) or not math.isfinite(hours) or hours <= 0:
         raise BugsError(f"follow_up_hours must be a positive number, got {hours!r}")
@@ -140,7 +135,6 @@ def build_project(data: dict, repo: Path) -> Project:
         deploy_check=data.get("deploy_check"),
         docs=tuple(docs),
         language=language,
-        gate_tokens=gate,
         follow_up_hours=hours,
         channel=channel,
     )
@@ -162,7 +156,6 @@ def dump_project(project: Project) -> dict:
         data["channel"] = project.channel  # a Telegram project's file keeps the shape it always had
     data |= {
         "language": project.language,
-        "gate_tokens": project.gate_tokens,
         "follow_up_hours": project.follow_up_hours,
     }
     return data

@@ -10,7 +10,6 @@ import pytest
 
 from bugs_bot.errors import BugsError
 from bugs_bot.project import (
-    DEFAULT_GATE_TOKENS,
     PROJECT_FILE,
     Project,
     dump_project,
@@ -28,7 +27,6 @@ FULL = {
     "deploy_check": "true",
     "docs": ["docs/a.md", "docs/"],
     "language": "en",
-    "gate_tokens": 200000,
     "follow_up_hours": 12,
 }
 MINIMAL = {"project": "demo", "group": {"chat_id": -100123, "title": "Demo Bugs"}, "agent_title": "Agent: Demo Bugs"}
@@ -47,14 +45,20 @@ def test_load_reads_every_field_and_sets_repo_to_the_file_directory(tmp_path):
     assert project == Project(
         project="demo", chat_id=-100123, title="Demo Bugs", agent_title="Agent: Demo Bugs",
         repo=tmp_path / "repo", deploy_url="https://demo.example.org", deploy_check="true",
-        docs=("docs/a.md", "docs/"), language="en", gate_tokens=200000, follow_up_hours=12,
+        docs=("docs/a.md", "docs/"), language="en", follow_up_hours=12,
     )
+
+
+def test_a_file_written_before_the_gate_was_removed_loads_and_is_written_back_without_it(tmp_path):
+    project = load_project(write_project(tmp_path, FULL | {"gate_tokens": 200000}))
+
+    assert dump_project(project) == FULL
 
 
 def test_load_applies_the_defaults_to_a_minimal_file(tmp_path):
     project = load_project(write_project(tmp_path, MINIMAL))
     assert (project.deploy_url, project.deploy_check, project.docs) == (None, None, ())
-    assert (project.language, project.gate_tokens, project.follow_up_hours) == ("fr", DEFAULT_GATE_TOKENS, 24)
+    assert (project.language, project.follow_up_hours) == ("fr", 24)
 
 
 @pytest.mark.parametrize(
@@ -74,10 +78,6 @@ def test_load_applies_the_defaults_to_a_minimal_file(tmp_path):
         ({"group": {"chat_id": 1}}, "title"),
         ({"group": "x"}, "group"),
         ({"agent_title": ""}, "agent_title"),
-        ({"gate_tokens": 0}, "gate_tokens"),
-        ({"gate_tokens": -5}, "gate_tokens"),
-        ({"gate_tokens": "lots"}, "gate_tokens"),
-        ({"gate_tokens": True}, "gate_tokens"),
         ({"follow_up_hours": 0}, "follow_up_hours"),
         ({"follow_up_hours": -1}, "follow_up_hours"),
         ({"follow_up_hours": "24"}, "follow_up_hours"),
@@ -201,7 +201,7 @@ def test_a_slack_project_takes_its_channel_id_as_a_string(tmp_path, chat_id):
     project = load_project(write_project(tmp_path, data))
 
     assert (project.channel, project.chat_id) == ("slack", chat_id)
-    assert dump_project(project) == {**data, "docs": [], "language": "fr", "gate_tokens": DEFAULT_GATE_TOKENS, "follow_up_hours": 24}
+    assert dump_project(project) == {**data, "docs": [], "language": "fr", "follow_up_hours": 24}
 
 
 def test_dump_writes_channel_only_when_it_is_not_telegram(tmp_path):

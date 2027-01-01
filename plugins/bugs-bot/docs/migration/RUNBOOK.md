@@ -20,11 +20,10 @@ R=$(mktemp -d)
 cp -R ~/.torrentmate/tm-bugs "$R/legacy"
 git init -q "$R/repo"
 CHAT=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['chat_id'])" "$R/legacy/state.json")
-GATE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('context_gate_tokens', 300000))" "$R/legacy/settings.json")
 
 # the test registry: the project registered in a scratch home, from a scratch repository
 BUGS_BOT_HOME="$R/home" "$CHECKOUT/bin/bugs-bot" init --project torrentmate --agent-title "Agent: TorrentMate Bugs" \
-  --chat-id "$CHAT" --title "TM Bugs" --gate-tokens "$GATE" --repo "$R/repo"
+  --chat-id "$CHAT" --title "TM Bugs" --repo "$R/repo"
 
 python3 "$CHECKOUT/docs/migration/tm_bugs_to_bugs_bot.py" --copy \
   --legacy-home "$R/legacy" --bugs-home "$R/home" --project torrentmate \
@@ -76,14 +75,7 @@ bugs-bot init --project torrentmate --agent-title "Agent: TorrentMate Bugs" \
   --chat-id "$CHAT" --title "TM Bugs" [--deploy-url …] [--docs …] [--language fr]
 ```
 
-The old context gate is in `settings.json`; carry it, or the agent hands over at 300 000 instead of
-the old value (the migration script prints the value it finds, and writes nothing of it):
-
-```bash
-GATE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('context_gate_tokens', 300000))" ~/.torrentmate/tm-bugs/settings.json)
-```
-
-and add `--gate-tokens "$GATE"` to the `init` above. `agent.json` and `agent/` of the old directory
+`agent.json` and `agent/` of the old directory
 are not migrated: `agent-prompt` regenerates what the agent needs.
 
 ## 3. Move the data
@@ -146,10 +138,8 @@ step 6 removes the old skill and data.
 
 ## 5. Hand the agent over
 
-At a quiet point, the launcher tells the live « Agent: TM Bugs » to hand over. Its note is saved
-for its successor with `bugs-bot handover write "<the note>"`, then `/bugs-bot:start` launches
-« Agent: TorrentMate Bugs » through the normal handover, the launcher unchanged. The old agent's tab
-is closed by its successor.
+At a quiet point, the launcher tells the live « Agent: TM Bugs » « stop », closes its tab, then runs
+`/bugs-bot:start`, which launches « Agent: TorrentMate Bugs ».
 
 ## 6. Clean up
 

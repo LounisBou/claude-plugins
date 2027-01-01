@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shlex
 import signal
 import subprocess
-from collections.abc import Callable, Mapping
+import unicodedata
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,12 +30,16 @@ KINDS = ("bug", "question")
 WAIT_TIMEOUT = 3300
 # The exit code of a ``wait`` that reached its ceiling with nothing to print; an event exits 0.
 WAIT_TIMED_OUT = 3
+# The exit code of a ``wait`` refused because the session already has one armed.
+WAIT_ALREADY_ARMED = 4
 WAIT_INTERVAL = 5
 # The agent's own instructions, shipped in the repository's agent/ directory.
 AGENT_MD = Path(__file__).resolve().parent.parent / "agent" / "AGENT.md"
-# A ListAgents name and its reference, « Orch: demo [9a3971] »: not a free phrase.
-_LAUNCHER_SHAPE = re.compile(r"[\w .:-]{1,100} \[[\w-]{1,20}\]")
-_TTY_SHAPE = re.compile(r"/dev/ttys\d{1,4}")
+# A ListAgents name and its reference, « Orch: demo (Mac) [9a3971] »: a session may be renamed to any text.
+_LAUNCHER_SHAPE = re.compile(r".{1,300} \[[\w-]{1,20}\]")
+# What no name may hold, by Unicode category: control characters, line and paragraph breaks, lone surrogates.
+_UNSAFE_IN_A_NAME = {"Cc", "Zl", "Zp", "Cs"}
+_SESSION_ID = re.compile(r"[\w-]{1,80}")
 # A commit as `deployed` takes it: an abbreviated or full hexadecimal hash, nothing a shell could read.
 _COMMIT_SHAPE = re.compile(r"[0-9a-fA-F]{7,40}")
 # A deploy check that takes longer than this is reported, not waited on.
@@ -50,6 +57,34 @@ def cmd_triage(store: Store, report_id: str, kind: str) -> None:
 def untriaged(store: Store) -> list[str]:
     """Return the open reports the agent session has not triaged yet, oldest first."""
     return [rid for rid, _, rep in store.reports() if rep["status"] in OPEN_STATUSES and not rep.get("kind")]
+
+
+@contextmanager
+def sole_wait(store: Store, session: str) -> Iterator[bool]:
+    """Hold the one ``wait`` of ``session`` and record it as the agent's; yield whether it was free.
+
+    A compacted agent no longer knows whether its wait is still armed, and two would print each
+    report twice. Held by session, so a wait an ended session left behind never stops the next
+    agent's. The recorded session is the one the module tells where to start again once compacted.
+    """
+    if not _SESSION_ID.fullmatch(session):
+        yield True
+        return
+    lock = store.home / "agent" / f"wait-{session}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        state = store.load_state()
+        if state.get("agent", {}).get("session") != session:
+            store.save_state(state | {"agent": state.get("agent", {}) | {"session": session}})
+        try:
+            yield True
+        finally:
+            lock.unlink(missing_ok=True)
 
 
 def cmd_wait(
@@ -146,33 +181,18 @@ def project_facts(project: Project) -> str:
     )
 
 
-def cmd_agent_prompt(
-    store: Store,
-    project: Project,
-    launcher: str,
-    now: float,
-    predecessor: str | None = None,
-    predecessor_tty: str | None = None,
-) -> Path:
+def cmd_agent_prompt(store: Store, project: Project, launcher: str, now: float) -> Path:
     """Write the agent's startup prompt for ``launcher``, record the launcher, and return the prompt's path.
 
-    The agent's instructions name no project: the prompt carries the project's facts. With
-    ``predecessor`` and ``predecessor_tty`` the prompt is a successor's: it opens with the handover
-    (confirm to the predecessor, wait for its « handed over », close its tab).
+    The agent's instructions name no project: the prompt carries the project's facts.
 
     Raises:
-        BugsError: If ``launcher`` or ``predecessor`` is not shaped like a ``ListAgents`` name and
-            reference, ``predecessor_tty`` is not a ``/dev/ttysN`` path, or only one of the two is given.
+        BugsError: If ``launcher`` is not a ``ListAgents`` name and its reference, or holds a line
+            break or a control character. The prompt quotes it, whatever else it holds.
     """
-    if not launcher.strip() or not _LAUNCHER_SHAPE.fullmatch(launcher):
+    unsafe = any(unicodedata.category(c) in _UNSAFE_IN_A_NAME for c in launcher)
+    if unsafe or not _LAUNCHER_SHAPE.fullmatch(launcher) or launcher.startswith(" "):
         raise BugsError(f"not a session name: {launcher!r}")
-    if (predecessor is None) != (predecessor_tty is None):
-        raise BugsError("--predecessor and --predecessor-tty go together")
-    if predecessor is not None:
-        if not predecessor.strip() or not _LAUNCHER_SHAPE.fullmatch(predecessor):
-            raise BugsError(f"not a session name: {predecessor!r}")
-        if not _TTY_SHAPE.fullmatch(predecessor_tty or ""):
-            raise BugsError(f"not a tty: {predecessor_tty!r}")
     prompt_file = store.home / "agent" / "startup-prompt.txt"
     prompt_file.parent.mkdir(parents=True, exist_ok=True)
     prompt = (
@@ -185,13 +205,6 @@ def cmd_agent_prompt(
         "prompt_file": str(prompt_file),
         "created": datetime.fromtimestamp(now, timezone.utc).isoformat(),
     }
-    if predecessor is not None:
-        prompt += (
-            f"You are a successor: your predecessor is {_quoted(predecessor)}, on {predecessor_tty}. "
-            "Your first move is the « Succession » section of AGENT.md (confirm to it, wait for its "
-            "« handed over », close its tab), before anything else.\n"
-        )
-        record |= {"predecessor": predecessor, "predecessor_tty": predecessor_tty}
     prompt_file.write_text(prompt)
     state = store.load_state()
     state["agent"] = record

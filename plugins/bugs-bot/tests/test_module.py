@@ -34,7 +34,7 @@ def test_the_tool_runs_every_cli_command_but_the_machines_and_wait():
 def test_the_tools_reads_are_commands_of_the_tool():
     reads = set(re.findall(r"'([^']+)'", re.search(r"export const READS = new Set\(\[(.*?)\]\)", CORE).group(1)))
     assert reads <= set(ts_list("TOOL_COMMANDS"))
-    assert not reads & {"reply", "edit", "delete", "post", "taken", "fixed", "done", "gate", "handover"}
+    assert not reads & {"reply", "edit", "delete", "post", "taken", "fixed", "done"}
 
 
 def test_the_module_is_declared_and_its_matchers_name_the_plugin():

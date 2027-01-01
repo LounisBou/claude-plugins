@@ -32,7 +32,7 @@ and writes nothing. Whatever is missing at the machine level is set up by
      `getMe`, Slack's `auth.test`): the operator replaces it in the file.
    - `registry`: the file `~/.bugs-bot/projects.json` is damaged; say so, do not
      edit it.
-   - `orchestrator`: install the orchestrator plugin, 0.49 or later (`/plugin marketplace update lounisbou`, `/plugin update orchestrator@lounisbou`, then restart); `/bugs-bot:start` needs it, and `gate --measure` reads the measure file 0.49 writes.
+   - `orchestrator`: install the orchestrator plugin, 0.49 or later (`/plugin marketplace update lounisbou`, `/plugin update orchestrator@lounisbou`, then restart); `/bugs-bot:start` needs it.
    - `allow rule`: the operator adds `Bash(bugs-bot:*)` himself, through
      `/permissions → Allow → Bash(bugs-bot:*)`. A session cannot change its own
      permissions, and doctor never edits a settings file: print the line for him.
