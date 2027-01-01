@@ -133,7 +133,19 @@ export function waitedText(seconds: number, demand: Demand): string {
   return demand === 'whole' ? `${why} A whole suite goes after the targeted runs: run the tests of the files you changed, and leave the whole suite to the pull request's CI.` : why
 }
 
+// What a session starts takes its priority from the session's process, subagents' commands and the hooks of a push
+// included: put below the screen's, every one of them gives way to whoever is at the machine, with no line rewritten.
+const LOW = 10
+const LOWER = 'pid=$PPID; [ "$(ps -o nice= -p "$pid")" -lt "$1" ] && renice "$1" -p "$pid" >/dev/null 2>&1; ps -o nice= -p "$pid"'
+
 export function register(on: On<Held>, clock: () => number = Date.now): void {
+  on('session.start', {}, async ($, e, next) => {
+    await $.process.run(['sh', '-c', LOWER, 'lower', String(LOW)], { timeoutMs: 5_000, cwd: CHILD_CWD })
+      .then(({ stdout }) => (String(stdout).trim() === String(LOW) ? undefined : logLine($, 'machine-queue', `priority not lowered: ${String(stdout).trim()}`)))
+      .catch(err => logLine($, 'machine-queue', `priority not lowered: ${messageOf(err)}`))
+    return next(e)
+  }).catch(async (_$, e, next) => next(e))
+
   on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
     const demand = demandOf(String(e['command'] ?? ''))
     if (demand === 'light') return next(e)

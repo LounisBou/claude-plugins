@@ -97,6 +97,14 @@ test('a refused call is given back as it is, and only a whole suite is told what
   expect([coresOf('other'), coresOf('targeted'), coresOf('whole')]).toEqual([1, 2, 2])
 })
 
+test('a session puts itself below the screen as it starts, so all it starts is', async () => {
+  const ran: (readonly string[])[] = []
+  const $ = hostOf({ process: { run: async (argv: readonly string[]) => { ran.push(argv); return { exitCode: 0, stdout: '10\n', stderr: '' } } } })
+  await hookOf(capture<World>(on => register(on)), 'session.start', {}).handler($, {} as never, (async () => undefined) as never)
+  expect(ran.length).toBe(1)
+  expect([ran[0]?.at(-1), ran[0]?.join(' ').includes('renice')]).toEqual(['10', true])
+})
+
 test('the module mounts the queue after every other hook of the tool, so a refused command never waits', () => {
   const last = hooksOn(capture<World>(registerAll), 'tool.call').at(-1)
   expect(last?.matcher?.['tool']).toEqual(['Bash', 'Monitor'])

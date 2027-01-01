@@ -218,7 +218,7 @@ hooks/mem-watch.ts, hooks/mem-watch-tick.ts  the machine's memory: the reading, 
 hooks/machine-queue.ts               what a command line asks of the machine, and the wait of every Bash and Monitor call that asks, before it runs
 hooks/machine-queue.sh               the machine's one queue, every project together: a start waits for cores free, targeted runs before whole suites
 hooks/background-watch.ts            the commands left in the background: a loop that only waits ended after 30 minutes, any other silent for 30 minutes told to its session, an agent's at 60 to the coordinator, those an agent leaves named as it hands back
-hooks/machine-full.ts                a machine without a free core for ten minutes, told to the coordinator once an hour with what takes its cores
+hooks/machine-full.ts                a machine without room for three minutes with someone at its screen, ten without, told to the coordinator once an hour with what takes its cores, and an account whose week is nearly used up
 hooks/anomaly.ts                     an anomaly the module measured, sent to this machine's coordinator, or left for the pull of the coordinator's machine
 hooks/unpushed.ts                    whether a checkout's commits are on its remote, a pull request's pin held to its head on the origin
 hooks/ready-agent.ts                 what says an agent is done with a Ready pull request, read from the label at its head, pure

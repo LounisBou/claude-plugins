@@ -4,7 +4,7 @@
 // free core told once an hour. The reader of the output files runs for real in tests/run-tests.sh.
 import { expect, test } from 'claude-code/testing'
 import { LONGEST_WAIT_SECONDS, register, waitOf, WATCH_MS } from '../background-watch.ts'
-import { greediest, idleOf, readMachine } from '../machine-full.ts'
+import { greediest, idleOf, readMachine, readQuotas } from '../machine-full.ts'
 import { parseMessageLine } from '../todo.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
@@ -12,6 +12,7 @@ import type { Host, Noun } from '../../core/host.ts'
 type World = Host<Noun>
 
 const IDLE = { text: '              cpu    load average\n    us sy id   1m   5m   15m\n    20 10 70  2 2 2\n     60 38  2  9 9 9\n' }
+const INPUT = { still: 2 }
 const PS = ' 2.0 01:00 /usr/sbin/cron\n98.7 06:52 /opt/bin/node --flag /a/b/telemetry.ts export --token x\n 45,1 10:00 awk /x/ { print }\n'
 
 // A session whose background commands answer `silent`, by their output file: seconds, or 'ended'.
@@ -33,7 +34,7 @@ function world() {
     tool: { call: async (input: unknown) => { pushed.push(input); return {} as never } },
     fs: {
       read: async (path: string) => { const text = files.get(path); if (text === undefined) throw new Error('ENOENT'); return text },
-      list: async () => [], exists: async (path: string) => files.has(path), stat: async () => { throw new Error('ENOENT') },
+      list: async (dir: string) => [...files.keys()].filter(path => path.startsWith(`${dir}/`)).map(path => ({ name: path.slice(dir.length + 1), kind: 'file' as const })), exists: async (path: string) => files.has(path), stat: async () => { throw new Error('ENOENT') },
       write: async (path: string, text: string) => { files.set(path, text); if (text.startsWith('[module-message]')) left.push(text) },
     },
     process: {
@@ -44,12 +45,13 @@ function world() {
         if (argv[3] === 'end-wait') { ended.push(argv[4] ?? ''); return done('') }
         if (argv[0] === 'hostname') return done('box\n')
         if (argv[0] === 'iostat') return done(IDLE.text)
+        if (argv[0] === 'ioreg') return done(`  "HIDIdleTime" = ${INPUT.still * 1e9}\n`)
         if (argv[0] === 'ps') return done(PS)
         return done('')
       },
     },
   } as never)
-  return { $, silent, said, left, pushed, ended, beat: async () => { tick?.(); for (let i = 0; i < 400; i++) await Promise.resolve() } }
+  return { $, files, silent, said, left, pushed, ended, beat: async () => { tick?.(); for (let i = 0; i < 400; i++) await Promise.resolve() } }
 }
 
 let now = 0
@@ -143,15 +145,19 @@ test('an agent that hands back reads which of its commands still run, and only i
   expect(await handBack('a-9')).toEqual({ result: 'sent' })
 })
 
-test('a machine without a free core at three readings is told once an hour, with what takes its cores and no argument', async () => {
+test('a machine without room is told after three minutes to someone at its screen, after ten without, once an hour, with what takes its cores and no argument', async () => {
   const w = world()
   const memory = { timer: null, full: 0 }
   const now = 1_800_000_000_000
-  await readMachine(w.$, memory, now)
-  await readMachine(w.$, memory, now)
+  const readings = async (n: number, at = now) => { for (let i = 0; i < n; i++) await readMachine(w.$, memory, at) }
+  INPUT.still = 9000
+  await readings(9)
   expect(w.left).toEqual([])
-  await readMachine(w.$, memory, now)
-  await readMachine(w.$, memory, now + 60_000)
+  INPUT.still = 2
+  memory.full = 0
+  await readings(2)
+  expect(w.left).toEqual([])
+  await readings(8)
   expect(w.left.length).toBe(1)
   expect(w.left[0]).toContain('node telemetry.ts 99 % since 06:52, awk 45 % since 10:00')
   await readMachine(w.$, memory, now + 61 * 60_000)
@@ -159,4 +165,21 @@ test('a machine without a free core at three readings is told once an hour, with
   expect(idleOf(IDLE.text)).toBe(2)
   expect(idleOf('no figures')).toBeNull()
   expect(greediest(PS).includes('token')).toBe(false)
+})
+
+test('an account whose week is nearly used up is told once a week; a lower or an old reading never', async () => {
+  const w = world()
+  const now = Date.parse('2027-01-01T12:00:00Z')
+  const reading = (account: string, used: number, at: string, resets = 1_798_830_000) =>
+    w.files.set(`/home/.claude/claude-orchestrator/quota/${account}.json`, JSON.stringify({ version: 1, account, config: '/home/.claude', seven_day: { used_percentage: used, resets_at: resets }, at }))
+  reading('a', 93, '2027-01-01T11:58:00Z')
+  reading('b', 60, '2027-01-01T11:58:00Z')
+  reading('c', 99, '2026-12-30T11:58:00Z')
+  await readQuotas(w.$, now)
+  await readQuotas(w.$, now)
+  expect(w.left.length).toBe(1)
+  expect(w.left[0]).toContain('is used at 93 %, and starts again at 2027-01-01T19:00Z')
+  reading('a', 95, '2027-01-01T11:59:00Z', 1_799_434_800)
+  await readQuotas(w.$, now)
+  expect(w.left.length).toBe(2)
 })

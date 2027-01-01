@@ -6421,7 +6421,7 @@ check "a previous generation that is a link stops the rotation and the append, t
 # starts at once; without it every demand waits, whole suites after targeted runs, and the same order holds once
 # there is room; a demand past the overdue age starts on a busy machine; a dead demand holds nobody.
 QHOME="$WORK/machine-queue"; QIDLE="$WORK/machine-idle"; QOUT="$WORK/machine-order"
-queue() { MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_CPUS=100 MACHINE_QUEUE_LOAD=100 MACHINE_QUEUE_STEP=0.2 sh "$ROOT/hooks/machine-queue.sh" "$@"; }
+queue() { MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_CPUS=100 MACHINE_QUEUE_LOAD=100 MACHINE_QUEUE_STEP=0.2 MACHINE_QUEUE_UNTOUCHED="${QSTILL:-9999}" sh "$ROOT/hooks/machine-queue.sh" "$@"; }
 now=$(date +%s)
 echo 90 > "$QIDLE"
 check "with room on the machine a run starts at once" "start" "$(queue "$now" 0 2 3)"
@@ -6437,6 +6437,8 @@ sleep 1.5
 check "on a full machine nobody starts" "0" "$(cat "$QOUT" 2>/dev/null | wc -l | tr -d ' ')"
 echo 90 > "$QIDLE"; wait
 check "the targeted runs start before the whole suite, each in the order it asked, a dead demand skipped" "first second whole" "$(tr '\n' ' ' < "$QOUT" | sed 's/ $//')"
+echo 4 > "$QIDLE"; : > "$QHOME/started"
+check "three cores stay free for whoever is at the screen, and for nobody once it is left" "wait|start" "$(QSTILL=10 queue "$now" 0 2 1)|$(queue "$now" 0 2 1)"
 echo 0 > "$QIDLE"; : > "$QHOME/started"
 check "a demand that waited past the limit starts on a busy machine" "start" "$(queue $((now - 1000)) 1 2 3)"
 check "and the next one waits for what it started to show" "wait" "$(queue $((now - 1000)) 1 2 1)"
