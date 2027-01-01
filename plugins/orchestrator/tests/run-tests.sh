@@ -3160,6 +3160,31 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   aih_from "$py" -c "$AIHROTATE"; AIHRC=$?
   check "and it rotates none: no replacement is made in its own server, and the old window is kept" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -c "rotate: no session found on $AIHA" "$WORK/aih-shell.out")|$(aih_bars)"
+  # A session of no role is a window of its project's home whoever opened it: the coordinator, in a
+  # server of its own, closes the one it opened. Seen 2027-01-01, on the first trial of that placement.
+  aihsrv new-window -d -a -t 'home:{end}' -n 'Films 2' "$py $AIHBOX"
+  AIHF=$(pane_of 3 pane_tty); printf '%s /opt/x/claude --name Films 2\n' "$AIHF" >> "$WORK/ps-aih.txt"
+  aih_from bash "$AGENT" close --tty "$AIHF"; AIHRC=$?
+  check "a caller in another tmux server closes the window of a session of no role by its name alone" \
+    "1|1|Orch: x⏎Agent: one⏎Agent: two⏎Films 2" "$AIHRC|$(grep -c "close: refused: --expect-title is required" "$WORK/aih-shell.out")|$(aih_bar)"
+  ( i=0; while aihsrv list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHF" && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+    grep -v "^$AIHF " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &
+  aih_from bash "$AGENT" close --tty "$AIHF" --expect-title 'Films 2'; AIHRC=$?
+  wait
+  check "and with it that window is closed, the others and the caller's own home kept" \
+    "0|1|Orch: x⏎Agent: one⏎Agent: two|Orch: y" "$AIHRC|$(grep -cx "closed 1 session on $AIHF" "$WORK/aih-shell.out")|$(aih_bars)"
+  # The last window of a home whose window 0 has ended: its close ends that server, and is a close.
+  AIHSRV3="orch-aiq$$"; aihlast() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV3" "$@"; }
+  aihlast -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -n 'Films' "sleep $AIHMARK"
+  aihlast new-window -d -a -t 'home:{end}' -n 'Films 2' "$py $AIHBOX"
+  AIHF=$(aihlast display-message -p -t home:1 '#{pane_tty}'); printf '%s /opt/x/claude --name Films 2\n' "$AIHF" >> "$WORK/ps-aih.txt"
+  aihlast killw -t home:0
+  ( i=0; while aihlast list-panes -a -F '#{pane_tty}' 2>/dev/null | grep -qx "$AIHF" && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+    grep -v "^$AIHF " "$WORK/ps-aih.txt" > "$WORK/ps-aih.tmp"; mv "$WORK/ps-aih.tmp" "$WORK/ps-aih.txt" ) &
+  aih_from bash "$AGENT" close --tty "$AIHF" --expect-title 'Films 2'; AIHRC=$?
+  wait
+  check "the last window of a home is closed with its server, and said closed" \
+    "0|1|" "$AIHRC|$(grep -cx "closed 1 session on $AIHF" "$WORK/aih-shell.out")|$(aihlast list-windows -t home 2>/dev/null)"
   aihother kill-server 2>/dev/null
   # A session moved to the other plan's account, in its pane. The switch made by hand on 2026-12-25
   # (a respawn of the pane, the host's dialogs answered by keys) came back as a copy: another session

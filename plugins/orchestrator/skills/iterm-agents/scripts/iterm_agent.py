@@ -2949,18 +2949,29 @@ _home_windows = {}
 # Whether this run is a close or a screen by a caller in no tmux (over ssh, a cron), the one
 # caller outside a home server that an agent's window of it is found for: set once, by `main`.
 FROM_NO_TMUX = False
+# Whether this run is a close or a screen, whoever calls: what finds the window of a session of no
+# role in another home than the caller's. Set with the other.
+CLOSE_OR_SCREEN = False
+
+
+def found_by_name(tty):
+    """Whether a caller outside its home server reads or closes the window on `tty`, an auditor's
+    aside: an agent's from no tmux alone, its own orchestrator's otherwise; that of a session of no
+    role from anywhere, since whoever opens it puts it in its project's home (`project_home`)."""
+    server, _, role = home_window_home(tty)
+    return bool(server) and (FROM_NO_TMUX or (CLOSE_OR_SCREEN and not role))
 
 
 def home_window_home(tty):
-    """`(home server, whether its name is an auditor's)` for a `tty` that is a window past
-    window 0 of a home server, or `("", False)`: what lets a caller outside that server read
+    """`(home server, whether its name is an auditor's, its role)` for a `tty` that is a window past
+    window 0 of a home server, or `("", False, "")`: what lets a caller outside that server read
     or close it by its tty (`terminal_for`). Seen 2026-12-24: a close run over ssh took a
     worker's window for a tab the app did not show, and refused on a prompt it could not
     read. A dry run asks no server."""
     if DRY_RUN or not tty:
-        return "", False
+        return "", False, ""
     if tty not in _home_windows:
-        _home_windows[tty] = ("", False)
+        _home_windows[tty] = ("", False, "")
         for socket in home_sockets():
             try:
                 done = tmux_call(["-L", socket, "list-panes", "-a", "-F",
@@ -2971,7 +2982,8 @@ def home_window_home(tty):
                 index, _, rest = line.partition("\t")
                 pane, _, name = rest.partition("\t")
                 if pane == tty and index != "0":
-                    _home_windows[tty] = (socket, title_role(name) == AUDIT)
+                    role = title_role(name)
+                    _home_windows[tty] = (socket, role == AUDIT, role)
                     return _home_windows[tty]
     return _home_windows[tty]
 
@@ -3911,7 +3923,18 @@ class TmuxTerminal(Terminal):
     def survives(self, stable_id):
         """Whether the window is still in the server's panes: the proof a close is made on,
         a pane's tty being recycled within a minute of a window's death."""
-        return any(self.stable_id(p.window) == stable_id for p in self.panes(every=True))
+        def read():
+            return any(self.stable_id(p.window) == stable_id for p in self.panes(every=True))
+        if not self.server:
+            return read()
+        # The close of another server's last window ends it: nothing answers, and nothing survives.
+        try:
+            return home_answers(self.server) and quietly(read)
+        except Unread as exc:
+            # A server that was ending when it was asked.
+            if home_answers(self.server):
+                die("close: %s" % exc)
+            return False
 
     def close_made(self, made):
         """By the window's own id, never a tty another window could hold by then."""
@@ -3979,17 +4002,6 @@ class AgentsHome(TmuxTerminal):
         self._owners = {}
         # One id from inside and from outside: the one the module looks a launched session up by.
         self.socket = socket_inside(server)
-
-    def survives(self, stable_id):
-        # The close of the last window ends the server: nothing answers, and nothing survives.
-        try:
-            return home_answers(self.server) and quietly(
-                lambda: TmuxTerminal.survives(self, stable_id))
-        except Unread as exc:
-            # A server that was ending when it was asked.
-            if home_answers(self.server):
-                die("close: %s" % exc)
-            return False
 
     def owner(self, own):
         if own not in self._owners:
@@ -4091,17 +4103,17 @@ def terminal_for(tty):
     caller. A home caller still has iTerm2 tabs it did not make as windows — the
     coordinator's, an auditor's, a woken orchestrator's — and a close, a read or a move of
     one goes to the app, as before. A tty that is a pane of the caller's own server is a
-    window, and so is an auditor's window of any home server, and an agent's for a close or a
-    screen by a caller in no tmux; any other tty is a tab."""
+    window, and so is an auditor's window of any home server, and for a close or a screen that
+    of a session of no role, or an agent's by a caller in no tmux; any other tty is a tab."""
     chosen = terminal()
     if isinstance(chosen, TmuxTerminal):
         if any(p.tty == tty for p in chosen.panes(every=True)):
             return chosen
         chosen = ITERM
-    # An auditor's window in another home server than the caller's, or an agent's closed or
-    # read from no tmux: that server's windows.
-    server, audit = home_window_home(tty)
-    if server and (audit or FROM_NO_TMUX):
+    # An auditor's window in another home server than the caller's, or one closed or read by its
+    # name: that server's windows.
+    server, audit, _ = home_window_home(tty)
+    if server and (audit or found_by_name(tty)):
         home = TmuxTerminal(server)
         if not audit:
             # An agent's window is in a chain, under the id a session inside its server gave it.
@@ -9682,9 +9694,8 @@ def cmd_close(args):
         guarded = bool(host_clis_on(host_tty, strict=True))
     except Exception:
         guarded = True
-    # An agent's window found from no tmux is closed by its name, as a rotation closes a window.
-    if FROM_NO_TMUX and not args.expect and home_window_home(args.tty)[0] \
-            and not home_window_home(args.tty)[1]:
+    # A window found in another home is closed by its name, as a rotation closes a window.
+    if not args.expect and found_by_name(args.tty) and not home_window_home(args.tty)[1]:
         name = terminal_for(args.tty).window_of(args.tty, "close").name
         if stable_title(name):
             die(title_required("close", args.tty, name, "closed"))
@@ -11211,11 +11222,12 @@ def main():
     if not isinstance(request, dict) or request.get("version") != LAUNCHER_ARGS["version"]:
         die("the launcher's request is not of version %s of its argument set"
             % LAUNCHER_ARGS["version"])
-    global FROM_NO_TMUX
+    global FROM_NO_TMUX, CLOSE_OR_SCREEN
     command = request.get("command")
     if command not in COMMANDS:
         die(LAUNCHER_ARGS["usage"])
-    FROM_NO_TMUX = command in ("close", "screen") and not tmux_owner()
+    CLOSE_OR_SCREEN = command in ("close", "screen")
+    FROM_NO_TMUX = CLOSE_OR_SCREEN and not tmux_owner()
     if "words" in request:
         COMMANDS[command](request["words"])
     else:
