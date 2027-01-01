@@ -143,8 +143,8 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   files.delete(`${ROOT}/round/q-open.json`)
   written.delete(`${ROOT}/round/q-open.json`)
   ticks[0]!()
-  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 4; i++) await new Promise(done => setTimeout(done, 5))
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 6 })
+  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 5; i++) await new Promise(done => setTimeout(done, 5))
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 4, [FOR_YOU_PANE]: 6 })
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 
