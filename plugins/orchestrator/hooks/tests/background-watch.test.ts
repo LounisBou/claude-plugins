@@ -178,7 +178,7 @@ test('an account whose week is nearly used up is told once a week; a lower or an
   await readQuotas(w.$, now)
   await readQuotas(w.$, now)
   expect(w.left.length).toBe(1)
-  expect(w.left[0]).toContain('is used at 93 %, and starts again at 2027-01-01T19:00Z')
+  expect(w.left[0]).toContain('has used 93 % of its week, which starts again at 2027-01-01T19:00Z')
   reading('a', 95, '2027-01-01T11:59:00Z', 1_799_434_800)
   await readQuotas(w.$, now)
   expect(w.left.length).toBe(2)

@@ -3022,7 +3022,7 @@ if command -v tmux >/dev/null 2>&1; then
   aih_spawn() { # <caller's tty> <caller's pane, or none> <spawn's words...>: the exit code, the app's calls
     local self="$1" pane="$2"; shift 2
     aih_env ORCHESTRATOR_SELF_TTY="$self" ${pane:+TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$pane"} "$py" -c "
-import contextlib, sys
+import contextlib, os, sys
 sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as m
 asked = []
@@ -3038,7 +3038,11 @@ code = 0
 with open('$WORK/aih.out', 'w') as out, open('$WORK/aih.err', 'w') as err, \
      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     try:
-        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:]))
+        # An opening reads its caller from the real process table: its line is read without the stand-ins.
+        held = {k: os.environ.pop(k, '') for k in ('ORCHESTRATOR_SELF_TTY', 'ORCHESTRATOR_PS_TABLE') if '--open' in sys.argv}
+        args = m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:])
+        os.environ.update(held)
+        m.cmd_spawn(args)
     except SystemExit as exc:
         code = exc.code or 0
 print('%s|%s' % (code, ','.join(asked) or 'no-app'))
@@ -3396,6 +3400,17 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
+  # A session of no role opened from another one's home is that home's last window, never a server
+  # of its own; an orchestrator opened from there keeps its own home, as its workers join it.
+  aih_reset
+  printf '%s /opt/x/host --name Films\n' "$AIH0" > "$WORK/ps-aih-free.txt"
+  check "a session of no role opens another as the last window of its own home, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Agent: one⏎Agent: two⏎Films 2" \
+    "$(AIHPS="$WORK/ps-aih-free.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --open --title-free --title 'Films 2')|$(aih_bar)"
+  aih_reset
+  check "an orchestrator it opens has a home of its own, the caller's left as it was" \
+    "yes|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-free.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --open --title 'Orch: y' | grep -q make_home && echo yes || echo no)|$(aih_bar)"
   # An auditor opened before 2026-11-30 runs in window 0 of a home of its own: its successor
   # hands over there as before, a window of that home that the takeover moves to 0, never
   # into its orchestrator's.
@@ -6437,8 +6452,8 @@ sleep 1.5
 check "on a full machine nobody starts" "0" "$(cat "$QOUT" 2>/dev/null | wc -l | tr -d ' ')"
 echo 90 > "$QIDLE"; wait
 check "the targeted runs start before the whole suite, each in the order it asked, a dead demand skipped" "first second whole" "$(tr '\n' ' ' < "$QOUT" | sed 's/ $//')"
-echo 4 > "$QIDLE"; : > "$QHOME/started"
-check "three cores stay free for whoever is at the screen, and for nobody once it is left" "wait|start" "$(QSTILL=10 queue "$now" 0 2 1)|$(queue "$now" 0 2 1)"
+echo 2 > "$QIDLE"; : > "$QHOME/started"
+check "a core more stays free for whoever is at the screen, and for nobody once it is left" "wait|start" "$(QSTILL=10 queue "$now" 0 2 1)|$(queue "$now" 0 2 1)"
 echo 0 > "$QIDLE"; : > "$QHOME/started"
 check "a demand that waited past the limit starts on a busy machine" "start" "$(queue $((now - 1000)) 1 2 3)"
 check "and the next one waits for what it started to show" "wait" "$(queue $((now - 1000)) 1 2 1)"

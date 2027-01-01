@@ -71,7 +71,7 @@ export async function readQuotas($: Held, now: number): Promise<void> {
     if (String(await $.fs.read(told).catch(() => '')) === String(week.resets_at)) continue
     await writeAtomic($, told, String(week.resets_at))
     const until = new Date(week.resets_at * 1000).toISOString().slice(0, 16)
-    await tellAnomaly($, `the week of ${planOfConfig(quota.config, home)} is used at ${Math.round(week.used_percentage)} %, and starts again at ${until}Z. Every session on it stops when it is used up.`)
+    await tellAnomaly($, `account ${planOfConfig(quota.config, home).replace('plan', '')} has used ${Math.round(week.used_percentage)} % of its week, which starts again at ${until}Z. At 100 % its sessions answer no more.`)
   }
 }
 

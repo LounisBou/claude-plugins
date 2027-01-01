@@ -9,8 +9,9 @@
 # Nothing is stopped or killed, and nothing is held while the machine has room. A demand older than
 # OVERDUE starts as soon as no other has in the last SETTLE seconds, so a machine kept busy by
 # something else delays a run and never forbids it. While someone is at the screen, SCREEN cores more
-# stay free for it, a screen seen from afar included: on 2027-01-01 two runs admitted on a machine of
-# eight cores left the operator a pointer that no longer clicked.
+# stay free for it, a screen seen from afar included. One is enough, since what a session starts runs
+# below the screen's priority (machine-queue.ts): three, on a machine of eight cores 40 % idle,
+# would have held every run until it was overdue.
 asked=$1
 rank=$2
 need=$3
@@ -22,7 +23,7 @@ home=${MACHINE_QUEUE_HOME:-/tmp/machine-queue-$(id -u)}
 # What was just started does not show yet in the processor's figures: its cores are counted by hand.
 SETTLE=15
 OVERDUE=${MACHINE_QUEUE_OVERDUE:-900}
-SCREEN=3
+SCREEN=1
 AWAY=300
 
 # A queue that cannot be kept holds nobody. A directory another user planted is not used.

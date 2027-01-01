@@ -65,7 +65,8 @@
 #     a new orchestrator opened on the operator's order, by a coordinator or an orchestrator
 #     only: immediately right of the caller, the pair the order names or the host's default
 #     (a model alone, a tier and --inherit-model are refused), remote control on,
-#     no chain. `--open` comes right after `spawn`: that is the form the rule every
+#     no chain; a session of no role (--title-free) opened by another one is the last window of its
+#     caller's home session. `--open` comes right after `spawn`: that is the form the rule every
 #     `install.sh` run writes names
 #   iterm-agent.sh home --session <id> [--name "Orch: <subject>"] [--prompt <text>]
 #     run by the hooks module at the end of an orchestrator's naming turn, or of a successor's

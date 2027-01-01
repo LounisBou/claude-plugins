@@ -21,9 +21,9 @@ const LIGHT = words(`: [ [[ test true false cd pwd echo printf read wait sleep e
   cat head tail less more wc ls stat file tee touch mkdir rmdir rm mv cp ln chmod basename dirname realpath readlink mktemp
   grep egrep fgrep rg sed awk cut sort uniq tr diff cmp comm paste column fold nl rev xxd od strings jq yq tree du df find fd
   date cal env which type command hash id whoami hostname uname uptime sysctl sw_vers ps pgrep kill pkill lsof top vm_stat iostat memory_pressure
-  git gh glab curl wget ssh scp rsync ping dig host nc open osascript pbcopy pbpaste defaults plutil launchctl tmux pm2 claude
+  git gh glab curl wget ssh scp rsync ping dig host nc open osascript pbcopy pbpaste defaults plutil launchctl tmux pm2
   sqlite3 psql mysql redis-cli md5 md5sum shasum sha256sum base64 tar gzip gunzip unzip seq expr bc xargs ruff
-  for while until if case function done fi esac break continue pmset lsappinfo sips mount system_profiler ioreg uuidgen sdef screencapture log last`)
+  for while until if case function done fi esac break continue pmset lsappinfo sips mount system_profiler ioreg uuidgen sdef screencapture log last`).add('claude') // ORCHESTRATOR_HOST_CLI's default
 const INTERPRETERS = words('python python3 node bun ruby perl php deno')
 // What an inline script names when it starts something else than itself.
 const STARTS = /subprocess|child_process|multiprocessing|os\.system|playwright|puppeteer|selenium|Popen|execSync|spawn/
