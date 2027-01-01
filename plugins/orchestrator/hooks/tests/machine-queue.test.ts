@@ -65,7 +65,7 @@ test('a light command never asks; any other asks once and runs as it was written
   expect(light.ran).toEqual([])
   const whole = world(['start'])
   expect(await call(whole, 'npm test')).toEqual({ out: { result: 'ran' }, untouched: true })
-  expect(whole.ran).toEqual([['/plugin/hooks/machine-queue.sh', '1800000000', '1', '2', '540']])
+  expect(whole.ran).toEqual([['/plugin/hooks/machine-queue.sh', '1800000000', '1', '2', '540', 'whole s-1 session']])
   const script = world(['start'])
   await call(script, './play.sh')
   expect(script.ran[0]?.slice(2, 4)).toEqual(['0', '1'])
@@ -77,7 +77,7 @@ test('a demand still waiting asks again in its place, and a long wait is told to
   expect(w.ran.map(argv => argv[1])).toEqual(['1800000000', '1800000000'])
   expect(out).toEqual({ result: 'ran', context: ['before', waitedText(1080, 'whole')] })
   expect(w.logs.length).toBe(1)
-  expect(w.logs[0]).toContain('whole waited 1080 s, session s-1')
+  expect(w.logs[0]).toContain('whole waited 1080 s, s-1 session')
   expect(w.logs[0]).not.toContain('npm')
 })
 

@@ -10871,6 +10871,12 @@ def owner_of_transcript(path):
     return found
 
 
+def owner_write(path, record):
+    """The shell words that append `record` to the transcript `path`, on a line of its own."""
+    return '[ -z "$(tail -c 1 %s)" ] || echo >> %s; printf \'%%s\\n\' %s >> %s' % (
+        shq(path), shq(path), shq(json.dumps(record)), shq(path))
+
+
 def move_session_owner(session_id, config, write=True):
     """Hand a session of the operator's other plan to the account of `config`, which resumes it:
     the host stops a resume on a session another account started at a dialog (« This session
@@ -10880,7 +10886,8 @@ def move_session_owner(session_id, config, write=True):
     the host writes itself at every start is written ahead, once: the resume then runs in the
     same session under its own name. Only between the two plans' accounts, whose operator is the
     same one; a session of any other account keeps the host's dialog. Returns the plan the session
-    belonged to when it moved, else None."""
+    belonged to when it moved, else None; `write="words"` returns the shell words that write it, for
+    a session whose host still runs and writes its own record once more as it ends."""
     path = transcript_of_session(session_id, any_plan=True)
     owner = owner_of_transcript(path) if path else None
     target = account_of_config(config)
@@ -10890,9 +10897,11 @@ def move_session_owner(session_id, config, write=True):
                  if (account_of_config(config_of_plan(p)) or ("",))[0] == owner.get("accountUuid")), None)
     if plan is None:
         return None
+    record = {"type": "session-owner", "accountUuid": target[0], "organizationUuid": target[1],
+              "via": "login", "sessionId": session_id}
+    if write == "words":
+        return owner_write(path, record)
     if write:
-        record = {"type": "session-owner", "accountUuid": target[0], "organizationUuid": target[1],
-                  "via": "login", "sessionId": session_id}
         # Appended: the host of a live session writes the same file.
         with open(path, "ab+") as fh:
             size = fh.seek(0, os.SEEK_END)

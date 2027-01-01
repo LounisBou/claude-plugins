@@ -5,7 +5,7 @@
 import { tellAnomaly } from './anomaly.ts'
 import { isStale, parseQuota, planOfConfig, QUOTA_DIR } from '../core/quota.ts'
 import { messageOf, type Host, type On, type Timer } from './host.ts'
-import { CHILD_CWD, logLine, moduleDir, writeAtomic } from './module-io.ts'
+import { CHILD_CWD, logLine, moduleDir, stateDir, writeAtomic } from './module-io.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'clock' | 'tool'>
 
@@ -58,9 +58,9 @@ export async function readMachine($: Held, memory: Memory, now: number): Promise
   await tellAnomaly($, `the machine has had no room left for ${memory.full} min. What takes them now: ${greediest(String(ps.stdout))}.`)
 }
 
-/** Each account whose week is past QUOTA_HIGH in the status lines' own readings, told once until its week starts again. */
+/** Each account whose week is past QUOTA_HIGH in the status lines' own readings, kept under the config dir whatever the data root, told once until its week starts again. */
 export async function readQuotas($: Held, now: number): Promise<void> {
-  const dir = `${await moduleDir($)}/${QUOTA_DIR}`
+  const dir = `${await stateDir($)}/${QUOTA_DIR}`
   const home = (await $.env.get('HOME')) ?? ''
   for (const file of await $.fs.list(dir).catch(() => [])) {
     if (!file.name.endsWith('.json')) continue

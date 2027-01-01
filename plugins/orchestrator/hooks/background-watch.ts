@@ -17,7 +17,8 @@ import type { BackgroundRun } from '../types/index.d.ts'
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'prompt' | 'clock' | 'state' | 'tool'>
 
 const RUNS = { plugin: 'orchestrator', key: 'backgroundRuns' } as const
-export const WATCH_MS = 5 * 60 * 1000
+/** Not a minute sharp, the period of another timer of the module. */
+export const WATCH_MS = 62_000
 /** Silent this long, the session that started it is told; twice that and an agent's, the coordinator is. */
 export const SILENT_SECONDS = 30 * 60
 const READ_MS = 30 * 1000
