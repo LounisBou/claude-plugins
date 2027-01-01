@@ -403,10 +403,10 @@ function fake(id = 's-orch') {
           return { exitCode: 0, stdout: '', stderr: '' }
         }
         if (argv[0] === 'ps') return { exitCode: 0, stdout: '501\n502\n', stderr: '' }
-        if (verb === 'sh' && a2.includes('awk')) {
-          reads.push(a4)
-          touched.push(a4)
-          const answer = () => appended(files.get(a4) ?? '', Number(a5) - 1, Number(a6))
+        if (verb === 'perl') {
+          reads.push(a3)
+          touched.push(a3)
+          const answer = () => appended(files.get(a3) ?? '', Number(a4), Number(a5))
           if (!hold) return answer()
           return new Promise(done => held.push({ release: () => done(answer()) }))
         }
@@ -419,9 +419,13 @@ function fake(id = 's-orch') {
 
 // The transcript reader's answer (usage.ts, appendedArgv), spelled over the fake's files:
 // the complete lines of the window that may carry a usage, then the bytes they spanned.
+let answerLines = Infinity
 function appended(text: string, offset: number, length: number) {
   const bytes = new TextEncoder().encode(text).slice(offset, offset + length)
-  const end = bytes.lastIndexOf(10) + 1
+  const whole = bytes.lastIndexOf(10) + 1
+  // As the reader does, an answer stops before what it may hold: here, the first lines past `answerLines`.
+  let end = 0
+  for (let n = 0; n < answerLines && end < whole; n++) end = bytes.indexOf(10, end) + 1
   const lines = new TextDecoder().decode(bytes.slice(0, end)).split('\n').filter(l => l.includes('"usage"') && l.includes('assistant'))
   return { exitCode: 0, stdout: lines.map(l => `${l}\n`).join('') + `\x1e${end}\n`, stderr: '' }
 }
@@ -779,6 +783,18 @@ test('the read takes only what was appended since, and a rewritten transcript fr
   fx.files.set(main, said('m3', 5))
   await refreshUsage(fx.dollar)
   expect(mine().usage.day.tokens.input).toBe(5)
+})
+
+test('a transcript longer than one answer is read on from where the answer stopped, whole in one pass, and never again', async () => {
+  const { fx, mine } = solo('s-u9')
+  const main = `${PROJECT}/s-u9.jsonl`
+  fx.files.set(main, said('m1', 10) + said('m2', 20) + said('m3', 30))
+  answerLines = 1
+  try { await refreshUsage(fx.dollar) } finally { answerLines = Infinity }
+  expect(mine().usage.day.tokens.input).toBe(60)
+  expect(fx.reads).toEqual([main, main, main])
+  await refreshUsage(fx.dollar)
+  expect(fx.reads.length).toBe(3)
 })
 
 test('a subagent transcript gone is forgotten with what it gave', async () => {

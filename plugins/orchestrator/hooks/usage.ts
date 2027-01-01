@@ -187,13 +187,28 @@ export function usageOf(book: UsageBook, now: number): DeckUsage {
 
 // The lines appended to `path` from byte `offset` on, `length` bytes of them: only the lines
 // a usage can be read from (the filter is loose, recordOf decides), then one line holding the
-// record separator and the bytes the complete lines spanned. A separator is appended after
-// the window, so the line it closes, the one still being written, is neither printed nor
-// counted; JSON escapes every control character, so no transcript line carries it. Bytes are
-// counted in the C locale, where awk's length is a byte count.
+// record separator and the bytes the complete lines spanned. The line still being written, past
+// the window or with no newline, is neither printed nor counted; JSON escapes every control
+// character, so no transcript line carries the separator. Perl reads the file itself: a reload
+// empties the book and reads every transcript of the session again, 3.3 GB of them seen on
+// 2027-01-01, and `tail -c +1 | head | awk` took 11 s of a core for 138 MB where this takes 0.03.
+// It stops before READ_BYTES printed, and the caller reads on from there: the host keeps the first
+// 4 MiB of a child's output, so the whole answer of a long transcript lost its last line, was no
+// answer, and the same bytes were read again at every pass. A line longer than that is counted alone.
+const READ_BYTES = 3 * 1024 * 1024
+const READER = `open my $f, "<:raw", $ARGV[0] or die; seek $f, $ARGV[1], 0; my ($n, $out) = (0, 0);
+while (my $l = <$f>) {
+  last if substr($l, -1) ne "\\n" || $n + length $l > $ARGV[2];
+  if (index($l, "\\"usage\\"") >= 0 && index($l, "assistant") >= 0 && length $l <= ${READ_BYTES}) {
+    last if $out + length $l > ${READ_BYTES};
+    $out += length $l;
+    print $l;
+  }
+  $n += length $l;
+}
+printf "\\036%d\\n", $n`
 export function appendedArgv(path: string, offset: number, length: number): string[] {
-  const awk = '/\\036$/ { exit } { n += length($0) + 1 } index($0, "\\"usage\\"") && index($0, "assistant") { print } END { printf "\\036%d\\n", n }'
-  return ['sh', '-c', `{ tail -c +"$2" "$1" | head -c "$3"; printf '\\036'; } | LC_ALL=C awk '${awk}'`, 'sh', path, String(offset + 1), String(length)]
+  return ['perl', '-e', READER, path, String(offset), String(length)]
 }
 
 // The reader's answer back: the matched lines and the bytes consumed; null when it is no

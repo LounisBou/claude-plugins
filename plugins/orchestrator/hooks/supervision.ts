@@ -4917,12 +4917,16 @@ async function readAppended($: Host<'fs' | 'process'>, book: UsageBook, path: st
   const size = (await $.fs.stat(path)).size
   if (typeof size !== 'number') throw new Error('no size')
   if (size < (book.files.get(path)?.offset ?? 0)) rewind(book, path)
-  const offset = book.files.get(path)?.offset ?? 0
-  if (size === offset) return
-  const run = await $.process.run(appendedArgv(path, offset, size - offset), { timeoutMs: USAGE_READ_MS, cwd: CHILD_CWD })
-  const read = run?.exitCode === 0 ? consumedOf(String(run.stdout ?? '')) : null
-  if (!read) throw new Error(`the reader exited ${run?.exitCode}`)
-  ingest(book, path, offset, read.text, read.consumed)
+  // A reading stops at what one answer may hold: the next starts where it stopped, until one finds no whole line left.
+  for (;;) {
+    const offset = book.files.get(path)?.offset ?? 0
+    if (size <= offset) return
+    const run = await $.process.run(appendedArgv(path, offset, size - offset), { timeoutMs: USAGE_READ_MS, cwd: CHILD_CWD })
+    const read = run?.exitCode === 0 ? consumedOf(String(run.stdout ?? '')) : null
+    if (!read) throw new Error(`the reader exited ${run?.exitCode}`)
+    if (read.consumed === 0) return
+    ingest(book, path, offset, read.text, read.consumed)
+  }
 }
 
 export async function refreshDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' | 'session' | 'ui' | 'prompt'>, bound = RELAY_BOUND_MS): Promise<void> {
