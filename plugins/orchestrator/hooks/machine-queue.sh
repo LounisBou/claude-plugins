@@ -88,7 +88,10 @@ room() {
 }
 
 [ "$cpus" -gt 0 ] 2>/dev/null || { echo start; exit 0; }
+# Asked over ssh, it outlives a call given up: its place would hold the others for nobody.
+asker=$(ps -o pid= -p "$PPID" 2>/dev/null)
 while :; do
+    [ -n "$asker" ] && [ -z "$(ps -o pid= -p "$PPID" 2>/dev/null)" ] && exit 0
     if first && room; then
         now=$(date +%s)
         # One short appended line is never interleaved with another's; the file is cut when it grows.

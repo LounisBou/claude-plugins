@@ -6463,6 +6463,13 @@ check "a core more stays free for whoever is at the screen, and for nobody once 
 echo 0 > "$QIDLE"; : > "$QHOME/started"
 check "a demand that waited past the limit starts on a busy machine" "start" "$(queue $((now - 1000)) 1 2 3)"
 check "and the next one waits for what it started to show" "wait" "$(queue $((now - 1000)) 1 2 1)"
+echo 0 > "$QIDLE"; : > "$QHOME/started"
+check "the script reads its demand from its own input, as it is given over ssh" "wait" \
+  "$({ echo "set -- $now 0 2 1 'whole s-one'"; cat "$ROOT/hooks/machine-queue.sh"; } | MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_CPUS=100 MACHINE_QUEUE_LOAD=100 MACHINE_QUEUE_STEP=0.2 MACHINE_QUEUE_UNTOUCHED=9999 sh -s)"
+MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_CPUS=100 MACHINE_QUEUE_LOAD=100 MACHINE_QUEUE_STEP=0.2 MACHINE_QUEUE_UNTOUCHED=9999 \
+  sh -c 'sh "$1" "$2" 0 2 30 > /dev/null & sleep 1; ls "$3" | grep -c "^0\."' sh "$ROOT/hooks/machine-queue.sh" "$now" "$QHOME" > "$QOUT"
+sleep 1.5
+check "a demand whose asker is gone gives its place back" "1|0" "$(cat "$QOUT")|$(find "$QHOME" -name '[01].*' | wc -l | tr -d ' ')"
 ln -s "$WORK" "$WORK/queue-link"
 check "a queue directory that is a link holds nobody and is not written" "start|no" \
   "$(MACHINE_QUEUE_HOME="$WORK/queue-link" sh "$ROOT/hooks/machine-queue.sh" "$now" 0 2 1)|$([ -e "$WORK/started" ] && echo yes || echo no)"
