@@ -167,7 +167,7 @@ test('a holder\'s to-do list is read under the data root, never one left on the 
 
 test('the deck is written under the data root, from the chains and the round there and the sleepers\' record of the protected root', async () => {
   const sleeper = (name: string): string => JSON.stringify([{ name, slept: '2026-11-21T09:00:00Z', dir: '/w', prs: [] }])
-  const entry = (id: string, from: string): string => `${JSON.stringify({ id, from, session: 's1', kind: 'operator', since: '2026-11-21T09:00:00Z', blocks: 'b', question: 'q?', choices: [], recommendation: null, status: 'open', at: '2026-11-21T09:00:00Z', answer: null })}\n`
+  const entry = (id: string, from: string): string => `${JSON.stringify({ v: 2, id, sender: { session: 's1', name: from, role: 'orchestrator', machine: 'm' }, subject: 's', context: 'c', ask: 'q?', choices: [], recommended: null, why: null, blocks: 'b', status: 'open', at: '2026-11-21T09:00:00Z', answer: null, seq: 1 })}\n`
   const files = new Map([
     [`${PROTECTED}/${DATA_ROOT_FILE}`, rootFile(DATA)],
     [`${PROTECTED}/sleeping.json`, sleeper('Orch: kept')], [`${DATA}/sleeping.json`, sleeper('Orch: planted')],

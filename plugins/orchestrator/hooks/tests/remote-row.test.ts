@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { DECLARATIONS } from '../wait.ts'
 import {
   ROW_MARKER, ROW_TEXT_CAP, REMOTE_STALE_AFTER_MS, PRS_CAP, parseRemoteRow, rowText, deliveryOf, remoteRowOf, withRemote,
-  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, replicaDrawn, type RemoteWorker, type RemoteRow,
+  prsInFlight, workersOf, parseLeftWorkers, leftWorkersText, withRemoteWorkers, type RemoteWorker, type RemoteRow,
 } from '../remote-row.ts'
 import { paneRows, leaveOwnRow, keepRemoteRow, readRemoteRows, type SessionRow } from '../supervision.ts'
 import { register } from '../register.ts'
@@ -854,14 +854,3 @@ test('the workers file never passes 16 KiB: the sender drops the last workers, a
   expect(parseLeftWorkers({ ...over, workers: all.slice(0, 2) })).not.toBeNull()
 })
 
-// A replica open in the round is counted by the status bar: it is drawn whether a row of its asker
-// travels or not (a coordinator registered on its machine stops its orchestrators leaving theirs),
-// hidden only by a row of its asker's name measured on another machine than the one it was asked on.
-test('a replica is drawn with no row of its asker, and hidden by its asker\'s row from another machine', () => {
-  const rows = withRemote({}, [remote()], Date.now(), REMOTE_STALE_AFTER_MS)
-  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'bench-mac', rows)).toBe(true)
-  expect(replicaDrawn({ name: 'Audit: far', role: 'auditor' }, 'other-mac', rows)).toBe(true)
-  expect(replicaDrawn({ name: 'Orch: far', role: 'orchestrator' }, 'bench-mac', rows)).toBe(true)
-  expect(replicaDrawn({ name: 'Orch: far', role: 'orchestrator' }, 'other-mac', rows)).toBe(false)
-  expect(replicaDrawn({ name: 'Orch: no row', role: 'orchestrator' }, 'bench-mac', {})).toBe(true)
-})

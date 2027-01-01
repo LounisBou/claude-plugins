@@ -50,7 +50,7 @@ import { SESSION_ENDED, answerAskedFromPane, askedAsEntry, clearFailed, closeRou
 import { entryFingerprint, roundEntry, roundEntryId, roundPath, plainText, textSpans, prPieces, repositoryOwners, isDue, dueText, isRoundKind, type RoundAnswer, type RoundDelivery, type RoundEntry } from './round.ts'
 import {
   accountOf, remoteRowOf, deliveryOf, isPeerOrigin, parseRemoteRow, type Fleet,
-  remoteKey, replicaDrawn, withRemote, isRemoteStale, isDeadRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
+  remoteKey, withRemote, isRemoteStale, isDeadRow, REMOTE_ROWS_DIR, REMOTE_SEEN_DIR, homeOf, successorOf, shownOf, leftShownText, parseLeftShown, remoteShownKey, REMOTE_SHOWN_DIR, SHOWN_LEFT_DIR, parseSuccessor, machineLabel, prsInFlight, prShaped, capPrs, ROW_MARKER, REMOTE_STALE_AFTER_MS, ROW_REFRESH_MS,
   seenKey, ROWS_LEFT_DIR, rowLeftName, fastLeftName, workersOf, leftWorkersText, parseLeftWorkers, remoteWorkersKey, withRemoteWorkers, workerViews, WORKERS_LEFT_DIR,
   type RemoteRow, type RemoteWorker, type LearntSuccessor,
 } from './remote-row.ts'
@@ -2429,12 +2429,8 @@ async function wakeForDue($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'process' 
   const present = new Set([...read.map(entry => entry.id), ...asked.map(entry => entry.id)])
   const now = Date.now()
   const hosted = await hostedSuccessors($, read, local, store.alive, new Set(asked.map(entry => entry.id)))
-  // A replica is due as the pane draws it (replicaDrawn) and with the pane closed only: open, the pane shows it and
-  // he answers there. The rows measured elsewhere are read only then.
-  const replicas = asked.filter(entry => entry.origin !== undefined && entry.status === 'open')
-  const remote = replicas.length > 0 && !paneOpen ? await readRemoteRows($) : []
-  const merged = withRemoteWorkers(withRemote(local, remote, now, REMOTE_STALE_AFTER_MS), remote)
-  const drawn = new Set(replicas.filter(entry => !paneOpen && replicaDrawn(entry.sender, entry.origin!.machine, merged)).map(entry => entry.id))
+  // A question is due as the pane draws it, whatever its asker, but a replica with the pane closed only: open, he answers there.
+  const drawn = new Set(asked.filter(entry => entry.status === 'open' && (entry.origin === undefined || !paneOpen)).map(entry => entry.id))
   // A question the coordinator asked itself is never due to it: it holds it in its own turn already.
   const own = await $.session.id()
   const dueBeside = (woken: readonly string[]) => (entry: RoundEntry) =>
@@ -3231,15 +3227,13 @@ export function register(on: On<Held>, declarations: Declarations = DECLARATIONS
         none = WORDS.noSession
         // Stat before the read: a write landing between the two is seen by the next tick.
         pane.roundSeen = await roundMtime($)
-        // A question asked with `ask` is drawn while its asker has a live row on this machine, as an entry is.
-        // One moved to a successor by its name alone is drawn while a live record of that name hosts it.
-        // A replica of one asked on another machine, unless a live row of its asker's name was measured elsewhere (replicaDrawn).
+        // Every open question is drawn, whatever is known here of the session that asks it: one whose asker had no row was
+        // « 1 » in the status bar and « none » here (the operator, 2027-01-01: « Je dois voir toutes les questions de toutes
+        // les sessions dans le panneau de supervision »). One moved to a successor no record hosts is closed by this reading.
         const allAsked = await readAsked($)
         const hostedAsked = await hostedSuccessors($, allAsked.map(askedAsEntry), local, alive, new Set(allAsked.map(entry => entry.id)))
-        const localAsked = allAsked.filter(entry => entry.origin !== undefined
-          ? replicaDrawn(entry.sender, entry.origin.machine, merged)
-          : sessionKey(entry.sender.session) in local || hostedAsked.has(entry.id))
-        asked = askedGroups(localAsked).flat()
+        const localAsked = allAsked.filter(entry => entry.origin !== undefined || sessionKey(entry.sender.session) in local || hostedAsked.has(entry.id))
+        asked = askedGroups(allAsked.some(entry => entry.status === 'open' && entry.sender.session === '') ? await readAsked($) : allAsked).flat()
         pending = asked.length
         // An answer to a question asked with `ask` not delivered, while its asker has a row here;
         // none for an entry its sender withdrew, whose answer nobody waits for any more (a
@@ -4752,7 +4746,7 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
     if (row.role === 'orchestrator') prs.set(key, await pullRequestsOf($, key.slice('sessions/'.length), row))
   }
   const asked: Asked[] = []
-  const entries = await readRound($, text => {
+  await readRound($, text => {
     const entry = parseAsked(text)
     if (entry) asked.push(entry)
   })
@@ -4760,9 +4754,8 @@ export async function writeDeck($: Host<'clock' | 'env' | 'fs' | 'plugin' | 'pro
   const deck = deckOf({
     machine: await machineOf($), now, local, chains, prs,
     remote, sessions,
-    // The relay's entries and the questions asked with `ask`, each its own object in the round; one
-    // his prompt claimed in its asker's tab is gone from the round, as the pane and the wake read it.
-    round: [...entries.map(read => read.entry), ...asked.filter(entry => !entry.claimed).map(askedAsEntry)],
+    // The questions the pane draws and no other, so the bar never counts one he cannot see there.
+    round: askedGroups(asked).flat().map(askedAsEntry),
     waiting: (await readWaiting($, { open, asked })).entries,
     sleepingText: String(await $.fs.read(`${await stateDir($)}/sleeping.json`).catch(() => '')),
   })
