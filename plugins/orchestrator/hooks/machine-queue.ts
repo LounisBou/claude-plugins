@@ -117,10 +117,10 @@ const ROUNDS = 3
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>
 
 /** Waits for the machine's turn, and gives the seconds it took. A queue that fails holds nobody. */
-async function turn($: Held, demand: Demand, clock: () => number): Promise<number> {
+async function turn($: Held, demand: Demand, clock: () => number, who: string): Promise<number> {
   const asked = Math.floor(clock() / 1000)
   for (let round = 0; round < ROUNDS; round++) {
-    const argv = [`${$.plugin.root}/hooks/machine-queue.sh`, String(asked), demand === 'whole' ? '1' : '0', String(coresOf(demand)), String(WAIT_SECONDS)]
+    const argv = [`${$.plugin.root}/hooks/machine-queue.sh`, String(asked), demand === 'whole' ? '1' : '0', String(coresOf(demand)), String(WAIT_SECONDS), `${demand} ${who}`]
     const { exitCode, stdout } = await $.process.run(argv, { timeoutMs: WAIT_MS, cwd: CHILD_CWD })
     if (exitCode !== 0 || String(stdout).trim() !== 'wait') break
   }
@@ -151,8 +151,9 @@ export function register(on: On<Held>, clock: () => number = Date.now): void {
     if (demand === 'light') return next(e)
     let waited = 0
     try {
-      waited = await turn($, demand, clock)
-      if (waited >= TOLD_SECONDS) await logLine($, 'machine-queue', `${demand} waited ${waited} s, ${e.agentId ? 'agent' : 'session'} ${await $.session.id()}`)
+      const who = `${await $.session.id()} ${e.agentId || 'session'}`
+      waited = await turn($, demand, clock, who)
+      if (waited >= TOLD_SECONDS) await logLine($, 'machine-queue', `${demand} waited ${waited} s, ${who}`)
     } catch (err) {
       await logLine($, 'machine-queue', `not asked: ${messageOf(err)}`)
     }

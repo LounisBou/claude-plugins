@@ -1,11 +1,13 @@
 #!/bin/sh
-# hooks/machine-queue.sh <asked> <rank> <cores> [seconds]
+# hooks/machine-queue.sh <asked> <rank> <cores> [seconds] [who]
 # The machine's one queue for what its sessions start, every project and every account together
 # (machine-queue.ts says which command asks). It waits until the machine has <cores> cores free and
 # no earlier demand is waiting, then prints « start » ; « wait » when <seconds> pass first, and the
 # caller asks again with the same <asked>, which keeps its place.
 #   <asked>  the second the demand was first made
 #   <rank>   0 goes before 1 whatever the hour: a targeted run before a whole suite
+#   [who]    what is started and by which session, kept beside it in « started »: a heavy command of a
+#            transcript that has no line there went around the queue
 # Nothing is stopped or killed, and nothing is held while the machine has room. A demand older than
 # OVERDUE starts as soon as no other has in the last SETTLE seconds, so a machine kept busy by
 # something else delays a run and never forbids it. While someone is at the screen, SCREEN cores more
@@ -15,6 +17,7 @@
 asked=$1
 rank=$2
 need=$3
+who=${5:-}
 limit=$(( $(date +%s) + ${4:-540} ))
 LC_ALL=C
 PATH=$PATH:/usr/bin:/bin:/usr/sbin:/sbin
@@ -89,8 +92,8 @@ while :; do
     if first && room; then
         now=$(date +%s)
         # One short appended line is never interleaved with another's; the file is cut when it grows.
-        [ "$(wc -l < "$started")" -gt 500 ] && tail -n 100 "$started" > "$started.$$" && mv -f "$started.$$" "$started"
-        echo "$now $need" >> "$started"
+        [ "$(wc -l < "$started")" -gt 4000 ] && tail -n 2000 "$started" > "$started.$$" && mv -f "$started.$$" "$started"
+        echo "$now $need${who:+ $who}" >> "$started"
         echo start
         exit 0
     fi

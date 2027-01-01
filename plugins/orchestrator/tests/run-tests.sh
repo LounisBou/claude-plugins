@@ -6445,7 +6445,8 @@ queue() { MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_
 now=$(date +%s)
 echo 90 > "$QIDLE"
 check "with room on the machine a run starts at once" "start" "$(queue "$now" 0 2 3)"
-echo 0 > "$QIDLE"
+check "the register names what was started and by which session, after the two words the queue reads" "2 targeted s-one a-two" "$(queue "$now" 0 2 3 'targeted s-one a-two' >/dev/null; tail -1 "$QHOME/started" | cut -d' ' -f2-)"
+echo 0 > "$QIDLE"; : > "$QHOME/started"
 check "with none it is still waiting when its seconds are over, and leaves no demand behind" "wait|0" \
   "$(queue "$now" 0 2 1)|$(find "$QHOME" -name '[01].*' | wc -l | tr -d ' ')"
 : > "$QHOME/0.000000000001.999999"
