@@ -7,9 +7,11 @@
 // that is sure: cores free with no run waiting, and a run that has truly waited long. Between the two, or on a reading
 // that is not whole, it says nothing. It never says to launch nothing, wakes nobody, refuses and holds nothing: what
 // protects the machine is its queue (machine-queue.ts). A bound on the agents at work was tried on the recorded day of
-// 2027-01-01 and left out: on eight cores it held for 106 minutes out of 604, 98 of them with no run waiting.
+// 2027-01-01 and left out: on eight cores it held for 106 minutes out of 604, 98 of them with no run waiting. Free cores
+// are the usual state, and the account's week runs out before them: its share used stands beside them, as a fact.
+import { isStale, parseQuota, QUOTA_DIR } from '../core/quota.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { CHILD_CWD, logLine } from './module-io.ts'
+import { CHILD_CWD, configDir, logLine, stateDir } from './module-io.ts'
 import { limitsOf, READ_ARGV, readingOf, stateOf } from './mem-watch.ts'
 import { sessionRole } from './supervision.ts'
 
@@ -22,8 +24,10 @@ export type Room = { cores: number; free: number; waiting: number; oldest: numbe
 const CORES_EACH = 2
 /** A run that waited this long waits for the machine, not for its turn: on the recorded day none of 2300 did. */
 export const LONG_SECONDS = 300
-/** Agents launched or ended together are told once. */
-export const AGAIN_MS = 20_000
+/** The same sign is said again only after this long: a line read at every agent's end is no longer read. */
+export const AGAIN_MS = 30 * 60_000
+/** Agents launched or ended together are read once. */
+export const TOGETHER_MS = 20_000
 
 // Prints the cores, the idle share, the runs waiting and the seconds the oldest has waited.
 const READER = `PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"; LC_ALL=C; export LC_ALL
@@ -40,12 +44,20 @@ export function roomOf(text: string, short: boolean): Room | null {
   return { cores, free: Math.floor(idle * cores / 100), waiting, oldest, short }
 }
 
-/** The line a reading gives, null when it shows neither sign. */
-export function roomText(room: Room): string | null {
-  if (room.waiting === 0 && !room.short && room.free >= CORES_EACH) {
-    return `[module] ${room.free} of this machine's ${room.cores} cores are free and no run waits: if what is left splits into parts that touch different files, more agents can take them now.`
+/** The sign a reading shows, null for neither. */
+export type Sign = 'free' | 'waits' | null
+export function signOf(room: Room): Sign {
+  if (room.waiting > 0) return room.oldest >= LONG_SECONDS ? 'waits' : null
+  return !room.short && room.free >= CORES_EACH ? 'free' : null
+}
+
+/** The line a reading gives, null when it shows neither sign; `week`, the account's week, stands beside free cores. */
+export function roomText(room: Room, week = ''): string | null {
+  const sign = signOf(room)
+  if (sign === 'free') {
+    return `[module] ${room.free} of this machine's ${room.cores} cores are free and no run waits: if what is left splits into parts that touch different files, more agents can take them now.${week && ` ${week}`}`
   }
-  if (room.waiting > 0 && room.oldest >= LONG_SECONDS) {
+  if (sign === 'waits') {
     return `[module] On this machine ${room.waiting} run${room.waiting > 1 ? 's wait' : ' waits'} for a free core, the oldest for ${Math.floor(room.oldest / 60)} min. Nothing has to stop: among the parts not started yet, fewer and larger ones will now go faster than many small ones.`
   }
   return null
@@ -60,20 +72,38 @@ async function readRoom($: Held): Promise<Room | null> {
   return roomOf(String(read.stdout), reading === null || stateOf(reading, limitsOf({}, reading.memBytes)) !== 'calm')
 }
 
+/** The share of its week the session's account has used, as a fact; empty when no status line has read it lately. */
+async function weekOf($: Held, now: number): Promise<string> {
+  const config = await configDir($)
+  const dir = `${await stateDir($)}/${QUOTA_DIR}`
+  for (const file of await $.fs.list(dir).catch(() => [])) {
+    if (!file.name.endsWith('.json')) continue
+    const quota = await $.fs.read(`${dir}/${file.name}`).then(text => parseQuota(JSON.parse(String(text))), () => null).catch(() => null)
+    const week = quota?.seven_day
+    if (!quota || !week || quota.config.replace(/\/+$/, '') !== config || isStale(quota, now) || week.resets_at * 1000 <= now) continue
+    return `Your account has used ${Math.round(week.used_percentage)} % of its week, which starts again at ${new Date(week.resets_at * 1000).toISOString().slice(0, 16)}Z.`
+  }
+  return ''
+}
+
 /** An agent's own end, as the host tells it: a command's has another summary, and an agent that waits on its own work is not done. */
 export const agentEnded = (text: string): boolean => /<summary>Agent "[\s\S]*<\/summary>/.test(text) && !/<summary>Agent "[^<]*" is waiting on /.test(text)
 
-type Memory = { toldAt: number; clock: () => number }
+type Memory = { readAt: number; told: Sign; toldAt: number; clock: () => number }
 
 /** The line to add, null when there is none to say; a reading that fails says nothing. */
 async function lineNow($: Held, memory: Memory): Promise<string | null> {
   const now = memory.clock()
-  if (now - memory.toldAt < AGAIN_MS) return null
-  memory.toldAt = now
+  if (now - memory.readAt < TOGETHER_MS) return null
+  memory.readAt = now
   try {
     if ((await sessionRole($, await $.session.id())) !== null) return null
     const room = await readRoom($)
-    return room === null ? null : roomText(room)
+    const sign = room === null ? null : signOf(room)
+    if (room === null || sign === null || (sign === memory.told && now - memory.toldAt < AGAIN_MS)) return null
+    memory.told = sign
+    memory.toldAt = now
+    return roomText(room, await weekOf($, now))
   } catch (err) {
     await logLine($, 'machine-room', messageOf(err))
     return null
@@ -81,7 +111,7 @@ async function lineNow($: Held, memory: Memory): Promise<string | null> {
 }
 
 export function register(on: On<Held>, clock: () => number = Date.now): void {
-  const memory: Memory = { toldAt: -Infinity, clock }
+  const memory: Memory = { readAt: -Infinity, told: null, toldAt: -Infinity, clock }
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const out = await next(e)
     if (e.agentId || typeof out !== 'object' || out === null || 'deny' in out || ('isError' in out && out.isError)) return out

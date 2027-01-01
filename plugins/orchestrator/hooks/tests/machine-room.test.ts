@@ -1,28 +1,30 @@
 // hooks/tests/machine-room.test.ts
 // The room left on the machine, said to a session of no role as it launches an agent and as one ends.
 import { expect, test } from 'claude-code/testing'
-import { AGAIN_MS, agentEnded, LONG_SECONDS, register, roomOf, roomText } from '../machine-room.ts'
+import { AGAIN_MS, agentEnded, LONG_SECONDS, register, roomOf, roomText, TOGETHER_MS } from '../machine-room.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
 
 type World = Host<Noun>
 
 const CALM = '1\ntotal = 2048.00M  used = 100.00M  free = 1948.00M\n25769803776\n'
+const NOW = Date.parse('2027-01-02T00:00:00Z')
 const FULL = CALM.replace('1\n', '4\n')
 const ended = (summary: string) => `<task-notification>\n<status>completed</status>\n<summary>${summary}</summary>\n</task-notification>`
 
 // A machine that reads as `room`, and a session named `name`.
-function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM) {
-  const state = { now: 0, room, readings: 0 }
+function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM, quota?: object) {
+  const state = { now: NOW, room, readings: 0 }
   const $ = hostOf({
     env: { get: async (key: string) => (key === 'HOME' ? '/home' : undefined) },
     session: { id: async () => 's-1', cwd: async () => '/repo' },
     fs: {
       read: async (path: string) => {
         if (name !== null && path.endsWith('/store/sessions/s-1')) return JSON.stringify({ role: null, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: '2027-01-02T00:00:00.000Z' })
+        if (quota !== undefined && path.endsWith('/quota/a.json')) return JSON.stringify({ version: 1, account: 'a', config: '/home/.claude', at: '2027-01-01T23:50:00Z', seven_day: { used_percentage: 58.6, resets_at: Date.parse('2027-01-04T13:00:00Z') / 1000 }, ...quota })
         throw new Error('ENOENT')
       },
-      list: async () => [], exists: async () => false, write: async () => undefined,
+      list: async (dir: string) => (quota !== undefined && dir.endsWith('/quota') ? [{ name: 'a.json', kind: 'file' as const }] : []), exists: async () => false, write: async () => undefined,
     },
     process: {
       run: async (argv: readonly string[]) => {
@@ -74,13 +76,26 @@ test('an agent that ends says it too; a command that ends, an agent that waits a
   expect(agentEnded(ended('Agent "Fix the lists" is waiting on its own background work'))).toBe(false)
 })
 
-test('agents launched together are told once, and again later', async () => {
+test('agents launched together are read once; the same sign is said again after half an hour, another one at once', async () => {
   const w = world(null)
   const all = await Promise.all([w.launch(), w.launch(), w.launch()])
   expect(all.filter(out => out.context !== undefined).length).toBe(1)
   expect(w.state.readings).toBe(1)
-  w.state.now = AGAIN_MS
+  w.state.now += TOGETHER_MS
+  expect((await w.launch()).context).toBe(undefined)
+  w.state.now += TOGETHER_MS
+  w.state.room = '8\n0\n2\n600\n'
+  expect((await w.launch()).context?.[0]).toContain('the oldest for 10 min')
+  w.state.now += AGAIN_MS
   expect((await w.launch()).context?.length).toBe(1)
+})
+
+test('the share of the week used stands beside free cores, and only when it is the session\'s account, read lately', async () => {
+  const said = async (quota?: object) => (await world(null, undefined, undefined, quota).launch()).context?.[0] ?? ''
+  expect(await said({})).toContain('take them now. Your account has used 59 % of its week, which starts again at 2027-01-04T13:00Z.')
+  for (const quota of [undefined, { at: '2027-01-01T20:00:00Z' }, { config: '/home/.other' }, { version: 9 }, { seven_day: { used_percentage: 3, resets_at: 1 } }]) {
+    expect(await said(quota)).toMatch(/take them now\.$/)
+  }
 })
 
 test('a role, an agent of the session and a refused launch are told nothing', async () => {
