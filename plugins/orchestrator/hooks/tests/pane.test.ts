@@ -1933,15 +1933,15 @@ test('the pane draws the first question asked with ask from its fields, its aske
   expect(lines.some(line => /Question \d of \d/.test(line))).toBe(false)
 })
 
-test('a question asked with ask alone takes the place of the none line, and one whose asker has no live row is not drawn', async () => {
+test('a question asked with ask alone takes the place of the none line, one whose asker has no row drawn as well, and counted', async () => {
   const { fx, render } = await askingPane([])
   fx.files.set(`${ROUND}/q-low.json`, JSON.stringify(askedObject('low', 'Orch: low', '2026-10-18T10:04:00.000Z')) + '\n')
   fx.files.set(`${ROUND}/q-gone.json`, JSON.stringify(askedObject('gone', 'Orch: gone', '2026-10-18T10:03:00.000Z')) + '\n')
   fx.files.set(`${ROUND}/q-done.json`, JSON.stringify(askedObject('low', 'Orch: low', '2026-10-18T10:02:00.000Z', { status: 'answered', subject: 'settled' })) + '\n')
   const drawn = texts(await render())
-  expect(drawn).toContain('Questions for you — 1 pending')
-  expect(drawn).toContain('Orch: low · orchestrator · box-1')
-  expect(drawn.some(t => t.includes('Orch: gone') || t.includes('settled'))).toBe(false)
+  expect(drawn).toContain('Questions for you — 2 pending')
+  expect(drawn).toContain('Orch: gone · orchestrator · box-1')
+  expect(drawn.some(t => t.includes('settled'))).toBe(false)
   expect(drawn).not.toContain('none')
   // The rows the pane counts for its window are the rows it draws.
   expect(await countedRows(render)).toBe(drawScreen(await render({ bodyColumns: 200 }), 198).length)
@@ -3382,15 +3382,14 @@ function remoteRow(fx: Fx, name: string, machine: string, updatedAt = new Date()
   }) + '\n')
 }
 
-test('a replica of a question asked with ask on another machine is drawn with no row of its asker, hidden by a row of its asker measured on another machine', async () => {
+test('a replica of a question asked with ask on another machine is drawn whatever row its asker has, or none', async () => {
   const replica = askedObject('s-far', 'Orch: belt', '2026-10-30T10:04:00.000Z', { origin: { machine: 'far', address: FAR } })
   const { fx, render } = await askedPane([replica])
   const drawnNow = async () => texts(await render())
   // No remote row (a coordinator registered on its machine stops its rows travelling): drawn all the same, as the status bar counts it.
   expect(await drawnNow()).toContain('Questions for you — 1 pending')
-  // A row of its asker's name measured on another machine: not drawn.
   remoteRow(fx, 'Orch: belt', 'near')
-  expect((await drawnNow()).some(t => t === 'Orch: belt · orchestrator · box-1' || t.startsWith('Questions for you —'))).toBe(false)
+  expect(await drawnNow()).toContain('Questions for you — 1 pending')
   remoteRow(fx, 'Orch: belt', 'far')
   const drawn = await drawnNow()
   expect(drawn).toContain('Questions for you — 1 pending')
@@ -3689,9 +3688,8 @@ const redraw = async (fx: Fx, handlers: Handlers) => drawnTree(await handlers['u
 
 // --- a question moved to a successor not measured yet ------------------------------------------
 
-// (d2): a successor has no row until its first turn ends, minutes after the move; its session runs
-// all the same, and the host's own record of it says so.
-test('a question asked with ask moved to a successor not measured yet is drawn', async () => {
+// The operator, 2027-01-01: « Je dois voir toutes les questions de toutes les sessions dans le panneau de supervision ».
+test('a question whose asker has no row is drawn, whatever the host\'s records say of its session', async () => {
   const moved = askedObject('s-two', 'Orch: belt-2', '2026-11-04T17:10:00.000Z', { id: 'q-moved-1', movedFrom: 's-old', seq: 2 })
   const drawnWith = async (record: object | null, asked: Record<string, unknown> = moved) => {
     const fx = fakeDollar({ launchName: 'Coord: main' })
@@ -3700,13 +3698,11 @@ test('a question asked with ask moved to a successor not measured yet is drawn',
     return JSON.stringify(await coordinatorRender(fx, undefined, askedEvent))
   }
   expect(await drawnWith({ pid: 777, sessionId: 's-two', name: 'Orch: belt-2' })).toContain('Questions for you — 1 pending')
-  // The host's record of a process that no longer runs, or of another session, is no successor.
-  for (const record of [{ pid: 999, sessionId: 's-two', name: 'Orch: belt-2' }, { pid: 777, sessionId: 's-other', name: 'Orch: belt-2' }, null]) {
-    expect(await drawnWith(record)).not.toContain('pending')
-  }
-  // A question no successor took, its session with no row, is not drawn on a live record alone.
   const { movedFrom: _from, ...plain } = moved as Record<string, unknown>
-  expect(await drawnWith({ pid: 777, sessionId: 's-two' }, plain)).not.toContain('pending')
+  for (const record of [{ pid: 999, sessionId: 's-two', name: 'Orch: belt-2' }, { pid: 777, sessionId: 's-other', name: 'Orch: belt-2' }, null]) {
+    expect(await drawnWith(record)).toContain('Questions for you — 1 pending')
+    expect(await drawnWith(record, plain)).toContain('Questions for you — 1 pending')
+  }
 })
 
 // A move whose successor's session was not resolved names none: the host's record of a live

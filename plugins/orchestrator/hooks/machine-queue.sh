@@ -1,0 +1,85 @@
+#!/bin/sh
+# hooks/machine-queue.sh <asked> <rank> <cores> [seconds]
+# The machine's one queue for what its sessions start, every project and every account together
+# (machine-queue.ts says which command asks). It waits until the machine has <cores> cores free and
+# no earlier demand is waiting, then prints « start » ; « wait » when <seconds> pass first, and the
+# caller asks again with the same <asked>, which keeps its place.
+#   <asked>  the second the demand was first made
+#   <rank>   0 goes before 1 whatever the hour: a targeted run before a whole suite
+# Nothing is stopped or killed, and nothing is held while the machine has room. A demand older than
+# OVERDUE starts as soon as no other has in the last SETTLE seconds, so a machine kept busy by
+# something else delays a run and never forbids it.
+asked=$1
+rank=$2
+need=$3
+limit=$(( $(date +%s) + ${4:-540} ))
+LC_ALL=C
+PATH=$PATH:/usr/bin:/bin:/usr/sbin:/sbin
+export LC_ALL PATH
+home=${MACHINE_QUEUE_HOME:-/tmp/machine-queue-$(id -u)}
+# What was just started does not show yet in the processor's figures: its cores are counted by hand.
+SETTLE=15
+OVERDUE=${MACHINE_QUEUE_OVERDUE:-900}
+
+# A queue that cannot be kept holds nobody. A directory another user planted is not used.
+umask 077
+mkdir -p "$home" 2>/dev/null
+if [ -L "$home" ] || [ ! -O "$home" ] || [ ! -w "$home" ]; then echo start; exit 0; fi
+
+started="$home/started"
+ticket="$home/$rank.$(printf '%012d' "$asked").$$"
+: > "$ticket" && : >> "$started" || { echo start; exit 0; }
+trap 'rm -f "$ticket"' EXIT
+trap 'exit 130' INT TERM HUP
+
+cpus=${MACHINE_QUEUE_CPUS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 0)}
+
+load() {
+    if [ -r /proc/loadavg ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }'; fi
+}
+
+# The share of the processor left idle over one second, in percent.
+idle() {
+    if [ -n "${MACHINE_QUEUE_IDLE:-}" ]; then cat "$MACHINE_QUEUE_IDLE"; return; fi
+    if [ -r /proc/loadavg ]; then vmstat 1 2 2>/dev/null | awk 'END { print $15 }'
+    else iostat -n 0 -c 2 -w 1 2>/dev/null | awk 'END { print $3 }'; fi
+}
+
+# The cores asked by what started in the last $1 seconds.
+recent() {
+    awk -v since="$(( $(date +%s) - $1 ))" '$1 > since { cores += $2 } END { print cores + 0 }' "$started" 2>/dev/null || echo 0
+}
+
+first() {
+    for other in "$home"/[01].*; do
+        [ "$other" = "$ticket" ] && return 0
+        kill -0 "${other##*.}" 2>/dev/null && return 1
+        rm -f "$other"
+    done
+    return 0
+}
+
+room() {
+    just=$(recent "$SETTLE")
+    [ $(( $(date +%s) - asked )) -ge "$OVERDUE" ] && [ "${just:-0}" = 0 ] && return 0
+    # The load follows by a minute: it is believed only when low, with nothing started since.
+    if [ "$(recent 120)" = 0 ] && awk -v l="${MACHINE_QUEUE_LOAD:-$(load)}" -v c="$cpus" 'BEGIN { exit !(l != "" && l * 2 <= c) }'; then return 0; fi
+    share=$(idle)
+    # An unread processor holds nobody.
+    [ -n "$share" ] || return 0
+    awk -v i="$share" -v c="$cpus" -v j="${just:-0}" -v n="$need" 'BEGIN { exit !(i * c / 100 - j >= n) }'
+}
+
+[ "$cpus" -gt 0 ] 2>/dev/null || { echo start; exit 0; }
+while :; do
+    if first && room; then
+        now=$(date +%s)
+        # One short appended line is never interleaved with another's; the file is cut when it grows.
+        [ "$(wc -l < "$started")" -gt 500 ] && tail -n 100 "$started" > "$started.$$" && mv -f "$started.$$" "$started"
+        echo "$now $need" >> "$started"
+        echo start
+        exit 0
+    fi
+    [ "$(date +%s)" -ge "$limit" ] && { echo wait; exit 0; }
+    sleep "${MACHINE_QUEUE_STEP:-2}"
+done

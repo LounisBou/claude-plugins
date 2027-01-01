@@ -235,10 +235,15 @@ function parseSeen(text: string): string | null {
   }
 }
 
-// The message a recorded request travels as: his words, when he said them, who carried them, the item's number.
-function messageOfRequest(item: TodoItem, set: { words: string; said_at: string; from: string; images?: readonly string[] }, now: Date): string {
+// The message a recorded request travels as: his words, when he said them, who carried them, the item's number. To a
+// session that may run on another machine (`elsewhere`) no number is given: its own list, there, has its own.
+function messageOfRequest(item: TodoItem, set: { words: string; said_at: string; from: string; images?: readonly string[] }, now: Date, elsewhere = false): string {
   const closing = item.fast ? 'His voie rapide: it holds no done, closed only on his ending words.' : `close it with todo done ${item.id} and its outcome.`
   const images = todoImagesLine(set)
+  if (elsewhere) {
+    return `A request carried by ${set.from} at ${now.toISOString().slice(0, 19)}Z: « ${set.words} » (he said it at ${set.said_at}).${images ? ` His ${images}.` : ''}`
+      + ' Read your list with todo list: if it is not there yet, record it with todo add, and close it there with its outcome.'
+  }
   return `To-do ${item.id}, recorded in your list, carried by ${set.from} at ${now.toISOString().slice(0, 19)}Z: « ${set.words} » (he said it at ${set.said_at}).${images ? ` His ${images}.` : ''}`
     + ` Read your list with todo list; ${closing}`
 }
@@ -290,11 +295,12 @@ async function add($: Held, me: { name: string; role: string }, e: Record<string
   // A send that throws is a send that failed: the item is written, and the model must be told so, or it retries and duplicates it.
   let sent: Awaited<ReturnType<Held['session']['send']>>
   try {
-    sent = await $.session.send({ to, text: messageOfRequest(made.item, set, now) })
+    sent = await $.session.send({ to, text: messageOfRequest(made.item, set, now, remote === 'nowhere') })
   } catch (err) {
     await logLine($, 'todo', `to-do ${made.item.id} recorded for ${holderOf(to)}, the send threw: ${messageOf(err)}`)
     return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}; the send failed: ${messageOf(err)}${await left()}`)
   }
+  if (sent.isDelivered && remote === 'nowhere') return { result: `Sent to ${holderOf(to)}, which has no row on this machine: its own list gives the request its number.` }
   if (sent.isDelivered) return { result: `Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, and sent.` }
   return refuse(`Recorded as to-do ${made.item.id} in the list of ${holderOf(to)}, but not sent: ${sent.reason}. The next session of that name reads the list; send it the words again if it must know now.${await left()}`)
 }
@@ -350,6 +356,16 @@ export async function leaveMessage($: Held, to: string, text: string, now: Date 
   return leaveLine($, to, MESSAGE_LINE + JSON.stringify(line), `${now.getTime()}-${Math.random().toString(36).slice(2, 10)}`)
 }
 
+// Whoever coordinates: what a machine that knows no coordinator's name writes to.
+const ANY_COORDINATOR = 'the coordinator'
+
+/** A message left for the coordinator that pulls this machine, whatever its name: null once left, why it could not be otherwise. */
+export async function leaveForAnyCoordinator($: Host<'env' | 'fs' | 'process' | 'clock' | 'session'>, text: string, now: number = Date.now()): Promise<string | null> {
+  if ((await machinesOf($)).size > 0) return 'this machine is the one that pulls the others'
+  const line: Message = { to: ANY_COORDINATOR, from: 'The module', text }
+  return leaveLine($, ANY_COORDINATOR, MESSAGE_LINE + JSON.stringify(line), `${now}-${Math.random().toString(36).slice(2, 10)}`)
+}
+
 /** A message left on another machine, or null for any other line. */
 export function parseMessageLine(line: string): Message | null {
   if (!line.startsWith(MESSAGE_LINE)) return null
@@ -364,7 +380,7 @@ export function parseMessageLine(line: string): Message | null {
 /** A message left for this session, given to it: false for another's, left there. */
 export async function takeMessage($: Listing & Host<'prompt'>, message: Message, machine: string): Promise<boolean> {
   const me = await whoAmI($)
-  if (me === null || holderOf(me.name) !== holderOf(message.to)) return false
+  if (me === null || (message.to === ANY_COORDINATOR ? roleOf(me.name) !== 'coordinator' : holderOf(me.name) !== holderOf(message.to))) return false
   if (await standingDown($, await $.session.id(), async () => me.name)) return false
   // Not awaited: the host holds a prompt submitted over a running turn until that turn ends, and the pull would wait with it.
   void Promise.resolve($.prompt.submit({ text: `[module] ${message.from} on ${machine} writes to you:\n${message.text}` }))
