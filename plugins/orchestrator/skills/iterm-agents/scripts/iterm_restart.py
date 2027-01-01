@@ -300,11 +300,16 @@ def switch(launcher, args):
     print("switch: the cache is per account: the whole context of session %s is written again" % sid,
           file=sys.stderr)
     name = record.get("name") or pane.name
-    program = "%s -l %s" % (ia.LOGIN_SHELL, ia.write_launch_script(line, name, "switch"))
-    # Read again, then written last, every refusal passed: the session that stays keeps its owner.
-    at_rest()
+    # The host that ends writes its own account once more, a second after the pane took it down (2026-12-25,
+    # 2027-01-01: the new one then stopped on « This session belongs to another account »). So the owner is
+    # written from the pane, once that host is gone, for ten seconds at the most and half the switch's own bound.
     with ia.on_plan(target):
-        ia.move_session_owner(sid, target)
+        owned = ia.move_session_owner(sid, target, write="words") or ":"
+    gone = "n=0; while kill -0 %s 2>/dev/null && [ $n -lt %d ]; do sleep 0.2; n=$((n + 1)); done" % (
+        pid, min(50, int(ia.SPAWN_TIMEOUT * 2.5)))
+    program = "%s -l %s" % (ia.LOGIN_SHELL, ia.write_launch_script("%s\n%s\n%s" % (gone, owned, line), name, "switch"))
+    # Read again last, every refusal passed.
+    at_rest()
     ia.tmux_out(term.on(["respawn-pane", "-k", "-t", pane.pane, program]), "switch")
 
     def pane_says(call, *words):

@@ -172,8 +172,8 @@ test('an account whose week is nearly used up is told once a week; a lower or an
   const w = world()
   const now = Date.parse('2027-01-01T12:00:00Z')
   // A data root kept elsewhere holds none of the status lines' readings.
-  w.files.set(dataRootFileOf('/home/.claude/claude-orchestrator'), JSON.stringify({ version: ROOTS_CONTRACT.file_version, dir: '/home/shared/data' }))
-  expect(dataRootOf('x', w.files.get(dataRootFileOf('/home/.claude/claude-orchestrator')))).toBe('/home/shared/data')
+  w.files.set(dataRootFileOf('/home/.claude/claude-orchestrator'), JSON.stringify({ version: ROOTS_CONTRACT.file_version, dir: '/shared/data' }))
+  expect(dataRootOf('x', w.files.get(dataRootFileOf('/home/.claude/claude-orchestrator')))).toBe('/shared/data')
   const reading = (account: string, used: number, at: string, resets = 1_798_830_000) =>
     w.files.set(`/home/.claude/claude-orchestrator/quota/${account}.json`, JSON.stringify({ version: 1, account, config: '/home/.claude', seven_day: { used_percentage: used, resets_at: resets }, at }))
   reading('a', 93, '2027-01-01T11:58:00Z')

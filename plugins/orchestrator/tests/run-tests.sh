@@ -3220,7 +3220,12 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
     sw_reset "$1" "$2"; before=$(sw_panes)
     sw_env bash "$AGENT" switch --tty "${5:-$SW1}" --expect-title "$3" --plan "$4" > "$WORK/sw.out" 2>&1
     printf '%s|%s|%s' "$?" "$(grep -c "^ERROR: switch: $SWSAYS" "$WORK/sw.out")" "$([ "$before" = "$(sw_panes)" ] && echo untouched)"; }
-  sw_reset "$AIHBOX" idle; SWBEFORE="$(sw_of 1 window_id) $(sw_of 1 pane_id)"
+  # The host that leaves writes its own account once more, a second after its pane took it down.
+  SWDYING="$WORK/sw-dying-box.py"
+  { printf '%s\n' "import signal, sys, time" "def last(*_):" "    time.sleep(1)" \
+      "    open('$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl', 'a').write('{\"type\":\"session-owner\",\"accountUuid\":\"acc-one\",\"organizationUuid\":\"org-one\",\"via\":\"login\",\"sessionId\":\"s-sw\"}\\n')" \
+      "    sys.exit()" "signal.signal(signal.SIGHUP, last)"; sed '/^import time$/d' "$AIHBOX"; } > "$SWDYING"
+  sw_reset "$SWDYING" idle; SWBEFORE="$(sw_of 1 window_id) $(sw_of 1 pane_id)"
   sw_env bash "$AGENT" switch --tty "$SW1" --expect-title 'Fable: s' --plan 2 > "$WORK/sw.out" 2>&1; SWRC=$?
   SWNEW=$(sw_of 1 pane_tty); SWHOST=$(cat "$SWHOME"/.claude-bis/sessions/*.json 2>/dev/null)
   check "a switch starts the session again in its pane and its window, on another tty, and says where" \
@@ -3230,8 +3235,8 @@ m.cmd_rotate(m.args_from_line('rotate', ['--old-tty', '$AIHA', '--expect-title',
   check "it starts in the directory the session worked in, not its launch's, on the pair it ran on, its first prompt left out" \
     "$SWWORKED|--model live-model --effort high --permission-mode auto --resume s-sw --name Fable: s|1" \
     "$(printf '%s' "$SWHOST" | jq -r '[.cwd, .words, .spawned] | join("|")')"
-  check "its owner and the trust of its directory are written ahead for that account, so the host asks nothing" "acc-two|true" \
-    "$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)|$(jq -r --arg d "$SWWORKED" '.projects[$d].hasTrustDialogAccepted' "$SWHOME/.claude-bis/.claude.json")"
+  check "its owner, past the last words of the host that leaves, and the trust of its directory are written ahead for that account, so the host asks nothing" "3|acc-two|true" \
+    "$(grep -c '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl")|$(grep '"session-owner"' "$ORCHESTRATOR_PROJECTS_DIR/p/s-sw.jsonl" | tail -1 | jq -r .accountUuid)|$(jq -r --arg d "$SWWORKED" '.projects[$d].hasTrustDialogAccepted' "$SWHOME/.claude-bis/.claude.json")"
   check "the chain of its launcher names its new tty, and its own chain follows it there" "$SWNEW|$SW2" \
     "$(jq -r .tty "$SWCHAINS/${SW0##*/}.jsonl")|$(jq -r .tty "$SWCHAINS/${SWNEW##*/}.jsonl" 2>/dev/null)"
   # Its script is written just before the turn is read again: a second of `auth status` past it is a turn
