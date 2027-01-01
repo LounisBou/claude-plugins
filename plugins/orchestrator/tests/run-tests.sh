@@ -16372,6 +16372,21 @@ check "the reader prints the usage lines and the complete lines' bytes, the part
   "$uread_a"$'\n'"$uread_b"$'\n'"|$(( usize - ${#uread_p} ))" "$(uread 0 "$usize")"
 check "a window starting past the first line counts from its own start" \
   "$uread_b"$'\n'"|$(( usize - ${#uread_p} - ${#uread_a} - 1 ))" "$(uread $(( ${#uread_a} + 1 )) $(( usize - ${#uread_a} - 1 )))"
+# The host keeps the first 4 MiB of an answer: a longer transcript is read in several, each whole, every line once.
+"$py" - "$WORK/reader-long.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], 'w') as out:
+    for n in range(9):
+        out.write(json.dumps({'type': 'assistant', 'message': {'id': f'r{n}', 'model': 'a-model', 'usage': {'input_tokens': 1}, 'content': 'x' * (1 << 20)}}) + '\n')
+PY
+ulong=$(wc -c < "$WORK/reader-long.jsonl" | tr -d ' '); uat=0; uanswers=0; ulines=0; ulargest=0
+while [ "$uat" -lt "$ulong" ] && [ "$uanswers" -lt 20 ]; do
+  node --no-warnings "$ROOT/tests/usage-rule.ts" read "$WORK/reader-long.jsonl" "$uat" $(( ulong - uat )) > "$WORK/reader-answer"
+  size=$(wc -c < "$WORK/reader-answer" | tr -d ' '); [ "$size" -gt "$ulargest" ] && ulargest=$size
+  ulines=$(( ulines + $(grep -c '"usage"' "$WORK/reader-answer") )); uanswers=$(( uanswers + 1 ))
+  uat=$(( uat + $(tail -n 1 "$WORK/reader-answer" | tr -d '\036') ))
+done
+check "a transcript longer than one answer may hold is read whole in several" "$ulong|9|5|yes" "$uat|$ulines|$uanswers|$([ "$ulargest" -lt 4194304 ] && echo yes || echo no)"
 
 echo "== routing: pick =="
 

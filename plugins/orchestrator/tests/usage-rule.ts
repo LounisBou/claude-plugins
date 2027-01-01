@@ -12,11 +12,11 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { appendedArgv, consumedOf, ingest, newBook, settle, sumsOf } from '../hooks/usage.ts'
 
-// The reader's argv run here, as the module's process.run runs it.
+// The reader's argv run here, as the module's process.run runs it: an answer past the host's 4 MiB fails.
 function run(argv: readonly string[]): string {
   const [cmd, ...args] = argv
   if (cmd === undefined) throw new Error('the reader gave no argv')
-  return execFileSync(cmd, args, { encoding: 'utf8' })
+  return execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
 }
 
 const [mode, transcript, pricesPath, split] = process.argv.slice(2)
