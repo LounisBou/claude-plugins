@@ -24,8 +24,10 @@ import collections
 import contextlib
 import datetime
 import errno
+import fcntl
 import functools
 import glob
+import hashlib
 import io
 import json
 import logging
@@ -3149,6 +3151,27 @@ def project_home(directory, mine):
                 found.append((socket != mine, int(created), socket))
                 break
     return min(found)[2] if found else ""
+
+
+# How long an opening waits for one under way in the same project, whose every step is bounded.
+OPENING_WAIT = 90
+
+
+def opening_turn(directory):
+    """The turn of an opening in the project of `directory`, held until the file returned is closed
+    or this process ends: two started together each found no home and made two. Past OPENING_WAIT
+    the opening goes on without it."""
+    name = hashlib.sha256(project_of(directory).encode()).hexdigest()[:16]
+    path = os.path.join(DATA_DIR, "home-opening", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    turn, end = open(path, "a"), time.time() + OPENING_WAIT
+    while time.time() < end:
+        try:
+            fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.2)
+    return turn
 
 
 def window_named(tty):
@@ -7470,7 +7493,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
     caller_home = role_successor and in_home_session()
     # An orchestrator's auditor is a window of that orchestrator's home, right of window 0, and
     # its successor opens right of it (the operator's order of 2026-11-30).
-    inside, after, unplaced = "", "", ""
+    inside, after, unplaced, turn = "", "", "", None
     if args.auditor:
         inside, why = audited_home(own if anchor == "self" else anchor, own)
         after = HOME_SESSION + ":0"
@@ -7487,6 +7510,7 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         if args.right_of and not DRY_RUN:
             inside, after = window_named(args.right_of)
         else:
+            turn = None if DRY_RUN else opening_turn(args.dir)
             inside = (project_home(args.dir, mine)
                       or (mine if free_caller and not _no_tab_asked else ""))
             after = HOME_SESSION + ":{end}" if inside else ""
@@ -7895,6 +7919,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
 
     if args.verify:
         await_host(new_tty, args.dir, launch_epoch, made, "spawn")
+        if turn:
+            turn.close()  # its name is read from here on: the next opening finds this home
         # « The host CLI runs on the tty » is not « the session is launched »: a session
         # that runs and waits for a click is not. The mode asked for is carried on the
         # process line and honoured for some models and not others, so the mode the session
