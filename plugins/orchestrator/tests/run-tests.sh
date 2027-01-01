@@ -3465,6 +3465,24 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   aihproj killw -t home:0
   check "and so once the session that made that home has ended" "0|no-app|Films 1⏎Films 2" \
     "$(aih_opens --dir "$AIHREPO")|$(aihproj_bar)"
+  # Two started together each saw no home and made two: the second waits until the first can be seen.
+  aihproj_reset 'Films'; aihproj kill-server 2>/dev/null; rm -f "$WORK/aih-turn"
+  aih_env "$py" -c "
+import sys, time
+sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
+import iterm_agent as m
+turn = m.opening_turn('$AIHREPO')
+open('$WORK/aih-turn', 'w').close()
+time.sleep(2)
+open('$WORK/aih-turn', 'w').write('made')
+while open('$WORK/aih-turn').read() != 'seen':
+    time.sleep(0.1)" & AIHTURN=$!
+  { until [ "$(cat "$WORK/aih-turn" 2>/dev/null)" = made ]; do sleep 0.1; done; aihproj_reset 'Films'; printf seen > "$WORK/aih-turn"; } &
+  AIHMADE=$!
+  until [ -e "$WORK/aih-turn" ]; do sleep 0.1; done
+  check "of two sessions opened together for a project with no home, the second joins the first's" \
+    "0|no-app|Films⏎Films 2" "$(aih_opens --dir "$AIHREPO-tree")|$(aihproj_bar)"
+  wait "$AIHTURN" "$AIHMADE"
   aihproj_reset 'Films'
   check "the first session of another project has a home of its own" "0|probe,go,make_home,open_home_tab|Films" \
     "$(aih_opens --dir "$WORK")|$(aihproj_bar)"
@@ -3478,6 +3496,25 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
     "$(aih_opens --dir "$WORK" --right-of "$(aihproj display-message -p -t home:0 '#{pane_tty}')")|$(aihproj_bar)"
   check "and a tty that is no home's window is refused, nothing made" "1|no-app|1" \
     "$(aih_opens --dir "$WORK" --right-of /dev/ttys955)|$(grep -c 'spawn: refused: no home server of this machine has a window on /dev/ttys955' "$WORK/aih.err")"
+  aihproj kill-server 2>/dev/null
+  # tmux reads a terminal's answer to its attach for 5 seconds: a later one was typed into the pane.
+  aihproj -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home "stty raw -echo; cat > '$WORK/aih-late'"
+  check "a terminal that answers the attach late types nothing into the session, what is typed after goes through" "ok" \
+    "$(env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" TERM=xterm-256color "$py" -c "
+import os, pty, select, time
+pid, fd = pty.fork()
+if not pid:
+    os.execvp('tmux', ['tmux', '-L', '$AIHSRV3', 'attach', '-t', 'home'])
+def read(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            os.read(fd, 65536)
+read(6.5)
+os.write(fd, b'\\x1b[?64;1;2;4;6;17;18;21;22;52c\\x1b[>64;2500;0c')
+read(1)
+os.write(fd, b'ok')
+read(1)"; cat "$WORK/aih-late")"
   aihproj kill-server 2>/dev/null
   # An auditor opened before 2026-11-30 runs in window 0 of a home of its own: its successor
   # hands over there as before, a window of that home that the takeover moves to 0, never
