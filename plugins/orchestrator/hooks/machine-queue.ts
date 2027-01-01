@@ -44,6 +44,22 @@ const ORDER: readonly Demand[] = ['light', 'other', 'targeted', 'whole']
 const greatest = (demands: readonly Demand[]): Demand => demands.reduce<Demand>((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a), 'light')
 const suite = (args: readonly string[]): Demand => (args.some(arg => PICKS.test(arg)) ? 'targeted' : 'whole')
 
+/** What a light program is given to start: a file search's -exec, a rebase's -x, a bisection's run, a trap, a line typed in a tmux pane. */
+function carried(argv: readonly string[]): Demand {
+  const name = base(argv[0] ?? '')
+  const args = argv.slice(1)
+  const after = (flag: RegExp): readonly string[] => { const at = args.findIndex(arg => flag.test(arg)); return at < 0 ? [] : args.slice(at + 1) }
+  if (name === 'find') return ofProgram(after(/^-(exec|ok)(dir)?$/), [])
+  if (name === 'git') return args.includes('bisect') ? ofProgram(after(/^run$/), []) : args.includes('rebase') ? demandOf(after(/^(-x|--exec)$/)[0] ?? args.find(arg => arg.startsWith('--exec='))?.slice(7) ?? '') : 'light'
+  if (name === 'trap') return demandOf(args[0] ?? '')
+  // A file read into the shell: an environment's has no such name.
+  if (name === 'source' || name === '.') return /\.(sh|bash|zsh)$/.test(args[0] ?? '') && !/env|activate|nvm|profile/.test(base(args[0] ?? '')) ? 'other' : 'light'
+  if (name !== 'tmux') return 'light'
+  // A name or a text sent to a pane is no program: only a known run counts.
+  const typed = greatest(args.filter(arg => arg.includes(' ')).map(demandOf))
+  return typed === 'other' ? 'light' : typed
+}
+
 function ofProgram(argv: readonly string[], stdin: readonly string[]): Demand {
   const name = base(argv[0] ?? '')
   const args = argv.slice(1)
@@ -68,7 +84,7 @@ function ofProgram(argv: readonly string[], stdin: readonly string[]): Demand {
   if (HEAVY_PROGRAMS.has(name)) return 'targeted'
   // A push runs the checkout's hooks, type checkers and linters among them.
   const sub = gitSubcommand(argv)
-  if (sub) return argv[sub.at] === 'push' ? 'other' : 'light'
+  if (sub) return argv[sub.at] === 'push' ? 'other' : carried(argv)
   if (INTERPRETERS.has(name) || /^python3\.\d+$/.test(name)) {
     const module = args.indexOf('-m')
     if (module >= 0) return ofProgram(args.slice(module + 1), stdin) === 'light' ? 'other' : ofProgram(args.slice(module + 1), stdin)
@@ -83,7 +99,7 @@ function ofProgram(argv: readonly string[], stdin: readonly string[]): Demand {
     return script !== undefined && SUITE_FILE.test(script) ? suite(args.filter(arg => arg !== script)) : 'other'
   }
   if (SUITE_FILE.test(argv[0] ?? '')) return suite(args)
-  return LIGHT.has(name) ? 'light' : 'other'
+  return LIGHT.has(name) ? carried(argv) : 'other'
 }
 
 function ofCommand(command: ShellCommand, own: ReadonlySet<string>): Demand {
