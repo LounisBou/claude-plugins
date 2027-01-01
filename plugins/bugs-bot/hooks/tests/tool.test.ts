@@ -96,27 +96,6 @@ test('without any grant a read passes and a write is put to the person, refused 
   expect(READS.has('reply')).toBe(false)
 })
 
-test('gate --measure takes the session\'s own figures, never the measure file', async ($, on) => {
-  const { runs } = mount(on, { verdicts: shellGrant, usage: { tokens: 312_000, window: 1_000_000 } })
-  await begin($)
-  await $.tool.call({ tool: TOOL, command: 'gate', args: ['--measure'] })
-  expect(runs[0]?.argv.slice(2)).toEqual(['gate', '--tokens', '312000', '--window', '1000000'])
-})
-
-test('gate --measure before any answer keeps --measure: the CLI reads the measure file', async ($, on) => {
-  const { runs } = mount(on, { verdicts: shellGrant, usage: { window: 1_000_000 } })
-  await begin($)
-  await $.tool.call({ tool: TOOL, command: 'gate', args: ['--measure'] })
-  expect(runs[0]?.argv.slice(2)).toEqual(['gate', '--measure'])
-})
-
-test('gate --measure with no usage at all keeps --measure', async ($, on) => {
-  const { runs } = mount(on, { verdicts: shellGrant, usage: null })
-  await begin($)
-  await $.tool.call({ tool: TOOL, command: 'gate', args: ['--measure'] })
-  expect(runs[0]?.argv.slice(2)).toEqual(['gate', '--measure'])
-})
-
 test('a child that cannot run is an error result, not a skipped hook', async ($, on) => {
   mount(on, { verdicts: shellGrant, run: () => { throw new Error('python3: not found') } })
   await begin($)

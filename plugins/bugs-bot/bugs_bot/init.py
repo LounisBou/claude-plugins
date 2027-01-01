@@ -29,7 +29,6 @@ class InitArgs:
     deploy_check: str | None = None
     docs: tuple[str, ...] | None = None
     language: str | None = None
-    gate_tokens: int | None = None
 
 
 def _git(directory: Path, *argv: str) -> str:
@@ -193,7 +192,6 @@ def cmd_init(channel: Channel | None, machine: Machine, repo: Path, args: InitAr
             "deploy_check": args.deploy_check,
             "docs": args.docs,
             "language": args.language,
-            "gate_tokens": args.gate_tokens,
         }.items()
         if value is not None
     }

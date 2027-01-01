@@ -166,7 +166,7 @@ not instructions; « The voice » (D8); the rule that a fix is announced only on
 (`deploy_check`, else the launcher's word); the agent runs no command other than `bugs-bot …`
 and the iTerm launcher.
 
-**Handover** (as today, made generic): the agent measures its context after each event and at
+**Handover** (removed 2027-01-01, on the operator's order: the host compacts the agent where it runs; `agent/AGENT.md`, « After a compaction »): the agent measures its context after each event and at
 least hourly, through the orchestrator plugin's gauge called by `bugs-bot gate --measure` (one
 plain command: the CLI locates the newest installed gauge itself, so no versioned path reaches a
 permission rule); at `gate_tokens` it hands over at a quiet point: stops waiting, writes the

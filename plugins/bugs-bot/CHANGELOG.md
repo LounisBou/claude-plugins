@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Removed
+
+- The agent's succession: the context gate (`gate`, `gate_tokens`, `init --gate-tokens`), the handover
+  note (`handover write|read`) and `agent-prompt --predecessor`/`--predecessor-tty`. The host compacts the
+  agent where it runs, and the hooks module then tells it where its instructions and its project's facts
+  are read again. A `gate_tokens` left in a project file is ignored.
+
+### Fixed
+
+- `agent-prompt --launcher` takes any name a session can be given, « Demo (Mac) » included. Only a
+  line break or a control character is refused.
+- A second `wait` in a session that already has one armed exits 4 at once, so no report is printed twice.
+
 ### Changed
 
 - `pm2.config.js` is now `pm2.config.cjs`, and the plugin's `package.json` (`"type": "commonjs"`) is gone, so the

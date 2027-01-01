@@ -173,14 +173,6 @@ bb show "$ID" | grep -qx "fix ref: PR 1" || fail "fixed --note did not record th
 bb list | grep -q "$ID" && fail "a fixed report is still listed"
 check "beta untouched by alpha's work" "$(bb list --project beta | wc -l | tr -d ' ')" 2
 
-# handover: written once, read once, never replayed; per project.
-bb handover write "alpha: Ana waits for a check of the button" > /dev/null
-[ -f "$BUGS_BOT_HOME/alpha/handover.md" ] || fail "handover write left no note"
-bb handover read | grep -q "Ana waits" || fail "handover read lost the note"
-second=$(bb handover read)
-check "second read" "${second%%: /*}" "no unread handover note; last archived"
-check "beta has no note" "$(bb handover read --project beta)" "no handover note"
-
 # slack: one project on a Slack channel beside the Telegram ones.
 # slack_post CHANNEL SECONDS_FROM_NOW TEXT [THREAD_TS]: Ana posts in a channel (in a thread when given); prints the ts.
 slack_post() {

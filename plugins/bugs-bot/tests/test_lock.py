@@ -426,7 +426,6 @@ WRITERS = {
     ("store.py", "Store.save_state"): "the project's state.json",
     ("registry.py", "Registry._write"): "projects.json",
     ("init.py", "cmd_init"): "a project file",
-    ("gate.py", "cmd_gate"): "a project file",
     ("project.py", "rebind_chat"): "a project file",
 }
 

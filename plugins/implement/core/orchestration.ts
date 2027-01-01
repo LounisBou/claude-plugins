@@ -73,7 +73,7 @@ export function dataRootOf(root: string, text: string | null | undefined): strin
   return parseDataRoot(text) ?? root
 }
 
-/** The data-root file for the readers in another language (the launcher, `statusline.sh`, `gate.py`): its name under the protected root, its version, the pattern its whole text matches in full before it is parsed and the one its `dir` matches in full. */
+/** The data-root file for the readers in another language (the launcher, `statusline.sh`): its name under the protected root, its version, the pattern its whole text matches in full before it is parsed and the one its `dir` matches in full. */
 export const ROOTS_CONTRACT = { version: 1, file: DATA_ROOT_FILE, file_version: DATA_ROOT_VERSION, text_pattern: DATA_ROOT_TEXT_PATTERN, dir_pattern: DATA_ROOT_DIR_PATTERN } as const
 
 /** The measure files' directory under the module's, one `<session id>.json` each. */
@@ -294,7 +294,7 @@ export function peersOf(listing: string): ListedSession[] {
   return peers
 }
 
-/** The data half, for the readers in another language: bugs-bot's `gate.py`, statusbar's `statusline.sh`. */
+/** The data half, for the reader in another language: statusbar's `statusline.sh`. */
 export const ORCHESTRATION_CONTRACT = {
   version: 1,
   measure: { module_dir: MODULE_DIR, dir: MEASURE_DIR, version: MEASURE_VERSION },

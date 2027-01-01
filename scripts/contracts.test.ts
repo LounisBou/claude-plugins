@@ -213,27 +213,6 @@ describe('round entries: the orchestrator writes, statusbar counts the session\'
   })
 })
 
-describe('the measure file: the orchestrator writes, bugs-bot reads', () => {
-  it('finds the file core names and reads its figures', () => {
-    const config = mkdtempSync(join(tmpdir(), 'measure-'))
-    const path = measureFilePath(config, 'abc')
-    const reading: MeasureReading = {
-      version: MEASURE_VERSION, context_tokens: 810_000, context_window: 1_000_000, context_percent: 81, model: 'm', updated_at: 't',
-      gate_tokens: gateTokensOf(1_000_000), start: { tokens: 1, at: 't', brief: null, brief_bytes: null },
-    }
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, `${JSON.stringify(reading)}\n`)
-    const read = execFileSync('python3', ['-c', [
-      'import json, sys',
-      "sys.path.insert(0, 'plugins/bugs-bot')",
-      'from bugs_bot.gate import measure, measure_path',
-      'env = {"CLAUDE_CONFIG_DIR": sys.argv[1], "CLAUDE_CODE_SESSION_ID": "abc"}',
-      'print(json.dumps({"path": str(measure_path(env)), "figures": measure(env)}))',
-    ].join('\n'), config], { encoding: 'utf8' })
-    assert.deepEqual(JSON.parse(read), { path, figures: [810_000, 1_000_000] })
-  })
-})
-
 describe('spawn: the launcher waits, its callers allow it', () => {
   it('holds the callers\' deadline above the launcher\'s worst case, a refused spawn', () => {
     const source = readFileSync('plugins/orchestrator/skills/iterm-agents/scripts/iterm_agent.py', 'utf8')
@@ -375,7 +354,7 @@ describe('session names: core owns the shape, the launcher reads it', () => {
   })
 })
 
-describe('the data root: core owns the rule, the launcher, gate.py and statusline.sh read it as data', () => {
+describe('the data root: core owns the rule, the launcher and statusline.sh read it as data', () => {
   // Each case: the data-root file's text or bytes (null: no file), and the data root every reader must give.
   const good = (dir: string): string => JSON.stringify({ version: 1, dir })
   const bytes = (before: string, byte: number, after: string): Buffer => Buffer.concat([Buffer.from(before), Buffer.from([byte]), Buffer.from(after)])
@@ -417,13 +396,10 @@ describe('the data root: core owns the rule, the launcher, gate.py and statuslin
     const core = roots.map(root => dataRootOf(root, (() => { try { return readFileSync(join(root, DATA_ROOT_FILE), 'utf8') } catch { return undefined } })()))
     const launcher = execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import iterm_agent as m; print("\\n".join(m.data_root_of(r) for r in sys.argv[2:]))',
       'plugins/orchestrator/skills/iterm-agents/scripts', ...roots], { env, encoding: 'utf8' })
-    const gate = execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from bugs_bot.gate import _data_root; print("\\n".join(str(_data_root(Path(r))) for r in sys.argv[2:]))',
-      'plugins/bugs-bot', ...roots], { env, encoding: 'utf8' })
     const statusline = execFileSync('bash', ['-c', 'here=$1; shift; eval "$(sed -n \'/^data_root() {/,/^}/p\' "$here/statusline.sh")"; for root; do data_root "$root"; done',
       '_', 'plugins/statusbar/statusline', ...roots], { env, encoding: 'utf8' })
     assert.deepEqual(core, expected)
     assert.deepEqual(lines(launcher), expected)
-    assert.deepEqual(lines(gate), expected)
     assert.deepEqual(lines(statusline), expected)
     rmSync(work, { recursive: true, force: true })
   })

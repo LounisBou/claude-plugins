@@ -5,13 +5,8 @@
 // launcher on the PATH is needed for it.
 //
 // `wait` stays a background Bash call: it blocks for up to 55 minutes.
-//
-// `gate --measure` is measured here, from the session's own figures, and the CLI
-// is handed `--tokens` and `--window`: the orchestrator's measure file is read
-// only where the session has no figure yet, or where the module does not load.
 import {
-  READS, TOOL, TOOL_COMMANDS, TOOL_NAME, TOOL_TIMEOUT_MS, argsOf, chosenPython, measuredGateArgs, pythonFile, toolArgv,
-  toolText,
+  READS, TOOL, TOOL_COMMANDS, TOOL_NAME, TOOL_TIMEOUT_MS, argsOf, chosenPython, pythonFile, toolArgv, toolText,
 } from './core.ts'
 import { reasonOf, type Host, type On } from '../core/host.ts'
 
@@ -43,15 +38,6 @@ async function permit($: ToolHost, command: string, args: readonly string[]): Pr
     return `bugs-bot ${command} needs permission and nobody could be asked`
   }
   return `the user refused bugs-bot ${command}`
-}
-
-async function measured($: ToolHost, args: string[]): Promise<string[]> {
-  try {
-    const { context } = await $.session.usage()
-    return measuredGateArgs(args, context?.tokens, context?.window) ?? args
-  } catch {
-    return args
-  }
 }
 
 // The interpreter that runs this plugin's CLI, chosen as the fixed launcher chooses it: BUGS_BOT_PYTHON
@@ -100,10 +86,9 @@ export function register(on: On<ToolHost>): void {
     if (raw === null) return { result: '`args` must be a list of strings', isError: true }
     const refused = await permit($, command, raw)
     if (refused) return { deny: refused }
-    const args = command === 'gate' ? await measured($, raw) : raw
     const interpreter = await python($)
     try {
-      const r = await $.process.run(toolArgv(interpreter, $.plugin.root, command, args), { timeoutMs: TOOL_TIMEOUT_MS })
+      const r = await $.process.run(toolArgv(interpreter, $.plugin.root, command, raw), { timeoutMs: TOOL_TIMEOUT_MS })
       return { result: toolText(r.stdout, r.stderr, r.exitCode), isError: r.exitCode !== 0 }
     } catch (err) {
       return { result: `bugs-bot ${command} could not run: ${reasonOf(err)}`, isError: true }

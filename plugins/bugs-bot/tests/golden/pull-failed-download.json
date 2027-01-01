@@ -47,7 +47,7 @@
     "bugs-bot/projects.json.lock": "",
     "bugs-bot/unregistered.json": "{\n  \"-1007777777777\": {\n    \"title\": \"Famille\",\n    \"type\": \"supergroup\",\n    \"last_seen\": \"2026-10-02T09:30:00+00:00\"\n  },\n  \"-1004444444444\": {\n    \"title\": \"Nouveau\",\n    \"type\": \"supergroup\",\n    \"last_seen\": \"2026-10-02T09:30:00+00:00\"\n  }\n}\n",
     "repo-demo/.bugs-bot.json": "{\"project\": \"demo\", \"group\": {\"chat_id\": -1001234567890, \"title\": \"Demo Bugs\"}, \"agent_title\": \"Agent: Demo Bugs\"}",
-    "repo-mig/.bugs-bot.json": "{\n  \"project\": \"mig\",\n  \"group\": {\n    \"chat_id\": -1005555555555,\n    \"title\": \"Mig Bugs\"\n  },\n  \"agent_title\": \"Agent: Mig Bugs\",\n  \"docs\": [],\n  \"language\": \"fr\",\n  \"gate_tokens\": 300000,\n  \"follow_up_hours\": 24\n}\n",
+    "repo-mig/.bugs-bot.json": "{\n  \"project\": \"mig\",\n  \"group\": {\n    \"chat_id\": -1005555555555,\n    \"title\": \"Mig Bugs\"\n  },\n  \"agent_title\": \"Agent: Mig Bugs\",\n  \"docs\": [],\n  \"language\": \"fr\",\n  \"follow_up_hours\": 24\n}\n",
     "repo-other/.bugs-bot.json": "{\"project\": \"other\", \"group\": {\"chat_id\": -1009999999999, \"title\": \"Other Bugs\"}, \"agent_title\": \"Agent: Other Bugs\"}"
   },
   "stderr": "bugs-bot: unregistered chat -1007777777777 'Famille' dropped\nbugs-bot: unregistered chat -1004444444444 'Nouveau' dropped\nbugs-bot: download of g1-l: HTTP 500\nbugs-bot: download of p1-l: HTTP 500\n",

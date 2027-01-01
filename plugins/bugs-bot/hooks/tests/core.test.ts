@@ -1,13 +1,16 @@
 // The pure readings /bugs-bot:start stands on: ListAgents, the launcher's list,
 // the orchestrator's version.
 import { expect, test } from 'claude-code/testing'
-import { isAgentRow, measuredGateArgs, peersOf, selfOf, sitsRightOfSelf, versionAtLeast } from '../core.ts'
+import { isAgentRow, peersOf, selfOf, sitsRightOfSelf, versionAtLeast } from '../core.ts'
 import { ROOT_LISTING } from './fakes.ts'
 
 test('ListAgents: the caller from its first line, the peers from their rows', () => {
   expect(selfOf(ROOT_LISTING)).toEqual({ name: 'Orch: demo', ref: 'a1b2c3', full: 'Orch: demo [a1b2c3]' })
   expect(peersOf(ROOT_LISTING).map(p => p.full)).toEqual(['Agent: other work [d4e5f6]'])
   expect(selfOf('Peer sessions (0):')).toBe(null)
+  for (const name of ['Demo (Server)', 'Statut « À l\'arrêt » Demo', 'Orch [1]: suite']) {
+    expect(selfOf(`This session is ${name} [48c1e9] — the name other sessions use`)?.full).toBe(`${name} [48c1e9]`)
+  }
 })
 
 test('the agent\'s row: its title, case and spacing aside, or followed by more words', () => {
@@ -40,10 +43,4 @@ test('right of self: the next tab of the same window', () => {
   expect(sitsRightOfSelf(rows, '/dev/ttys009')).toBe(true)
   expect(sitsRightOfSelf(rows, '/dev/ttys010')).toBe(false)
   expect(sitsRightOfSelf('w1/t1 | /dev/ttys009 | b | B', '/dev/ttys009')).toBe(false)
-})
-
-test('the gate\'s arguments: --measure replaced by the figures, kept without them', () => {
-  expect(measuredGateArgs(['--measure', '--project', 'demo'], 5, 200_000)).toEqual(['--project', 'demo', '--tokens', '5', '--window', '200000'])
-  expect(measuredGateArgs(['--measure'], undefined, 200_000)).toBe(null)
-  expect(measuredGateArgs(['--set', '2'], 5, 200_000)).toBe(null)
 })

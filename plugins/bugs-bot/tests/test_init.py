@@ -185,14 +185,14 @@ def test_init_with_explicit_group_needs_no_channel(repo, machine):
 
 def test_init_writes_every_option(repo, machine):
     given = args(
-        deploy_url="https://x.example", deploy_check="curl -f x", docs=("docs/a.md", "docs/"), language="en", gate_tokens=150000
+        deploy_url="https://x.example", deploy_check="curl -f x", docs=("docs/a.md", "docs/"), language="en"
     )
 
     cmd_init(None, machine, repo, given, pull_running=False)
 
     project = load_project(repo / PROJECT_FILE)
     assert project.deploy_url == "https://x.example" and project.deploy_check == "curl -f x"
-    assert project.docs == ("docs/a.md", "docs/") and project.language == "en" and project.gate_tokens == 150000
+    assert project.docs == ("docs/a.md", "docs/") and project.language == "en"
 
 
 def test_init_in_a_subdirectory_keeps_its_project_file_out_of_git_status(repo, machine):
@@ -427,8 +427,8 @@ def test_init_refuses_a_project_id_registered_for_another_repository(repo, machi
 
 
 def test_init_validates_before_writing_anything(repo, machine):
-    with pytest.raises(BugsError, match="gate_tokens"):
-        cmd_init(None, machine, repo, args(gate_tokens=0), pull_running=False)
+    with pytest.raises(BugsError, match="agent_title"):
+        cmd_init(None, machine, repo, args(agent_title=" "), pull_running=False)
 
     assert not (repo / PROJECT_FILE).exists()
     assert machine.registry.entries() == {}
@@ -438,12 +438,12 @@ def test_cli_init_with_an_invalid_value_exits_1_and_writes_nothing(run, repo, bu
     monkeypatch.setattr(cli, "read_ps", lambda: "")
     monkeypatch.chdir(repo)
 
-    code = run("init", "--project", "demo", "--agent-title", "A", "--chat-id", "-5", "--title", "T", "--gate-tokens", "0")
+    code = run("init", "--project", "demo", "--agent-title", " ", "--chat-id", "-5", "--title", "T")
 
     assert code == 1
     assert not (repo / PROJECT_FILE).exists()
     assert Registry(bugs_home / "projects.json").entries() == {}
-    assert "gate_tokens" in capsys.readouterr().err
+    assert "agent_title" in capsys.readouterr().err
 
 
 # -- remove ---------------------------------------------------------------------

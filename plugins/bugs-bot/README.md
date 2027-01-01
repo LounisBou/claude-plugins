@@ -12,13 +12,13 @@ on one machine.
 | Piece | What it does |
 |---|---|
 | `bugs-bot pull --watch` | The one process per machine that reads the bot's updates (Telegram, long polling) and each registered Slack channel (polled every ~10 s) and files each message of a registered group into its project's inbox. A reply in a Slack report's thread is recorded on that report (`answer <id>` wakes the agent). Media groups are one report, a 👀 reaction acknowledges it, a message of an unregistered group is dropped and logged. Run by PM2 as `bugs-bot-pull`. |
-| `bugs-bot <command>` | The agent's and the launcher's only interface: `list`, `show`, `reply` (`--mention`, `--awaits`, `--follow-up`, `--image`), `edit`, `delete`, `taken`, `fixed`, `done`, `escalated`, `post`, `triage`, `wait`, `pending`, `overdue`, `unask`, `person`, `person-note`, `person-lang`, `handover write\|read`, `gate`, `deployed`, `agent-prompt`, `backfill-authors`. |
+| `bugs-bot <command>` | The agent's and the launcher's only interface: `list`, `show`, `reply` (`--mention`, `--awaits`, `--follow-up`, `--image`), `edit`, `delete`, `taken`, `fixed`, `done`, `escalated`, `post`, `triage`, `wait`, `pending`, `overdue`, `unask`, `person`, `person-note`, `person-lang`, `deployed`, `agent-prompt`, `backfill-authors`. |
 | `/bugs-bot:init` | Binds the repository to its Telegram group or Slack channel (one per project): asks a few questions, the platform's bot token the first time this machine serves that platform (typed by you in your own terminal, hidden, written to `~/.bugs-bot/.env` at mode 0600), finds the group among the bot's pending updates (or in Pull's log of dropped chats) or among the Slack channels the app is in, writes `.bugs-bot.json` (kept out of git through `.git/info/exclude`) and registers the project. Re-run: updates, never duplicates. |
 | `/bugs-bot:start` | Launches the project's agent in a tab right of your session, which becomes its launcher. Needs the orchestrator plugin. |
 | `/bugs-bot:remove` | Unregisters the project: Pull stops routing its group. Its data and project file are kept. |
 | `/bugs-bot:install` | Once per machine: finds a Python 3.10 or newer (installs one with `uv` only when there is none) and remembers it, installs the fixed `~/.local/bin/bugs-bot` launcher, and leaves exactly one `bugs-bot-pull` under PM2, saved (restarted on a re-run, never doubled). Asks nothing; prints the allow rule for you to add. |
 | `/bugs-bot:doctor` | Checks the machine and changes nothing: Python and the remembered interpreter, each registered channel's token (and that its platform accepts it), registry, Pull running exactly once, the orchestrator plugin at 0.49 or later, the launcher, the allow rule. Points to `/bugs-bot:install` for whatever is missing at the machine level. |
-| hooks module | Where the host loads plugin modules: `/bugs-bot:start` runs its steps itself, with no model turn; the `bugs` tool (`mcp__bugs-bot__bugs`) runs the CLI with its arguments as a list, no shell quoting, and measures `gate --measure` from the session itself; a guard refuses a group post naming a PR, a commit, a branch, a local path or a host other than the deployment URL, and any read of the token file; each refusal is one `refusal` event of the learning journal (`<config>/bugs-bot/journal/`) under its code (`bugs-bot.post.leak`, `bugs-bot.post.dynamic`, `bugs-bot.token-file`, `bugs-bot.guard.failed`), never the words refused. Where modules do not load (`claude -p`, an older host), the markdown command, the shell form and the orchestrator's measure file do the same work. |
+| hooks module | Where the host loads plugin modules: `/bugs-bot:start` runs its steps itself, with no model turn; the `bugs` tool (`mcp__bugs-bot__bugs`) runs the CLI with its arguments as a list, no shell quoting; an agent the host compacts is told where its instructions are read again; a guard refuses a group post naming a PR, a commit, a branch, a local path or a host other than the deployment URL, and any read of the token file; each refusal is one `refusal` event of the learning journal (`<config>/bugs-bot/journal/`) under its code (`bugs-bot.post.leak`, `bugs-bot.post.dynamic`, `bugs-bot.token-file`, `bugs-bot.guard.failed`), never the words refused. Where modules do not load (`claude -p`, an older host), the markdown command and the shell form do the same work. |
 | skill `bugs-bot` | The protocol for launchers (what the agent says, and the words that answer it) and for the agent (talking to a reporter, the voice). |
 | `agent/AGENT.md` | The agent's instructions. They name no project: its facts come in the startup prompt, from the project file. |
 
@@ -119,8 +119,7 @@ Telegram's held request is cut to 10 s, so both are read in the same process. HT
 
 - Python 3.10 or newer (found or installed by `/bugs-bot:install`, see [Python](#python)); the standard library only.
 - PM2, for Pull.
-- for `/bugs-bot:start` and the agent's handover: the `orchestrator` plugin (its iTerm launcher
-  and the hooks module that measures the agent's context), on macOS with iTerm2.
+- for `/bugs-bot:start`: the `orchestrator` plugin (its iTerm launcher), on macOS with iTerm2.
 
 ## Where things live
 
@@ -129,7 +128,7 @@ Telegram's held request is cut to 10 s, so both are read in the same process. HT
 | Project file | `<repository>/.bugs-bot.json`, local, never versioned |
 | Registry | `~/.bugs-bot/projects.json` (`<channel>:<chat id>` → project, repository) |
 | Machine state | `~/.bugs-bot/state.json` (the update offset), `unregistered.json` |
-| A project's data | `~/.bugs-bot/<project>/` — `inbox/`, `people/`, `state.json`, `handover.md` |
+| A project's data | `~/.bugs-bot/<project>/` — `inbox/`, `people/`, `state.json`, `agent/` |
 | Token | `~/.bugs-bot/.env` |
 
 Overrides, for tests and for the end-to-end run: `BUGS_BOT_HOME`, `BUGS_BOT_ENV_FILE`,

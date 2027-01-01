@@ -246,7 +246,7 @@ def _pull(ps_output: str | BugsError, pm2_jlist: str | None = None) -> Check:
 
 
 ORCHESTRATOR_KEY = "orchestrator@lounisbou"
-# The measure file `gate --measure` reads is written by the orchestrator's module from 0.49 on.
+# The oldest release whose launcher `/bugs-bot:start` was proved with.
 ORCHESTRATOR_FLOOR = (0, 49)
 
 
@@ -280,7 +280,7 @@ def _orchestrator(claude: Path) -> Check:
         return Check(
             "orchestrator",
             False,
-            f"orchestrator {version} is installed; {floor} or later writes the measure file `gate --measure` reads: "
+            f"orchestrator {version} is installed; {floor} or later is needed: "
             f"/plugin marketplace update lounisbou, /plugin update {ORCHESTRATOR_KEY}, then restart",
         )
     return Check("orchestrator", True, f"installed ({version})")
