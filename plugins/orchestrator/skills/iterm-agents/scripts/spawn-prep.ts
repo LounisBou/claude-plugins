@@ -150,7 +150,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
     if (!(open || wake || auditor || coordinator || successor || resume)) refuse("spawn: refused: --plan routes an orchestrator at its birth, with --open or --wake, a closed session's resume, an auditor, or a successor (an orchestrator's, an auditor's or the coordinator's): an orchestrator's workers run on the plan of the session that spawns them")
   }
   // An auditor's resume is its orchestrator's wake, which names that orchestrator with --of. A closed session's is
-  // any name's: a role's own way in refuses its title below. One of no role is opened again in a home of its own.
+  // any name's: a role's own way in refuses its title below. One of no role is opened again as it was first.
   if (resume && !wake && !(auditor && of) && (successor || auditor || coordinator || (open && !yes(o, 'title_free')))) refuse("spawn: refused: --resume is a wake's or a closed session's (an auditor's with --of, at its orchestrator's wake): it names the session a paused orchestrator, its auditor or a closed session of the same checkout resumes")
   if (resume && !/^[0-9A-Za-z-]+$/.test(resume)) refuse(`spawn: refused: --resume needs a session id, letters, digits and hyphens, got '${resume}'`)
   // A closed session resumed keeps the name it had, a role's shape or not.
@@ -160,7 +160,7 @@ export async function prepareSpawn(given: Options, deps: PrepDeps): Promise<Opti
   }
   if (open) {
     noneOf([['--successor', successor], ['--auditor', auditor], ['--coordinator-successor', coordinator], ['--wake', wake],
-      ['--tier', !!tier], ['--inherit-model', inherit], ['--left-of', !!leftOf], ['--right-of', !!rightOf],
+      ['--tier', !!tier], ['--inherit-model', inherit], ['--left-of', !!leftOf], ['--right-of', !!rightOf && !(titleFree && rightOf.startsWith('/dev/'))],
       ['--resident', resident], ['--brief', !!brief], ['--orchestrator', !!orchestrator], ['--no-remote-control', noRemote]],
     flag => `spawn: refused: ${flag} is not an opening's: an opened orchestrator runs under its own name, on the model and the effort its order names or the host's default, lands immediately right of you, joins no chain, reads its brief from its prompt and comes up under remote control`)
     if (!!model !== !!effort) {

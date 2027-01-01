@@ -162,6 +162,14 @@ describe('a spawn prepared from its line', () => {
     assert.deepEqual([o['open_'], o['title_free'], o['title']], [true, true, 'Fable: migration'])
   })
 
+  it('opens it beside the session --right-of names, by its tty alone, and never an orchestrator', async () => {
+    const free = ['--open', '--title-free', '--title', 'Fable: x', '--prompt', 'p']
+    assert.equal(await refusal([...free, '--right-of', '/dev/ttys004']), 'prepared')
+    assert.match(await refusal([...free, '--right-of', 'self']), /--right-of is not an opening's/)
+    assert.match(await refusal([...free, '--left-of', '/dev/ttys004']), /--left-of is not an opening's/)
+    assert.match(await refusal(['--open', '--title', 'Orch: x', '--right-of', '/dev/ttys004', '--prompt', 'p']), /--right-of is not an opening's/)
+  })
+
   it('takes back a session ended at rest with the command its line gave, whatever its name: one of no role, a reviewer, a worker', async () => {
     // The line of 2026-12-24, as its holder ran it and was refused: « --resume is a wake's or a worker's ».
     const line = (title: string) => ['--resume', 'f395bfc1-e540-4b48-93d6-89a5576e491f', '--title', title, '--prompt-file', 'f']

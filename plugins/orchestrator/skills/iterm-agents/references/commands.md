@@ -159,10 +159,10 @@ $SCRIPT spawn --dir <workdir> (--tier deep|standard|light | --model <name> --eff
     #   `--open` comes right after `spawn`. Needs
     #   --title "Orch: <subject>" without a reference (or, with --title-free, the name of a
     #   primary session of no role) and a prompt (--prompt or --prompt-file).
-    #   Its pair is the one the order names, --model <id> --effort <level>, or neither: the
-    #   host's default applies. Lands, joins no chain and comes up under remote control as
-    #   --wake does; of no role, in its opener's home. Refuses half a pair, --tier, --inherit-model, every succession flag,
-    #   --wake, an anchor, --resident, --brief, --orchestrator and --no-remote-control.
+    #   Its pair is the order's, --model <id> --effort <level>, or neither (host's default).
+    #   Lands, joins no chain and comes up under remote control as --wake does; of no role,
+    #   in its project's home if one runs (--right-of <tty>: beside that one). Refuses half a
+    #   pair and any flag of a tier, succession, wake, other anchor or worker.
 
 $SCRIPT verify --tty /dev/ttysNNN [--pid <pid>]
     # prints the pid when the host CLI runs on that tty. Exit 1 and silent: none runs there;

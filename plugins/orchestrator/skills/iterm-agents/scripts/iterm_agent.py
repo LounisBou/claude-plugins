@@ -3099,6 +3099,56 @@ def subject_home(name):
     return "", ("the windows of %s cannot be listed" % ", ".join(unread)) if unread and not found else ""
 
 
+def project_of(directory):
+    """What the directories of one project share: the repository their worktrees belong to, else
+    the directory itself."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        done = subprocess.run(["git", "-C", directory, "rev-parse", "--path-format=absolute",
+                               "--git-common-dir"], env=env, capture_output=True, text=True,
+                              check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    shared = done.stdout.strip() if done is not None and done.returncode == 0 else ""
+    return os.path.realpath(shared or directory)
+
+
+def project_home(directory, mine):
+    """The home server where a session of no role runs in the project of `directory`, or "": the
+    caller's own (`mine`) first, else the oldest. A home whose first window has a role is that
+    role's, its workers' or its own, and is never joined. A dry run asks no server."""
+    if DRY_RUN:
+        return ""
+    project, found = project_of(directory), []
+    for socket in home_sockets():
+        try:
+            done = tmux_call(["-L", socket, "list-panes", "-a", "-F",
+                              "#{session_created} #{pane_tty} #{pane_current_path}"])
+        except TmuxError:
+            continue
+        panes = [l.split(" ", 2) for l in done.stdout.splitlines()] if done.returncode == 0 else []
+        panes = [p for p in panes if len(p) == 3]
+        first = session_name_on(panes[0][1]) if panes else UNREADABLE_NAME
+        if first == UNREADABLE_NAME or title_role(first or ""):
+            continue
+        for created, tty, path in panes:
+            name = session_name_on(tty) if project_of(path) == project else ""
+            if name and name != UNREADABLE_NAME and not title_role(name):
+                found.append((socket != mine, int(created), socket))
+                break
+    return min(found)[2] if found else ""
+
+
+def window_named(tty):
+    """`(home server, window)` of the session on `tty`, for an opening that names it."""
+    for socket in home_sockets():
+        index = next((i for i, pane in home_panes(socket)[0] or [] if pane == tty), "")
+        if index:
+            return socket, "%s:%s" % (HOME_SESSION, index)
+    return die("spawn: refused: no home server of this machine has a window on %s: --right-of "
+               "names a session of a home, see iterm-agent.sh list" % tty)
+
+
 def successor_window(own):
     """`(home server, window)` an auditor's successor opens right of: its predecessor's own
     window, when that is a window past 0 of a home server, its orchestrator's. `("", "")`
@@ -7417,12 +7467,17 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                         "its home: %s" % why)
     elif auditor_successor and caller_home:
         inside, after = successor_window(own)
-    elif (args.open_ and free_caller and not _no_tab_asked
-          and not args.title.startswith(ORCH_ROLE) and in_home_session()):
-        # A session of no role opened by another one is a window of its home, the last: in a
-        # server of its own, the operator read it as a stranger's (2027-01-01).
-        inside = os.path.basename(os.environ["TMUX"].split(",")[0])
-        after = HOME_SESSION + ":{end}"
+    elif args.open_ and not args.title.startswith(ORCH_ROLE) and not os.environ.get(NO_VIEW_VAR):
+        # A session of no role is a window of the home its project's sessions run in, whoever opens
+        # it, or of its opener's own when that one has no role either: in a server of its own, the
+        # operator read it as a stranger's (2027-01-01, twice).
+        mine = os.path.basename(os.environ["TMUX"].split(",")[0]) if in_home_session() else ""
+        if args.right_of and not DRY_RUN:
+            inside, after = window_named(args.right_of)
+        else:
+            inside = (project_home(args.dir, mine)
+                      or (mine if free_caller and not _no_tab_asked else ""))
+            after = HOME_SESSION + ":{end}" if inside else ""
     caller_home = caller_home and not inside
     # A woken or opened orchestrator, an auditor of none, and a coordinator's or an auditor's
     # successor spawned from a tab start in window 0 of a home session of their own, shown by a
@@ -7682,6 +7737,9 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
             print("home_server=%s" % socket)
             print("home_conf=%s" % plugin_path(HOME_CONF))
             print("home_window0=%s" % title)
+            if args.open_ and args.title_free:
+                print("home_unless=a window of the home --right-of names, or its project's sessions "
+                      "already run in")
             if _no_tab_asked:
                 print("home_graphic_tab=opened by %s from the graphic session" % GRAPHIC_APP)
             print("home_tab=%s" % ("none" if _no_tab_asked
@@ -7770,6 +7828,8 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
         elif inside:
             new_tty, inside_line = open_audit_window(inside, after, title, args.dir, command, made)
             tab_id = ""
+            if args.open_:
+                print("spawn: a window of the home server %s, on %s" % (inside, new_tty), file=sys.stderr)
         elif started:
             # Window 0 of the agents' server, an agent like the next ones: a refusal closes that
             # window alone, and the server ends by itself when it was the last.

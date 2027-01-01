@@ -3416,6 +3416,44 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an orchestrator it opens has a home of its own, the caller's left as it was" \
     "yes|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHPS="$WORK/ps-aih-free.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --open --title 'Orch: y' | grep -q make_home && echo yes || echo no)|$(aih_bar)"
+  # Two sessions a coordinator opened for one project had come up in two servers of their own (the
+  # operator, 2027-01-01): whoever opens it, a session of no role joins the home of its project's sessions.
+  AIHSRV3="orch-aip$$"; AIHREPO="$WORK/aih-repo"
+  git init -q "$AIHREPO" && git -C "$AIHREPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && \
+    git -C "$AIHREPO" worktree add -q "$AIHREPO-tree" -b tree
+  aihproj() { env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$AIHDIR" tmux -L "$AIHSRV3" "$@"; }
+  aihproj_bar() { aihproj list-windows -t home -F '#{window_name}' | nl_join; }
+  aihproj_reset() { # <window 0's name>: the orchestrator's home, then another, one window in the project
+    aih_reset
+    aihproj kill-server 2>/dev/null
+    aihproj -f "$ROOT/skills/iterm-agents/tmux/home.conf" new-session -d -s home -c "$AIHREPO" -n "$1" "sleep $AIHMARK"
+    printf '%s /opt/x/host --name %s\n' "$(aihproj display-message -p -t home:0 '#{pane_tty}')" "$1" >> "$WORK/ps-aih.txt"
+  }
+  aih_opens() { aih_spawn /dev/ttys900 '' --open --title-free --title 'Films 2' "$@"; }
+  aihproj_reset 'Films'
+  check "a coordinator opens a session of no role as the last window of its project's home, from any worktree of it" \
+    "0|no-app|Films⏎Films 2|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(aih_opens --dir "$AIHREPO-tree")|$(aihproj_bar)|$(aih_bar)"
+  aihproj_reset 'Films'
+  aihproj new-window -d -a -t 'home:{end}' -c "$AIHREPO" -n 'Films 1' "sleep $AIHMARK"
+  printf '%s /opt/x/host --name Films 1\n' "$(aihproj display-message -p -t home:1 '#{pane_tty}')" >> "$WORK/ps-aih.txt"
+  aihproj killw -t home:0
+  check "and so once the session that made that home has ended" "0|no-app|Films 1⏎Films 2" \
+    "$(aih_opens --dir "$AIHREPO")|$(aihproj_bar)"
+  aihproj_reset 'Films'
+  check "the first session of another project has a home of its own" "0|probe,go,make_home,open_home_tab|Films" \
+    "$(aih_opens --dir "$WORK")|$(aihproj_bar)"
+  check "and so has one launched for a proof, never shown among his" "yes|Films" \
+    "$(ORCHESTRATOR_NO_VIEW=1 aih_opens --dir "$AIHREPO" | grep -q make_home && echo yes || echo no)|$(aihproj_bar)"
+  aihproj_reset 'Orch: films'
+  check "the home of an orchestrator of that project is its workers', never joined" "yes|Orch: films" \
+    "$(aih_opens --dir "$AIHREPO" | grep -q make_home && echo yes || echo no)|$(aihproj_bar)"
+  aihproj_reset 'Films'
+  check "--right-of names the session it opens beside, whatever its project" "0|no-app|Films⏎Films 2" \
+    "$(aih_opens --dir "$WORK" --right-of "$(aihproj display-message -p -t home:0 '#{pane_tty}')")|$(aihproj_bar)"
+  check "and a tty that is no home's window is refused, nothing made" "1|no-app|1" \
+    "$(aih_opens --dir "$WORK" --right-of /dev/ttys955)|$(grep -c 'spawn: refused: no home server of this machine has a window on /dev/ttys955' "$WORK/aih.err")"
+  aihproj kill-server 2>/dev/null
   # An auditor opened before 2026-11-30 runs in window 0 of a home of its own: its successor
   # hands over there as before, a window of that home that the takeover moves to 0, never
   # into its orchestrator's.
@@ -4497,7 +4535,7 @@ check "an opening needs an orchestrator's title, with no reference" "1|1" \
   "$(opn 'Coord: ops' --open --title 'Agent: x' | grep -c -- "--open needs the new orchestrator's name")|$(opn 'Coord: ops' --open --title 'Orch: x [abc123]' >/dev/null 2>&1; echo $?)"
 # The operator's word of 2026-12-25: a session of no role started on his order, tied to no session already there, is a primary.
 OPFREE=$(opn 'Coord: ops' --open --title-free --title 'Fable: x')
-check "an opening with --title-free opens a primary session of no role: a home server of its own, no chain, remote control" \
+check "an opening with --title-free opens a primary session of no role: the first of its project in a home server of its own, no chain, remote control" \
   "none|yes|Fable: x|Fable: x|1" \
   "$(printf '%s\n' "$OPFREE" | sed -n 's/^chain=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^remote_control=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^home_window0=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^name=//p')|$(printf '%s\n' "$OPFREE" | sed -n 's/^launch=//p' | grep -c -- "--remote-control 'Fable: x'")"
 check "and refuses a role's name there: an orchestrator's, a worker's" "1|1|0" \
