@@ -16,12 +16,12 @@ const ended = (summary: string) => `<task-notification>\n<status>completed</stat
 function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM, quota?: object) {
   const state = { now: NOW, room, readings: 0 }
   const $ = hostOf({
-    env: { get: async (key: string) => (key === 'HOME' ? '/home' : undefined) },
+    env: { get: async (key: string) => (key === 'HOME' ? '/home' : key === 'CLAUDE_CONFIG_DIR' ? '/cfg' : undefined) },
     session: { id: async () => 's-1', cwd: async () => '/repo' },
     fs: {
       read: async (path: string) => {
         if (name !== null && path.endsWith('/store/sessions/s-1')) return JSON.stringify({ role: null, name, repo: null, context_percent: 1, context_tokens: 1, window: 100, model: 'm', busy: false, updated_at: '2027-01-02T00:00:00.000Z' })
-        if (quota !== undefined && path.endsWith('/quota/a.json')) return JSON.stringify({ version: 1, account: 'a', config: '/home/.claude', at: '2027-01-01T23:50:00Z', seven_day: { used_percentage: 58.6, resets_at: Date.parse('2027-01-04T13:00:00Z') / 1000 }, ...quota })
+        if (quota !== undefined && path.endsWith('/quota/a.json')) return JSON.stringify({ version: 1, account: 'a', config: '/cfg', at: '2027-01-01T23:50:00Z', seven_day: { used_percentage: 58.6, resets_at: Date.parse('2027-01-04T13:00:00Z') / 1000 }, ...quota })
         throw new Error('ENOENT')
       },
       list: async (dir: string) => (quota !== undefined && dir.endsWith('/quota') ? [{ name: 'a.json', kind: 'file' as const }] : []), exists: async () => false, write: async () => undefined,
