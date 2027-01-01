@@ -134,17 +134,17 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
     'Chantiers (2)', 'En cours : buts 2/3 atteints · 4 ligne(s) hors but', 'Chantier terminé : buts 3/3 atteints · 2 ligne(s) hors but à trancher', 'onglet Orch: export',
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'des autres machines non montrés ici : box-2',
   ]) expect(screen).toContain(said)
-  for (const said of ['Questions à trancher (4)', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject']) expect(questions).toContain(said)
-  for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'A gone subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
+  for (const said of ['Questions à trancher (5)', 'question posée dans l’onglet', '2 h 05', 'onglet Orch: far · box-2', 'Which export format', 'bloque : the release', '20 min', 'onglet Orch: billing', 'Should the archive go first?', '12 min', 'A moved subject', 'A gone subject']) expect(questions).toContain(said)
+  for (const unsaid of ['api#8', 'api#9', 'api#12', 'An answered subject', 'try the import', 'the import, later', 'try the search', 'nightly']) expect(screen + questions).not.toContain(unsaid)
 
   // The counts' own clock, started with the bar, reads them again with no draw.
   await dollar.ui.open({ id: PANE_ID, title: '' })
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 4, [FOR_YOU_PANE]: 6 })
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 5, [FOR_YOU_PANE]: 6 })
   files.delete(`${ROOT}/round/q-open.json`)
   written.delete(`${ROOT}/round/q-open.json`)
   ticks[0]!()
-  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 4; i++) await new Promise(done => setTimeout(done, 5))
-  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 3, [FOR_YOU_PANE]: 6 })
+  for (let i = 0; i < 100 && (await waitingCounts(dollar))[ASKED_PANE] === 5; i++) await new Promise(done => setTimeout(done, 5))
+  expect(await waitingCounts(dollar)).toEqual({ [ASKED_PANE]: 4, [FOR_YOU_PANE]: 6 })
   for (const [path, text] of written) expect(files.get(path)).toBe(text)
 })
 

@@ -282,16 +282,6 @@ export function withRemoteWorkers(rows: Record<string, SessionRow>, remote: read
   return out
 }
 
-// Whether the replica of a question asked on another machine is drawn: the round entry its owner's
-// machine keeps in step says it is open, and the status bar counts it, so it is drawn whether a row of
-// its asker travels or not (a coordinator registered on that machine stops its orchestrators leaving
-// theirs; an auditor's never travels). Only a live row of its asker's name measured on another machine
-// hides it.
-export function replicaDrawn(asker: { name: string; role: string }, machine: string, rows: Readonly<Record<string, SessionRow | undefined>>): boolean {
-  const own = rows[remoteKey(asker.name)]
-  return own === undefined || own.machine === machine
-}
-
 // A machine label as the pane shows it: the host name's own letters, cut, never empty.
 export function machineLabel(raw: string): string {
   const label = (raw.trim().split('.')[0] ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, MACHINE_CAP)

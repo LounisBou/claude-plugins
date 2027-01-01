@@ -346,7 +346,12 @@ function fake(id = 's-orch') {
   files.set(`${STORE}/sessions/s-agent`, JSON.stringify(row({ role: 'worker', name: 'Agent: one', pid: '502', tty: '/dev/ttys005', updated_at: fresh })) + '\n')
   files.set(`${STORE}/remote-rows/Orch_far`, JSON.stringify(remote({ updated_at: fresh })) + '\n')
   files.set(`${STATE}/chains/ttys003.jsonl`, chain('/dev/ttys005'))
-  files.set(`${STATE}/round/x.json`, JSON.stringify(entry({ session: 's-orch' })) + '\n')
+  files.set(`${STATE}/round/x.json`, JSON.stringify({
+    v: 2, id: 'q-s-orch-0', sender: { session: 's-orch', name: 'Orch: belt', role: 'orchestrator', machine: 'bench-mac' },
+    subject: 'the schema', context: 'c', ask: 'Which one?', choices: [], recommended: null, why: null, blocks: 'the schema', status: 'open', at: AT, answer: null, seq: 1,
+  }) + '\n')
+  // An entry of the relay's old form, which the pane does not draw: not counted.
+  files.set(`${STATE}/round/y.json`, JSON.stringify(entry({ session: 's-orch' })) + '\n')
   const dollar = hostOf({
     session: { id: async () => id },
     env: { get: async (name: string) => ({ HOME } as Record<string, string>)[name] },
@@ -552,7 +557,7 @@ test('a session start arms one beat, a second start replacing it, and the beat w
 
 // A question asked with `ask` is its own object in the round, not a relay entry: the deck counts it
 // all the same, open and urgent, and its stamp is the oldest start.
-test('writeDeck counts the questions asked with ask in the round, open and urgent', async () => {
+test('writeDeck counts the questions asked with ask in the round, open and urgent, whatever session asks', async () => {
   const fx = fake()
   const asked = {
     v: 2, id: 'q-s-orch-1', sender: { session: 's-orch', name: 'Orch: belt', role: 'orchestrator', machine: 'bench-mac' },
@@ -560,10 +565,11 @@ test('writeDeck counts the questions asked with ask in the round, open and urgen
     choices: [], recommended: null, why: null, blocks: 'phase 3', status: 'open', at: '2020-01-01T00:00:00.000Z', answer: null, seq: 1, urgent: true,
   }
   fx.files.set(`${STATE}/round/${asked.id}.json`, JSON.stringify(asked) + '\n')
+  fx.files.set(`${STATE}/round/q-s-none-1.json`, JSON.stringify({ ...asked, id: 'q-s-none-1', at: AT, urgent: undefined, sender: { session: 's-none', name: 'A new one', role: 'none', machine: 'bench-mac' } }) + '\n')
   fx.files.set(`${STATE}/round/q-s-orch-2.json`, JSON.stringify({ ...asked, id: 'q-s-orch-2', status: 'answered' }) + '\n')
   await writeDeck(fx.dollar)
   const deck = JSON.parse(fx.files.get(DECK)!)
-  expect([deck.round.open, deck.round.urgent, deck.round.oldest_since]).toEqual([2, 1, asked.at])
+  expect([deck.round.open, deck.round.urgent, deck.round.oldest_since]).toEqual([3, 1, asked.at])
 })
 
 test('writeDeck leaves out a question asked with ask that his prompt in its asker\'s tab claimed', async () => {

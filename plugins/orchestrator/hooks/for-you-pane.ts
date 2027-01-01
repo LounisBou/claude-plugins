@@ -8,9 +8,9 @@
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
 // The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
 // answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
-import { askedInDialog, DIALOG_BLOCKS, hostsOf, readOpenSessions, sessionKey, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
+import { askedInDialog, DIALOG_BLOCKS, readOpenSessions, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
-import { askedAsEntry, askedGroups, readAsked, type Asked } from './question.ts'
+import { askedGroups, readAsked, type Asked } from './question.ts'
 import { waitingOnMerge } from './unattended.ts'
 import { namesPr } from './wait.ts'
 import { parsePrFile } from './pr-file-format.ts'
@@ -18,7 +18,6 @@ import { prFilePath } from '../core/pr-file.ts'
 import { when } from './op-question-pane.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
-import { replicaDrawn } from './remote-row.ts'
 import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
@@ -100,7 +99,7 @@ export async function readWaiting($: Held, known?: { open: OpenSessions; asked: 
   }
   const root = await dataDir($)
   try {
-    const { local, rows } = known?.open ?? await readOpenSessions($)
+    const { rows } = known?.open ?? await readOpenSessions($)
     const merges = new Map<string, Waiting>()
     // A session publishes its pull requests between its turns only: one the machine's file says ended waits on him no more.
     const prFile = await textOf($, prFilePath(root))
@@ -148,15 +147,8 @@ export async function readWaiting($: Held, known?: { open: OpenSessions; asked: 
         blocks: null, since: null, tab: row.name ?? 'sans nom', machine: row.machine ?? null, ...(ended && goals.outside > 0 ? {} : { shown: true as const }),
       })
     }
-    // The coordinator's pane's rule, read only: its asker has a row, or, moved to a successor, a record the host runs.
-    const open = (known?.asked ?? await readAsked($)).filter(asked => asked.status === 'open')
-    const moved = open.filter(asked => asked.origin === undefined && asked.movedFrom !== undefined && !(sessionKey(asked.sender.session) in local))
-    const ids = new Set(moved.map(asked => asked.id))
-    const hosted = moved.length === 0 ? new Set<string>() : (await hostsOf($, moved.map(askedAsEntry), undefined, ids)).hosted
-    const there = open.filter(asked => asked.origin !== undefined
-      ? replicaDrawn(asked.sender, asked.origin.machine, rows)
-      : sessionKey(asked.sender.session) in local || hosted.has(asked.id))
-    for (const asked of askedGroups(there).flat()) {
+    // Every open question, whatever is known here of the session that asks it (the operator, 2027-01-01).
+    for (const asked of askedGroups(known?.asked ?? await readAsked($)).flat()) {
       entries.push({ kind: 'question', what: asked.subject, blocks: asked.blocks, since: asked.at, tab: asked.sender.name, machine: asked.origin?.machine ?? null, answerable: true })
     }
   } catch (err) {
