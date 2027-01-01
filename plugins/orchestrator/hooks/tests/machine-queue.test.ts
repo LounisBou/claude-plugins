@@ -14,14 +14,16 @@ const ASKS: Record<Demand, string[]> = {
     'git status && git commit -qm "fix: a push"', 'cd /a && grep -rn "pytest" src | head -5', 'gh pr checks 12 -R acme/thing', 'sleep 30; ls',
     "python3 - <<'E'\nprint(open('a').read())\nE", 'python3 -c "print(1)"', 'command -v vitest', 'echo "npx vitest run"', 'rtk git diff', 'docker ps',
     "cat > test_a.py <<'E'\nimport pytest\nE", 'show() { git log -1; }; show', 'for f in a b; do cat $f; done', 'ssh box "npm test"',
+    'find . -name a.ts -exec grep -l vitest {} +', 'git rebase main', 'source .venv/bin/activate', '. ./env.sh', "trap 'rm -f a' EXIT", 'tmux send-keys -t x "look at the tests" Enter',
   ],
   // A script, a hook or a program nobody listed may start anything.
   other: ['git push -u origin work', 'sh scripts/heavy.sh --class test me make lint', './play.sh 3', 'python3 tools/campaign.py', 'some-tool --all',
-    "python3 - <<'E'\nimport subprocess\nsubprocess.run(['x'])\nE", 'npm ci', 'echo {1..2000}'],
+    "python3 - <<'E'\nimport subprocess\nsubprocess.run(['x'])\nE", 'npm ci', 'echo {1..2000}', 'source play.sh'],
   targeted: ['npx vitest run src/a.test.ts', 'pytest tests/core/test_a.py::test_b -q', '.venv/bin/python -m pytest -k name', 'npx tsc --noEmit', 'npm run build:app',
     'bash -c "npx eslint src"', 'timeout 600 npx playwright test e2e/a.spec.ts', 'docker compose up -d', 'cd web && npm exec vitest run src/b.test.tsx', 'make app'],
   whole: ['npm exec vitest run', 'npm test', 'npm run -s check', 'make check', '.venv/bin/python -m pytest tests/core tests/acquire -n 2 -q', 'vendor/bin/pest', 'bun test',
-    'bash plugins/a/tests/run-tests.sh', 'npm run typecheck && npm test', 'sh -c "cd web; npx vitest run"', 'CI=1 npx playwright test'],
+    'bash plugins/a/tests/run-tests.sh', 'npm run typecheck && npm test', 'sh -c "cd web; npx vitest run"', 'CI=1 npx playwright test',
+    'find . -name a.spec.ts -exec npx vitest run {} \\;', 'git rebase -x "npm test" main', 'git bisect run npm test', 'trap "npm test" EXIT', 'tmux new-session -d "make check"'],
 }
 
 test('a command line asks what the greatest of its commands asks, whatever starts it', () => {
