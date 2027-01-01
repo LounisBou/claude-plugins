@@ -10,24 +10,25 @@ description: Lifecycle, done, defects, consent, report and question formats. Loa
 3. **Implementation.** Per step: a failing test first, the code, the tests of what it touched, one commit.
    The whole suite is CI's, once, on finished work; a trial plays what changed. In auto-merge, a batch
    shares one PR. Explain a red run before any rerun.
-   Self-review: before the PR, read its diff once, fix what it shows.
+   Parts touching different files go to agents at once.
+   Before the PR, read its diff, fix what it shows.
 4. **Review on evidence.** By an agent or session that did not write the code; a result without its
    command output is a claim.
-5. **Ready**, then **merge** (« Consent »).
+5. **Ready**, then **merge**.
 
 ## Done means ready
 
-A PR is done at the github ready gate's `Ready` on its head (`pr-readiness`).
+A PR is done at the github gate's `Ready` on its head (`pr-readiness`).
 
 ## Defects
 
 A defect seen (in service, a test, his report) within the request or its objective is
 fixed or scheduled. One only read in code is listed for his ruling. A fix of at most 30 lines outside
 tests, in no running agent's files, is the seeing session's: own branch, one test failing
-without it, merge on green CI (« Consent »), one line to him. In an orchestration, who dispatches nothing sends it to the orchestrator. His saying the work in hand
+without it, merge on green CI, one line to him. In an orchestration, who dispatches nothing sends it to the orchestrator. His saying the work in hand
 is wrong orders the fix. Outside that scope, ask him.
 Every fix weighs its cost in its report, « Fix cost »: what it adds (code, prompts,
-checks, nags, wakes), lets through, worsens or breaks. Remove or narrow before adding.
+checks, wakes), lets through, worsens or breaks. Remove or narrow before adding.
 
 ## Consent
 
