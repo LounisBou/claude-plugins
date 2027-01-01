@@ -5,13 +5,14 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { DECK_FILE, DECK_VERSION, deckSessions, parseDeck } from '../packages/core/src/deck.ts'
 import { DECK_READER_CONTRACT, DECK_STALE_AFTER_MS } from '../packages/core/src/deck-reader.ts'
 import { parseJournalEvent } from '../packages/core/src/learning.ts'
 import { comparableName, currentSessionName, NAMES_CONTRACT, parseSessionName, roleOf } from '../packages/core/src/names.ts'
-import { DATA_ROOT_FILE, dataRootOf, gateTokensOf, measureFilePath, MEASURE_VERSION, ROUND_DIR, SPAWN_TIMEOUT_MS, type MeasureReading } from '../packages/core/src/orchestration.ts'
+import { DATA_ROOT_FILE, dataRootOf, ROUND_DIR, SPAWN_TIMEOUT_MS, spawnArgv } from '../packages/core/src/orchestration.ts'
+import { AGENT_SPAWN } from '../plugins/bugs-bot/hooks/core.ts'
 import { accepts, parsePrRecord } from '../packages/core/src/pr-record.ts'
 import { parseQuota, QUOTA_CONTRACT, QUOTA_DIR, quotaLine } from '../packages/core/src/quota.ts'
 import { CI_CHECK } from '../packages/core/src/readiness.ts'
@@ -224,6 +225,27 @@ describe('spawn: the launcher waits, its callers allow it', () => {
     // The host's start, the transcript's wait, the screen read, and the tab's close (twice its wait on the process).
     const worst = seconds('SPAWN_TIMEOUT') + seconds('MODE_TIMEOUT') + seconds('PROBE_TIMEOUT') + 2 * seconds('CLOSE_TIMEOUT')
     assert.ok(SPAWN_TIMEOUT_MS >= (worst + 15) * 1000, `${SPAWN_TIMEOUT_MS} ms against a worst case of ${worst} s`)
+  })
+})
+
+describe('spawn: the launcher takes what /bugs-bot:start asks', () => {
+  it('opens the agent with the options of the module and with those of the markdown', () => {
+    const work = mkdtempSync(join(tmpdir(), 'bugs-start-'))
+    const prompt = join(work, 'prompt.txt')
+    writeFileSync(prompt, 'p')
+    writeFileSync(join(work, 'models.json'), JSON.stringify({ standard: 'm/high' }))
+    const script = 'plugins/orchestrator/skills/iterm-agents/scripts/iterm-agent.sh'
+    const title = 'Agent: Demo Bugs'
+    const line = /\$SCRIPT (spawn .*)/.exec(readFileSync('plugins/bugs-bot/commands/start.md', 'utf8'))?.[1]
+    assert.ok(line)
+    const written = line.replace('<repository>', work).replace('<that path>', prompt).replace(/"<agent_title>"/, 'TITLE').split(' ').map(word => word === 'TITLE' ? title : word)
+    const env = { ...process.env, HOME: work, CLAUDE_CONFIG_DIR: work, ORCHESTRATOR_STATE_DIR: work, ORCHESTRATOR_DRY_RUN: '1', ORCHESTRATOR_SELF_TTY: '/dev/ttys900' }
+    for (const argv of [spawnArgv(script, { dir: work, title, promptFile: prompt, ...AGENT_SPAWN }), [script, ...written]]) {
+      const out = execFileSync('bash', argv, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      assert.match(out, /^pair_source=tier standard/m)
+      assert.match(out, /^resident=yes$/m)
+    }
+    rmSync(work, { recursive: true, force: true })
   })
 })
 

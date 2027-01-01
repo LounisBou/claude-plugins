@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `agent-prompt --launcher` takes any name a session can be given, « Demo (Mac) » included. Only a
   line break or a control character is refused.
+- `/bugs-bot:start` names the agent's tier (`standard`): the launcher refuses a worker without one.
 - A second `wait` in a session that already has one armed exits 4 at once, so no report is printed twice.
 
 ### Changed

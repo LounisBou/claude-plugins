@@ -8,6 +8,9 @@
 // The orchestrator release whose launcher knows `spawn --resident`.
 export const MIN_ORCHESTRATOR = '0.46.1'
 
+// How the agent is spawned, beside its directory, title and prompt: the launcher refuses a worker with no tier.
+export const AGENT_SPAWN = { rightOf: 'self', resident: true, tier: 'standard', keepTools: ['mcp__bugs-bot'] } as const
+
 // How long a spawn may take: core's figure, above the launcher's worst case (a refused spawn:
 // the host CLI's start, the transcript's wait, the screen read and the tab's close).
 export { SPAWN_TIMEOUT_MS } from '../core/orchestration.ts'

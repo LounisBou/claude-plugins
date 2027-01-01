@@ -51,12 +51,11 @@ and tag every report twice.
 5. Spawn the tab:
 
    ```
-   $SCRIPT spawn --dir <repository> --title "<agent_title>" --prompt-file <that path> --right-of self --resident
+   $SCRIPT spawn --dir <repository> --title "<agent_title>" --prompt-file <that path> --right-of self --resident --tier standard
    ```
 
    `--resident`: the agent sits idle by design while its own `bugs-bot wait`
-   blocks, and that wait wakes it; your stop gate must not read it as an idle
-   agent to read or relaunch.
+   blocks, and that wait wakes it: no idle agent to read or relaunch.
    The checkout is already trusted: no `--trust`. A refusal over trust, over the
    title's shape or anything else: stop and tell the operator; never spawn it
    another way. The last line printed is the tab's tty.
