@@ -169,17 +169,23 @@ const READ_BYTES = 8 * 1024 * 1024
 /**
  * A transcript's file redacted, in texts of at most `cap` bytes cut between two lines; one text, empty, for an empty
  * file. The text after the last newline, which the host is still writing, is left for the export that finds it ended.
- * A line over `cap` is a text of its own, and one over 2.5 times that (80 MB, GitHub refusing 100) a mark.
+ * A line over `cap` is a text of its own, and one over 2.5 times that (80 MB, GitHub refusing 100) a mark. Each comes
+ * with where its first line starts in the file, and the reading may start at one of these places, `from`.
  */
-function* redactedParts(source: string, secrets: EnvSecrets, cap: number): Generator<string> {
+function* redactedParts(source: string, secrets: EnvSecrets, cap: number, from: number): Generator<{ text: string; at: number }> {
   const fd = openSync(source, 'r')
   try {
     const chunk = Buffer.allocUnsafe(READ_BYTES)
+    let position = from
+    let at = from
+    let next = from
     let rest: Buffer[] = []
     let part: string[] = []
     let bytes = 0
     let given = false
-    for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) {
+    const readOn = (): number => readSync(fd, chunk, 0, READ_BYTES, position)
+    for (let read = readOn(); read > 0; read = readOn()) {
+      position += read
       const end = chunk.subarray(0, read).lastIndexOf(10) + 1
       if (end > 0) {
         const lines = Buffer.concat([...rest, chunk.subarray(0, end)]).toString('utf8').split('\n')
@@ -190,19 +196,32 @@ function* redactedParts(source: string, secrets: EnvSecrets, cap: number): Gener
           if (Buffer.byteLength(redacted) > 2.5 * cap) redacted = `${TOO_LONG_MARK}\n`
           const length = Buffer.byteLength(redacted)
           if (part.length > 0 && bytes + length > cap) {
-            yield part.join('')
+            yield { text: part.join(''), at }
             given = true
             part = []
             bytes = 0
+            at = next
           }
           part.push(redacted)
           bytes += length
+          next += Buffer.byteLength(line) + 1
         }
       }
       // Copied: the chunk is written over by the next read.
       rest.push(Buffer.from(chunk.subarray(end, read)))
     }
-    if (part.length > 0 || !given) yield part.join('')
+    if (part.length > 0 || !given) yield { text: part.join(''), at }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Whether a line of the file starts at `at`: what a place kept from an earlier reading must still be. */
+function startsLine(source: string, at: number): boolean {
+  const fd = openSync(source, 'r')
+  try {
+    const byte = Buffer.alloc(1)
+    return readSync(fd, byte, 0, 1, at - 1) === 1 && byte[0] === 10
   } finally {
     closeSync(fd)
   }
@@ -347,6 +366,8 @@ const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code
 interface Stamp {
   readonly size: number
   readonly mtimeMs: number
+  /** Its last part, and where that one starts in the file: a transcript only grows, so the parts before it stand. */
+  readonly last?: { readonly part: number; readonly at: number }
 }
 
 const STAMPS_FILE = 'export-transcripts.json'
@@ -362,8 +383,10 @@ function readStamps(stateDir: string): Map<string, Stamp> {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return stamps
   for (const [session, entry] of Object.entries(parsed)) {
-    const { size, mtimeMs } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>
-    if (typeof size === 'number' && typeof mtimeMs === 'number') stamps.set(session, { size, mtimeMs })
+    const { size, mtimeMs, last } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>
+    if (typeof size !== 'number' || typeof mtimeMs !== 'number') continue
+    const { part, at } = (typeof last === 'object' && last !== null ? last : {}) as Record<string, unknown>
+    stamps.set(session, { size, mtimeMs, ...(Number.isInteger(part) && Number.isInteger(at) ? { last: { part: part as number, at: at as number } } : {}) })
   }
   return stamps
 }
@@ -433,25 +456,34 @@ function copyTranscripts(options: ExportOptions, clone: string, files: ReadonlyM
     const before = stamped.get(name)
     if (before?.size === stamp.size && before.mtimeMs === stamp.mtimeMs && held.has(transcriptPath(options.machine, name))) {
       exported.add(name)
-      stamps.set(name, stamp)
+      stamps.set(name, before)
       continue
     }
     if (stamp.mtimeMs < oldest) {
       old++
       continue
     }
-    if (taken > 0 && taken + stamp.size > bound) {
+    // Grown since: the full parts the repository holds are the same, and only the last one is read on. A long session's
+    // whole transcript was redacted again each day, 800 MB and 18 minutes of a core on 2027-01-01.
+    let last = { part: 1, at: 0 }
+    try {
+      if (before?.last !== undefined && before.last.part > 1 && stamp.size >= before.size && held.has(transcriptPath(options.machine, name, before.last.part - 1))
+        && startsLine(source, before.last.at)) last = { ...before.last }
+    } catch { /* unreadable: the reading below says so */ }
+    const size = stamp.size - last.at
+    if (taken > 0 && taken + size > bound) {
       waiting++
-      waitingBytes += stamp.size
+      waitingBytes += size
       continue
     }
-    taken += stamp.size
-    const parts = redactedParts(source, options.secrets, cap)
+    taken += size
+    const first = last.part
+    const parts = redactedParts(source, options.secrets, cap, last.at)
     const paths: string[] = []
     let failed: string | undefined
     for (;;) {
       options.heartbeat?.()
-      let next: IteratorResult<string>
+      let next: IteratorResult<{ text: string; at: number }>
       try {
         next = parts.next()
       } catch (error) {
@@ -459,11 +491,12 @@ function copyTranscripts(options: ExportOptions, clone: string, files: ReadonlyM
         break
       }
       if (next.done === true) break
-      const path = transcriptPath(options.machine, name, paths.length + 1)
+      last = { part: first + paths.length, at: next.value.at }
+      const path = transcriptPath(options.machine, name, last.part)
       try {
         const file = join(clone, path)
         mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, next.value)
+        writeFileSync(file, next.value.text)
       } catch (error) {
         return `export failed at transcript ${name} (${codeOf(error)})`
       }
@@ -476,7 +509,7 @@ function copyTranscripts(options: ExportOptions, clone: string, files: ReadonlyM
       continue
     }
     exported.add(name)
-    stamps.set(name, stamp)
+    stamps.set(name, { ...stamp, last })
     count++
   }
   if (excluded > 0) notes.push(`export: ${excluded} transcript(s) listed in ${EXCLUDED_FILE} left on this machine`)

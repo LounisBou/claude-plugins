@@ -23,7 +23,7 @@
 // ~/.env (TELEMETRY_ENV_FILE in tests) is read for its secrets, which never leave this process.
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { constants, homedir, hostname, setPriority } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findingCounts, findingId, parseLensDescription, parseLensFindings } from '../../../core/lens.ts'
@@ -429,7 +429,10 @@ export const realRepositoryAt = (dir: string): string | undefined => {
 export const realDetach = (config: string, work?: 'sweep'): void => {
   const sub = work === 'sweep' ? ['sweep', '--auto'] : ['export', '--auto', '--foreground']
   const argv = ['--experimental-strip-types', '--no-warnings', fileURLToPath(import.meta.url), ...sub, '--config', config]
-  spawn(process.execPath, argv, { detached: true, stdio: 'ignore', env: process.env }).unref()
+  const child = spawn(process.execPath, argv, { detached: true, stdio: 'ignore', env: process.env })
+  child.unref()
+  // Minutes of a whole core that nobody waits for: they run on what the machine has left.
+  if (child.pid !== undefined) setPriority(child.pid, constants.priority.PRIORITY_LOW)
 }
 
 /* node:coverage ignore next 15 */
