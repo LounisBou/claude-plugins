@@ -4,6 +4,7 @@
 // free core told once an hour. The reader of the output files runs for real in tests/run-tests.sh.
 import { expect, test } from 'claude-code/testing'
 import { LONGEST_WAIT_SECONDS, register, waitOf, WATCH_MS } from '../background-watch.ts'
+import { dataRootFileOf, dataRootOf, ROOTS_CONTRACT } from '../../core/orchestration.ts'
 import { greediest, idleOf, readMachine, readQuotas } from '../machine-full.ts'
 import { parseMessageLine } from '../todo.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
@@ -170,6 +171,9 @@ test('a machine without room is told after three minutes to someone at its scree
 test('an account whose week is nearly used up is told once a week; a lower or an old reading never', async () => {
   const w = world()
   const now = Date.parse('2027-01-01T12:00:00Z')
+  // A data root kept elsewhere holds none of the status lines' readings.
+  w.files.set(dataRootFileOf('/home/.claude/claude-orchestrator'), JSON.stringify({ version: ROOTS_CONTRACT.file_version, dir: '/home/shared/data' }))
+  expect(dataRootOf('x', w.files.get(dataRootFileOf('/home/.claude/claude-orchestrator')))).toBe('/home/shared/data')
   const reading = (account: string, used: number, at: string, resets = 1_798_830_000) =>
     w.files.set(`/home/.claude/claude-orchestrator/quota/${account}.json`, JSON.stringify({ version: 1, account, config: '/home/.claude', seven_day: { used_percentage: used, resets_at: resets }, at }))
   reading('a', 93, '2027-01-01T11:58:00Z')
