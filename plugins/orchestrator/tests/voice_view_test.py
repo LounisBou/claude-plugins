@@ -428,15 +428,24 @@ class Home:
         with open(copy, "w") as handle:
             handle.write("#!/bin/sh\ncat > %s\n" % shlex.quote(self.copied))
         os.chmod(copy, 0o755)
+        # Stands in for what this Mac says of its microphone's level.
+        self.level = os.path.join(self.dir, "level")
+        self.microphone(75)
         self.socket = "vvengine-%d" % os.getpid()
         self.config = os.path.join(self.dir, "voice.json")
         with open(self.config, "w") as handle:
             json.dump({"version": 1, "tmux": shutil.which("tmux") if tools else None, "cli": engine if tools else None,
                        "dir": self.dir + "/voice",
-                       "off": self.off, "socket": self.socket, "configDir": self.dir, "copy": copy}, handle)
+                       "off": self.off, "socket": self.socket, "configDir": self.dir, "copy": copy,
+                       "level": self.level}, handle)
         self.env = dict(os.environ, TERM="xterm-256color", TMUX_TMPDIR=self.dir)
         for name in ("TMUX", "TMUX_PANE"):
             self.env.pop(name, None)
+
+    def microphone(self, level):
+        with open(self.level, "w") as handle:
+            handle.write("#!/bin/sh\necho %s\n" % level)
+        os.chmod(self.level, 0o755)
 
     def tmux(self, socket, *args):
         return subprocess.run(["tmux", "-L", socket, *args], env=self.env, capture_output=True, check=False)
@@ -569,6 +578,16 @@ class Failures(unittest.TestCase):
         self.faulty(boxed("", "\r\n  microphone access denied"))
         with mock.patch.object(vv, "LISTEN_MAX", 1.0, create=True):
             self.assertEqual(self.last(5), ("failed", 1, "no recording: microphone access denied"))
+
+    def test_a_microphone_at_level_zero_is_said_before_a_word_is_lost(self):
+        self.home.microphone(0)
+        self.assertEqual(self.last(5), ("failed", 1, "microphone cut: this Mac's input level is 0"))
+        self.assertFalse(self.runs(), "nothing was started to record silence")
+
+    def test_a_microphone_whose_level_is_not_told_is_recorded_from(self):
+        for told in ("missing value", "", "7"):
+            self.home.microphone(told)
+            self.assertFalse(self.engine.cut(), told)
 
 
 @unittest.skipUnless(shutil.which("tmux") and shutil.which("node"), "needs tmux and node")

@@ -32,7 +32,7 @@ SAY_AGAIN (a click in the view clears its line); the end of them where they are 
 
 <config> is JSON: version 1, tmux and cli (the host's), each a path or null, dir (this relay's own), off,
 socket (the engine's tmux server), configDir (the CLAUDE_CONFIG_DIR of the module that wrote it, or null)
-and, if not pbcopy, copy.
+and, if not pbcopy, copy, and if not osascript, level.
 """
 import errno
 import fcntl
@@ -92,6 +92,7 @@ REC = "● REC (Space: stop, Esc: cancel)"
 CHECK_MAX = 3.0  # a remote that has not answered by then has said no
 CLEARS = 60  # a leftover of several lines goes a line at a time
 NOTICE, KEPT_NOTICE = 3.0, 10.0
+CUT_OFF = "microphone cut: this Mac's input level is 0"
 LEVELS = "▁▂▃▄▅▆▇█"
 SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 # What a session this relay was started from would hand its engine.
@@ -447,9 +448,20 @@ class Engine:
         self.kill()
         raise RuntimeError("the engine's line would not clear")
 
+    def cut(self):
+        """Whether this Mac's microphone is cut, its input level at 0: it then opens and hears only silence."""
+        try:
+            told = subprocess.run([self.config.get("level", "/usr/bin/osascript"), "-e", "input volume of (get volume settings)"],
+                                  env=self.env, capture_output=True, check=False, timeout=2)
+        except (OSError, subprocess.SubprocessError):  # not told: recorded from
+            return False
+        return told.stdout.strip() == b"0"
+
     def dictate(self, stop, cancel, post):
         """Records while `stop` is not set, then returns the text ("" when nothing was recorded), or
         None when cancelled."""
+        if self.cut():
+            raise RuntimeError(CUT_OFF)
         if not self.ensure(stop):
             if cancel.is_set():
                 return None
