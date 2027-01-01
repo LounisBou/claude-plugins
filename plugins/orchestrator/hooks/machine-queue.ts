@@ -226,7 +226,7 @@ const LOWER = 'pid=$PPID; [ "$(ps -o nice= -p "$pid")" -lt "$1" ] && renice "$1"
 export function register(on: On<Held>, clock: () => number = Date.now): void {
   on('session.start', {}, async ($, e, next) => {
     await $.process.run(['sh', '-c', LOWER, 'lower', String(LOW)], { timeoutMs: 5_000, cwd: CHILD_CWD })
-      .then(({ stdout }) => (String(stdout).trim() === String(LOW) ? undefined : logLine($, 'machine-queue', `priority not lowered: ${String(stdout).trim()}`)))
+      .then(({ stdout }) => (Number.parseInt(String(stdout), 10) >= LOW ? undefined : logLine($, 'machine-queue', `priority not lowered: ${String(stdout).trim()}`)))
       .catch(err => logLine($, 'machine-queue', `priority not lowered: ${messageOf(err)}`))
     return next(e)
   }).catch(async (_$, e, next) => next(e))
