@@ -2,7 +2,7 @@
 // What a command line asks of the machine, and the wait of the calls that ask: in turn, before the command runs, told
 // to the agent when it was long. The queue itself (hooks/machine-queue.sh) runs for real in tests/run-tests.sh.
 import { expect, test } from 'claude-code/testing'
-import { coresOf, demandOf, register, waitedText, type Demand } from '../machine-queue.ts'
+import { coresOf, demandOf, demandsAfar, register, waitedText, type Demand } from '../machine-queue.ts'
 import { register as registerAll } from '../register.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
@@ -60,6 +60,54 @@ async function call(w: ReturnType<typeof world>, command: string, answer: unknow
   const out = await hook.handler(w.$, e as never, (async (it: unknown) => { given = it; return answer }) as never)
   return { out, untouched: given === e }
 }
+
+test('a run started over ssh is read with the machine it runs on, whatever names it', () => {
+  const read = (line: string) => [...demandsAfar(line)].map(([host, demand]) => `${host} ${demand}`).join(', ')
+  expect(read('ssh -o ConnectTimeout=5 -p 22 box "cd a && npm test"')).toBe('box whole')
+  expect(read('ssh me@box npx vitest run a.test.ts')).toBe('me@box targeted')
+  expect(read("ssh box 'bash -s' <<'E'\nmake check\nE")).toBe('box whole')
+  expect(read("ssh box <<'E'\nnpm test\nE")).toBe('box whole')
+  expect(read('bash -c "ssh box npm test"')).toBe('box whole')
+  expect(read('H=box; ssh $H npm test')).toBe('box whole')
+  expect(read('for h in one two; do ssh "$h" ./play.sh; done')).toBe('one other, two other')
+  expect(read("ssh box 'sh -s' < play.sh")).toBe('box other')
+  expect(read('ssh box < play.sh')).toBe('box other')
+  expect(read('ssh box "uptime; git status"; git push')).toBe('')
+})
+
+// What a listed machine's queue answers over ssh.
+async function afar(command: string, answers: string[], exitCode = 0) {
+  const asked: { argv: readonly string[]; stdin: string }[] = []
+  const logs: string[] = []
+  now = 1_800_000_000_000
+  const $ = hostOf({
+    plugin: { root: '/plugin' }, env: { get: async () => undefined }, session: { id: async () => 's-1' },
+    fs: { read: async (path: string) => (path.endsWith('/remote-machines.json') ? '{"version":1,"machines":{"Far-Box":"me@box"}}' : path === '/plugin/hooks/machine-queue.sh' ? 'the script' : Promise.reject(new Error('none'))) },
+    process: {
+      run: async (argv: readonly string[], options?: { stdin?: string }) => {
+        if (argv[0] !== '/usr/bin/ssh') { logs.push(argv.join(' ')); return { exitCode: 0, stdout: 'start\n', stderr: '' } }
+        asked.push({ argv, stdin: String(options?.stdin) })
+        now += 30_000
+        return { exitCode, stdout: `${answers.shift() ?? 'start'}\n`, stderr: '' }
+      },
+    },
+  })
+  const out = await hook.handler($, { tool: 'Bash', command } as never, (async () => ({ result: 'ran' })) as never)
+  return { asked, logs, out }
+}
+
+test('a run started over ssh waits its turn in the queue of the machine it runs on', async () => {
+  const whole = await afar('ssh -o ProxyCommand=x box npm test', ['wait', 'start'])
+  expect(whole.asked.map(each => each.argv.at(-2))).toEqual(['me@box', 'me@box'])
+  expect(whole.asked[0]?.argv.join(' ')).not.toContain('ProxyCommand')
+  expect(whole.asked[0]?.stdin).toBe("set -- 1800000000 1 2 540 'whole s-1 session'\nthe script")
+  expect(whole.out).toEqual({ result: 'ran', context: [waitedText(60, 'whole')] })
+  const look = await afar('ssh me@far-box.local ./look.sh', ['start'])
+  expect(look.asked[0]?.stdin).toBe("set -- 1800000000 0 1 540 'other s-1 session'\nMACHINE_QUEUE_OVERDUE=60\nthe script")
+  expect((await afar('ssh elsewhere npm test', [])).asked).toEqual([])
+  const down = await afar('ssh box npm test', [], 255)
+  expect([down.asked.length, down.logs.some(line => line.includes('box not asked: ssh exit 255'))]).toEqual([1, true])
+})
 
 test('a light command never asks; any other asks once and runs as it was written', async () => {
   const light = world([])

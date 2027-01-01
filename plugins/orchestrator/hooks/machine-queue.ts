@@ -5,11 +5,14 @@
 // operator: « ça ne doit pas pouvoir être possible de les by-pass »). Nothing is refused, rewritten or stopped: with room
 // on the machine the command starts at once, without it the call waits its turn, outside the command's own timeout.
 // The known programs are the light ones, which never wait. Any other waits like a test run, so a script, a Makefile or a
-// git hook that starts one is held as the run itself would be. A targeted run goes before a whole suite, which the pull
+// git hook that starts one is held as the run itself would be. What a line starts over ssh on another machine of the
+// operator's waits in that machine's queue. A targeted run goes before a whole suite, which the pull
 // request's CI plays anyway.
 import { gitSubcommand, innerLine, readCommands, stdinLines, type ShellCommand } from '../core/shell.ts'
 import { messageOf, type Host, type On } from './host.ts'
-import { CHILD_CWD, logLine } from './module-io.ts'
+import { CHILD_CWD, logLine, stateDir } from './module-io.ts'
+import { sshArgv } from './remote-pull.ts'
+import { MACHINES_FILE, parseMachines } from './remote-view.ts'
 
 /** What a command line asks of the machine, the greatest of its commands'. */
 export type Demand = 'light' | 'other' | 'targeted' | 'whole'
@@ -119,6 +122,43 @@ export function demandOf(line: string): Demand {
   }
 }
 
+// The options of ssh that take the next word as their value.
+const SSH_VALUED = /^-[BbcDEeFIiJLlmOopQRSWw]$/
+
+/** What a host word names: itself, or each value its line gives the variable it holds. */
+function hostsOf(word: string, line: string): string[] {
+  const name = /^\$\{?(\w+)\}?$/.exec(word)?.[1]
+  if (name === undefined) return [word]
+  const set = [...line.matchAll(new RegExp(`(?:^|[\\s;&(])${name}=["']?([^\\s;"'&|)]+)`, 'g'))].map(match => match[1] ?? '')
+  const looped = [...line.matchAll(new RegExp(`\\bfor\\s+${name}\\s+in\\s+([^;\\n]+)`, 'g'))].flatMap(match => (match[1] ?? '').split(/\s+/))
+  return [...set, ...looped].filter(Boolean)
+}
+
+/** What a command line starts on other machines over ssh: each host it names, and the greatest demand made there. */
+export function demandsAfar(line: string): ReadonlyMap<string, Demand> {
+  const afar = new Map<string, Demand>()
+  const add = (host: string, demand: Demand): void => { if (demand !== 'light') afar.set(host, greatest([afar.get(host) ?? 'light', demand])) }
+  let commands: readonly ShellCommand[]
+  try {
+    commands = readCommands(line)
+  } catch {
+    return afar
+  }
+  for (const command of commands) {
+    const inner = [innerLine(command.argv), ...stdinLines(command)].filter((each): each is string => each !== undefined)
+    for (const each of inner) for (const [host, demand] of demandsAfar(each)) add(host, demand)
+    if (inner.length > 0 || base(command.argv[0] ?? '') !== 'ssh') continue
+    let at = 1
+    while (command.argv[at]?.startsWith('-')) at += SSH_VALUED.test(command.argv[at] ?? '') ? 2 : 1
+    const words = command.argv.slice(at + 1)
+    // With no command, or a shell that is given none, what runs there is what the line writes to it.
+    const reads = words.length === 0 || stdinLines({ ...command, argv: words.join(' ').split(/\s+/) }).length > 0
+    const demand = greatest(!reads ? [demandOf(words.join(' '))] : command.stdin.length > 0 ? command.stdin.map(demandOf) : ['other'])
+    for (const host of hostsOf(command.argv[at] ?? '', line)) add(host, demand)
+  }
+  return afar
+}
+
 /** The cores a demand needs free before it starts: a run of tests takes two at the least, an unknown program one. */
 export const coresOf = (demand: Demand): number => (demand === 'other' ? 1 : 2)
 
@@ -143,6 +183,35 @@ async function turn($: Held, demand: Demand, clock: () => number, who: string): 
   return Math.round(clock() / 1000 - asked)
 }
 
+// A script nobody listed is most often a look at a machine that answers badly: there it is counted and named like the
+// rest, and goes ahead past this age on a full machine.
+const LOOK_SECONDS = 60
+// The login on the other machine, on top of the wait.
+const LOGIN_MS = 30_000
+
+const hostName = (dest: string): string => dest.replace(/^.*@/, '').replace(/\.local$/i, '').toLowerCase()
+
+/** Waits for the turn on each machine of the operator's a line starts something on, in that machine's own queue: its script goes there as it is here. */
+async function turnsAfar($: Held, afar: ReadonlyMap<string, Demand>, clock: () => number, who: string): Promise<number> {
+  const machines = parseMachines(String(await $.fs.read(`${await stateDir($)}/${MACHINES_FILE}`)))
+  if (typeof machines === 'string') throw new Error(`${MACHINES_FILE}: ${machines}`)
+  const script = String(await $.fs.read(`${$.plugin.root}/hooks/machine-queue.sh`))
+  const from = clock()
+  const asked = Math.floor(from / 1000)
+  for (const [host, demand] of afar) {
+    // Only a destination the operator listed is called, never the line's own options.
+    const dest = [...machines].find(([label, each]) => label === hostName(host) || hostName(each) === hostName(host))?.[1]
+    if (dest === undefined) continue
+    const given = `set -- ${asked} ${demand === 'whole' ? 1 : 0} ${coresOf(demand)} ${WAIT_SECONDS} '${`${demand} ${who}`.replace(/[^\w .:-]/g, '')}'\n${demand === 'other' ? `MACHINE_QUEUE_OVERDUE=${LOOK_SECONDS}\n` : ''}${script}`
+    for (let round = 0; round < ROUNDS; round++) {
+      const { exitCode, stdout } = await $.process.run(sshArgv(dest), { stdin: given, timeoutMs: WAIT_MS + LOGIN_MS, cwd: CHILD_CWD })
+      if (exitCode !== 0) await logLine($, 'machine-queue', `${host} not asked: ssh exit ${exitCode}`)
+      if (exitCode !== 0 || String(stdout).trim() !== 'wait') break
+    }
+  }
+  return Math.round((clock() - from) / 1000)
+}
+
 /** What the agent reads after a run that waited: why the call took so long, and what would have gone first. */
 export function waitedText(seconds: number, demand: Demand): string {
   const why = `This command waited ${seconds} s for the machine to have room before it started; its own time is not that long.`
@@ -163,12 +232,16 @@ export function register(on: On<Held>, clock: () => number = Date.now): void {
   }).catch(async (_$, e, next) => next(e))
 
   on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
-    const demand = demandOf(String(e['command'] ?? ''))
-    if (demand === 'light') return next(e)
+    const line = String(e['command'] ?? '')
+    const here = demandOf(line)
+    const afar = demandsAfar(line)
+    if (here === 'light' && afar.size === 0) return next(e)
+    const demand = greatest([here, ...afar.values()])
     let waited = 0
     try {
       const who = `${await $.session.id()} ${e.agentId || 'session'}`
-      waited = await turn($, demand, clock, who)
+      if (here !== 'light') waited = await turn($, here, clock, who)
+      if (afar.size > 0) waited += await turnsAfar($, afar, clock, who)
       if (waited >= TOLD_SECONDS) await logLine($, 'machine-queue', `${demand} waited ${waited} s, ${who}`)
     } catch (err) {
       await logLine($, 'machine-queue', `not asked: ${messageOf(err)}`)
