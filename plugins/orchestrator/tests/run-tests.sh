@@ -3022,7 +3022,7 @@ if command -v tmux >/dev/null 2>&1; then
   aih_spawn() { # <caller's tty> <caller's pane, or none> <spawn's words...>: the exit code, the app's calls
     local self="$1" pane="$2"; shift 2
     aih_env ORCHESTRATOR_SELF_TTY="$self" ${pane:+TMUX="$AIHDIR/tmux-$(id -u)/$AIHSRV,1,0" TMUX_PANE="$pane"} "$py" -c "
-import contextlib, sys
+import contextlib, os, sys
 sys.path.insert(0, '$ROOT/skills/iterm-agents/scripts')
 import iterm_agent as m
 asked = []
@@ -3038,7 +3038,11 @@ code = 0
 with open('$WORK/aih.out', 'w') as out, open('$WORK/aih.err', 'w') as err, \
      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
     try:
-        m.cmd_spawn(m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:]))
+        # An opening reads its caller from the real process table: its line is read without the stand-ins.
+        held = {k: os.environ.pop(k, '') for k in ('ORCHESTRATOR_SELF_TTY', 'ORCHESTRATOR_PS_TABLE') if '--open' in sys.argv}
+        args = m.args_from_line('spawn', ['--dir', '$WORK', '--prompt', 'p', '--trust', '--no-verify'] + sys.argv[1:])
+        os.environ.update(held)
+        m.cmd_spawn(args)
     except SystemExit as exc:
         code = exc.code or 0
 print('%s|%s' % (code, ','.join(asked) or 'no-app'))
@@ -3396,6 +3400,17 @@ print(','.join(a[2] for a in m.home_agents('close', '$AIHSRV', m.home_panes('$AI
   check "an orchestrator's home that cannot be read gives its auditor the tab and says so on stdout, exit 1" \
     "1|1|Orch: x⏎Agent: one⏎Agent: two" \
     "$(AIHUNREAD=1 aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --auditor --title 'Audit: tm' | cut -d'|' -f1)|$(grep -cx "spawn: the auditor gets a tab left of its orchestrator, not a window of its home: the windows of $AIHSRV cannot be listed (refused)" "$WORK/aih.out")|$(aih_bar)"
+  # A session of no role opened from another one's home is that home's last window, never a server
+  # of its own; an orchestrator opened from there keeps its own home, as its workers join it.
+  aih_reset
+  printf '%s /opt/x/host --name Films\n' "$AIH0" > "$WORK/ps-aih-free.txt"
+  check "a session of no role opens another as the last window of its own home, no tab asked of the app" \
+    "0|no-app|Orch: x⏎Agent: one⏎Agent: two⏎Films 2" \
+    "$(AIHPS="$WORK/ps-aih-free.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --open --title-free --title 'Films 2')|$(aih_bar)"
+  aih_reset
+  check "an orchestrator it opens has a home of its own, the caller's left as it was" \
+    "yes|Orch: x⏎Agent: one⏎Agent: two" \
+    "$(AIHPS="$WORK/ps-aih-free.txt" aih_spawn "$AIH0" "$(pane_of 0 pane_id)" --open --title 'Orch: y' | grep -q make_home && echo yes || echo no)|$(aih_bar)"
   # An auditor opened before 2026-11-30 runs in window 0 of a home of its own: its successor
   # hands over there as before, a window of that home that the takeover moves to 0, never
   # into its orchestrator's.
@@ -6417,6 +6432,50 @@ rm "$LOGL/hooks-module.log"; printf 'x%.0s' $(seq 1 200) > "$LOGL/hooks-module.l
 sh "$ROOT/hooks/log-append.sh" "$LOGL/hooks-module.log" "past the cap" 100
 check "a previous generation that is a link stops the rotation and the append, the target left as it was" "protected|200" \
   "$(cat "$LOGL/target")|$(wc -c < "$LOGL/hooks-module.log" | tr -d ' ')"
+# The machine's one queue (hooks/machine-queue.sh), over a processor whose idle share the test writes: with room a run
+# starts at once; without it every demand waits, whole suites after targeted runs, and the same order holds once
+# there is room; a demand past the overdue age starts on a busy machine; a dead demand holds nobody.
+QHOME="$WORK/machine-queue"; QIDLE="$WORK/machine-idle"; QOUT="$WORK/machine-order"
+queue() { MACHINE_QUEUE_HOME="$QHOME" MACHINE_QUEUE_IDLE="$QIDLE" MACHINE_QUEUE_CPUS=100 MACHINE_QUEUE_LOAD=100 MACHINE_QUEUE_STEP=0.2 MACHINE_QUEUE_UNTOUCHED="${QSTILL:-9999}" sh "$ROOT/hooks/machine-queue.sh" "$@"; }
+now=$(date +%s)
+echo 90 > "$QIDLE"
+check "with room on the machine a run starts at once" "start" "$(queue "$now" 0 2 3)"
+echo 0 > "$QIDLE"
+check "with none it is still waiting when its seconds are over, and leaves no demand behind" "wait|0" \
+  "$(queue "$now" 0 2 1)|$(find "$QHOME" -name '[01].*' | wc -l | tr -d ' ')"
+: > "$QHOME/0.000000000001.999999"
+{ queue $((now - 9)) 1 2 30 > /dev/null; echo whole >> "$QOUT"; } &
+sleep 0.5
+{ queue $((now - 1)) 0 2 30 > /dev/null; echo second >> "$QOUT"; } &
+{ queue $((now - 5)) 0 2 30 > /dev/null; echo first >> "$QOUT"; } &
+sleep 1.5
+check "on a full machine nobody starts" "0" "$(cat "$QOUT" 2>/dev/null | wc -l | tr -d ' ')"
+echo 90 > "$QIDLE"; wait
+check "the targeted runs start before the whole suite, each in the order it asked, a dead demand skipped" "first second whole" "$(tr '\n' ' ' < "$QOUT" | sed 's/ $//')"
+echo 2 > "$QIDLE"; : > "$QHOME/started"
+check "a core more stays free for whoever is at the screen, and for nobody once it is left" "wait|start" "$(QSTILL=10 queue "$now" 0 2 1)|$(queue "$now" 0 2 1)"
+echo 0 > "$QIDLE"; : > "$QHOME/started"
+check "a demand that waited past the limit starts on a busy machine" "start" "$(queue $((now - 1000)) 1 2 3)"
+check "and the next one waits for what it started to show" "wait" "$(queue $((now - 1000)) 1 2 1)"
+ln -s "$WORK" "$WORK/queue-link"
+check "a queue directory that is a link holds nobody and is not written" "start|no" \
+  "$(MACHINE_QUEUE_HOME="$WORK/queue-link" sh "$ROOT/hooks/machine-queue.sh" "$now" 0 2 1)|$([ -e "$WORK/started" ] && echo yes || echo no)"
+# The silence of a background command (hooks/background-watch.ts), its reader run on real files.
+watched="$WORK/watched"; mkdir -p "$watched"
+sleep 20 > "$watched/mute.output" & mute_pid=$!
+sleep 20 > "$watched/talks.output" & talks_pid=$!
+echo over > "$watched/over.output"
+touch -t 202001010000 "$watched/mute.output"
+silences=$(node --no-warnings "$ROOT/tests/silences.ts" "$watched/mute.output" "$watched/talks.output" "$watched/over.output" "$watched/gone.output")
+kill "$talks_pid" 2>/dev/null
+tail -f "$watched/mute.output" > /dev/null & reader_pid=$!
+node --no-warnings "$ROOT/tests/silences.ts" end "$watched/mute.output" 2>/dev/null
+sleep 0.3
+check "a wait out of time is ended, its reason in its output, and a reader of that file is left" "ended|1|alive" \
+  "$(kill -0 "$mute_pid" 2>/dev/null && echo alive || echo ended)|$(grep -c 'ran out of time' "$watched/mute.output")|$(kill -0 "$reader_pid" 2>/dev/null && echo alive || echo ended)"
+kill "$reader_pid" 2>/dev/null
+check "a command alive gives its silence, an ended one and a file gone give none" "long short null null" "$silences"
+
 # The two roots end to end, over the real scripts under scratch directories (tests/e2e-data-root.sh).
 E2ERD="$WORK/e2e-data-root"
 e2e_out=$(bash "$ROOT/tests/e2e-data-root.sh" "$E2ERD" 2>&1); e2e_rc=$?

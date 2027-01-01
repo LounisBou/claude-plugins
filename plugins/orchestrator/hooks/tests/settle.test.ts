@@ -187,7 +187,7 @@ test('the work an answer asks for an absent asker named in the former shape « O
   m.files.set(`${ROUND}/${id}.json`, JSON.stringify({ ...entry, sender: { ...entry.sender, name: 'Orch : acme [a1b2c3]' } }) + '\n')
   m.files.delete(`${SESSIONS}/s-ask`)
   const answer = await settle(m.coordinator, request(id, { text: 'B', work: 'port the fix to next', owner: { row: 12 } }), AT)
-  expect(answer.result).toContain('and sent.')
+  expect(answer.result).toContain('Sent to Orch: acme, which has no row on this machine')
   expect(m.sent.at(-1)?.to).toBe('Orch: acme [a1b2c3]')
 })
 

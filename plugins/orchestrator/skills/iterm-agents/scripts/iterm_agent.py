@@ -3132,8 +3132,8 @@ def audit_window_ids(socket):
 
 
 def open_audit_window(socket, after, title, cwd, command, made):
-    """Open the auditor's window in the home server `socket`, directly right of the window
-    `after` (window 0, or its predecessor's): tmux moves every window after it one index right,
+    """Open the window of an auditor, or of a session of no role opened from that home, in the
+    home server `socket`, directly right of the window `after`: tmux moves every window after it one index right,
     the agents already open included. `-d` keeps the operator's view. `(tty, line)`: the line
     says, on stdout, a window read back anywhere else."""
     after = tmux_on(socket, ["display-message", "-p", "-t", after, "#{window_id}"],
@@ -3152,7 +3152,7 @@ def open_audit_window(socket, after, title, cwd, command, made):
     ids = audit_window_ids(socket)
     if after in ids and window in ids and ids.index(window) == ids.index(after) + 1:
         return tty, ""
-    return tty, ("spawn: the auditor's window %s is not directly right of %s in the home server "
+    return tty, ("spawn: the window %s is not directly right of %s in the home server "
                  "%s; see iterm-agent.sh list" % (window, after, socket))
 
 
@@ -7417,12 +7417,18 @@ def cmd_spawn(args, pair_from="", old_tty="", made=None):
                         "its home: %s" % why)
     elif auditor_successor and caller_home:
         inside, after = successor_window(own)
+    elif (args.open_ and free_caller and not _no_tab_asked
+          and not args.title.startswith(ORCH_ROLE) and in_home_session()):
+        # A session of no role opened by another one is a window of its home, the last: in a
+        # server of its own, the operator read it as a stranger's (2027-01-01).
+        inside = os.path.basename(os.environ["TMUX"].split(",")[0])
+        after = HOME_SESSION + ":{end}"
     caller_home = caller_home and not inside
     # A woken or opened orchestrator, an auditor of none, and a coordinator's or an auditor's
     # successor spawned from a tab start in window 0 of a home session of their own, shown by a
     # tab where the session would sit: its server is named after its session, the one it
     # resumes or the id it is given.
-    home = (args.wake or args.open_ or (args.auditor and not inside)
+    home = (args.wake or (args.open_ and not inside) or (args.auditor and not inside)
             or (role_successor and not caller_home and not inside))
     defaulted = effect == "append" and not anchor
     if defaulted:

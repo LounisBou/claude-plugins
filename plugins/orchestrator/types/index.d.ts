@@ -10,8 +10,14 @@ export type PaneOpened = boolean
 // rest is read on, across a reload.
 export type RestInFlight = readonly string[] | null
 
+// The commands left in the background, as the watch over their silence follows them (hooks/background-watch.ts): `agent`
+// is the subagent that started one, empty for the session; `about` its description, sent
+// where its command line is not; `wait` the seconds a
+// command that only waits may last, 0 for any other, and `at` its start; `told` counts who was told, the session then the coordinator.
+export type BackgroundRun = { id: string; path: string; command: string; about: string; agent: string; wait: number; at: number; told: 0 | 1 | 2 }
+
 declare module 'claude-code' {
   interface PluginState {
-    orchestrator: { paneOpened: PaneOpened; restInFlight: RestInFlight }
+    orchestrator: { paneOpened: PaneOpened; restInFlight: RestInFlight; backgroundRuns: readonly BackgroundRun[] }
   }
 }

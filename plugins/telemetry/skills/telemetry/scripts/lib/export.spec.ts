@@ -629,6 +629,15 @@ test('a transcript over the size of a file is cut between two lines into parts, 
     assert.equal(run().code, 0)
     assert.equal(show(parts[0] ?? ''), first)
     assert.equal(read(), `${whole}${prompt('the end')}\n`)
+    // Its full parts are not read again: a first line changed in place, with no byte more, stays as it was pushed.
+    const grown = readFileSync(files[S] ?? '', 'utf8')
+    writeFileSync(files[S] ?? '', `${grown.replace('line 0', 'LINE 0')}${prompt('later')}\n`)
+    assert.equal(run().code, 0)
+    assert.equal(read(), `${whole}${prompt('the end')}\n${prompt('later')}\n`)
+    // A file written over, where no line starts at the place kept, is read whole.
+    writeFileSync(files[S] ?? '', `${grown.replace('line 0', 'LINE number 0')}${prompt('later')}\n${prompt('last')}\n`)
+    assert.equal(run().code, 0)
+    assert.match(read(), /LINE number 0.*été/)
     assert.ok(MAX_TRANSCRIPT_BYTES * 2.5 < 100_000_000, 'under the 100 MB GitHub refuses')
   })
 })
