@@ -236,6 +236,7 @@ hooks/op-question-format.ts          the operator's own questions to the session
 hooks/op-question.ts                 his question, typed with a question mark or with `/question`: written, answered by the turn that takes it
 hooks/op-question-pane.ts            the « Réponses » tab of `/supervision`: those questions and their answers, every machine's
 hooks/for-you-pane.ts                the « Décisions » and « Questions » tabs of `/supervision`: what waits on the operator alone, since when and in which tab
+hooks/decisions.ts                   how he settles a card of « Décisions » there: what it asks of him, its buttons, what a press writes and tells its session
 hooks/requests.ts                    his requests and the state computed for each, from the to-do lists, the dispatch records and the pull request file
 hooks/requests-pane.ts               the « Demandes » tab of `/supervision`: those requests, one line each, unfolded by its button, and closed there by his press
 hooks/tabs.ts                        the one pane of `/supervision` and the tab bar drawn over its content, and the panes of the releases before

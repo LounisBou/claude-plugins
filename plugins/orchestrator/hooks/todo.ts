@@ -16,7 +16,7 @@
 // the pull of its machine (leaveLine).
 import { updateOver, withLockOver } from '../core/store-io.ts'
 import {
-  addTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, ownTodos, parseOwner, parseWait, pendingTodos, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
+  addTodo, answerTodo, CARRIED_DIR, closeTodo, toldTodo, deferTodo, deferredTodos, dueTodos, holderOf, openTodos, ownTodos, parseOwner, parseWait, pendingTodos, postponeTodo, rowTodo, surfaceTodos, todoFile, todoImagesLine, todoItems, todoName, todoPath,
   isImageList, parseTodoItem, untoldTodos, waitTodo, DROPPED, TODO_CONTRACT, TODO_IMAGES_MAX, TODO_VERSION, type DueTodo, type TodoAdd, type TodoItem,
 } from './todo-format.ts'
 import { todoOpen, type DeclaredWait } from './stop-gate.ts'
@@ -624,6 +624,34 @@ const closedLine = (item: TodoItem): string => `- to-do ${todoName(item)}: ${ite
 /** The line a holder is told for the items he closed from the « Demandes » tab. */
 export const closedText = (items: readonly TodoItem[]): string => ['[module] The operator closed from his « Demandes » tab:', ...items.map(closedLine)].join('\n')
 
+/** What his press says told to the session named `holder`, this one or another: null once delivered, else why not. */
+export async function tellByHim($: Listing & Host<'prompt'>, holder: string, text: string): Promise<string | null> {
+  try {
+    const me = await holderSelf($)
+    if (me !== null && todoFile(me.name) === todoFile(holder)) return dropped(await $.prompt.submit({ text }))
+    const sent = await $.session.send({ to: holder, text })
+    return sent.isDelivered ? null : sent.reason
+  } catch (err) {
+    return messageOf(err)
+  }
+}
+
+/** A trial of `holder`'s list put off by his press in « Décisions » until `at`: null once written, else why not. */
+export async function postponeByHim($: Listing, holder: string, id: number, at: Date): Promise<string | null> {
+  const made = await writeTodos($, holder, text => postponeTodo(text, id, at))
+  return 'error' in made ? made.error : null
+}
+
+/** A trial of `holder`'s list answered by his press: written in the list, then told; a message lost leaves the item due, told by the beat. */
+export async function answerByHim($: Listing & Host<'prompt'>, holder: string, id: number, answer: string, text: string, now: Date): Promise<string | null> {
+  const made = await writeTodos($, holder, list => answerTodo(list, id, answer, now))
+  if ('error' in made) return made.error
+  const why = await tellByHim($, holder, `${text}\n(to-do ${id} of this session's list)`)
+  if (why === null) await markSurfaced($, holder, dueTodos([made.item], now.getTime()), now.getTime())
+  else await logLine($, 'todo', `to-do ${id} of ${holder} answered from the tab, its holder told at its next beat: ${why}`)
+  return null
+}
+
 /**
  * An item of `holder`'s list closed by his press in the « Demandes » tab: null once closed, else why not.
  * Its holder reads it beside its next prompt; `wakes` sends it one message instead.
@@ -632,18 +660,7 @@ export async function closeByHim($: Listing & Host<'prompt'>, holder: string, id
   const made = await writeTodos($, holder, text => closeTodo(text, id, verdict, now, !wakes))
   if ('error' in made) return made.error
   if (!wakes) return null
-  const text = closedText([made.item])
-  let why: string | null
-  try {
-    const me = await whoAmI($)
-    if (me !== null && todoFile(me.name) === todoFile(holder)) why = dropped(await $.prompt.submit({ text }))
-    else {
-      const sent = await $.session.send({ to: holder, text })
-      why = sent.isDelivered ? null : sent.reason
-    }
-  } catch (err) {
-    why = messageOf(err)
-  }
+  const why = await tellByHim($, holder, closedText([made.item]))
   if (why === null) return null
   await logLine($, 'todo', `to-do ${id} of ${holder} dropped from the tab, its holder not woken, told at its next prompt: ${why}`)
   await markTold($, holder, [made.item], true)
@@ -755,7 +772,7 @@ async function unsaidDue($: Surfacing, name: string, now: number): Promise<DueTo
 }
 
 // Marked only as told: the same item, date and wait. One whose wait was set anew meanwhile is left due.
-async function markSurfaced($: Surfacing, name: string, due: readonly DueTodo[], now: number): Promise<void> {
+async function markSurfaced($: Listing, name: string, due: readonly DueTodo[], now: number): Promise<void> {
   const told = new Set(due.map(entry => toldKey(entry)))
   await updateOver(storeIo($), todoPath(await dataDir($), name), current => current === undefined ? undefined
     : surfaceTodos(current, dueTodos(todoItems(current), now).filter(entry => told.has(toldKey(entry)))))
@@ -948,7 +965,7 @@ export function register(on: On<Held>): void {
           + 'action: `add` (words: as given; said_at: when; to: another session, whose list is written first and which is sent the message; label: a short name; images: absolute paths of the images he gave; '
           + 'and, unless to names another session, which then takes it, who takes it, row: a dispatch row or agent: an agent\'s session name, or what it waits on, waits_on, why, until and deadline: ISO instants), '
           + '`row` (id, row: a dispatch row it turned into), `wait` (id, waits_on, why, until, deadline: a new wait; waits_on and why left out are kept), `done` (id, outcome: the proof, a pull request, a file or a row), `drop` (id, words: his words that drop it), `defer` (id, words: his ruling that puts it off), `list` (a line an item; with id, that one whole, his words and its wait), `take` (from: a session that runs no more, whose open requests this one takes up). '
-          + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait, closed on his ending words. `him: true`: the wait is a trial or gesture of his.',
+          + '`fast: true` (add, wait): his « voie rapide » state, no taker nor wait, closed on his ending words. `him: true`: the wait is a trial or gesture of his, shown to him as you write it: waits_on is one plain sentence to him (what to do, where, the full address); show_at: the ISO instant he is shown it from.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -969,6 +986,7 @@ export function register(on: On<Held>): void {
             deadline: { type: 'string' },
             fast: { type: 'boolean' },
             him: { type: 'boolean' },
+            show_at: { type: 'string' },
           },
           required: ['action'],
         },
