@@ -1,7 +1,7 @@
 // hooks/tests/machine-room.test.ts
 // The room left on the machine, said to a session of no role as it launches an agent and as one ends.
 import { expect, test } from 'claude-code/testing'
-import { AGAIN_MS, agentEnded, HELD_MS, LONG_SECONDS, register, roomOf, roomText, TOGETHER_MS } from '../machine-room.ts'
+import { AGAIN_MS, agentEnded, FOREGROUND_MS, HELD_MS, LONG_SECONDS, register, roomOf, roomText, TOGETHER_MS } from '../machine-room.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
 
@@ -14,7 +14,7 @@ const ended = (summary: string) => `<task-notification>\n<status>completed</stat
 
 // A machine that reads as `room`, and a session named `name`.
 function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM, quota?: object) {
-  const state = { now: NOW, room, readings: 0 }
+  const state = { now: NOW, room, readings: 0, agents: [] as string[], timeout: undefined as unknown, answer: 'passed' }
   const $ = hostOf({
     env: { get: async (key: string) => (key === 'HOME' ? '/home' : key === 'CLAUDE_CONFIG_DIR' ? '/cfg' : undefined) },
     session: { id: async () => 's-1', cwd: async () => '/repo' },
@@ -33,9 +33,10 @@ function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM, quota
       },
     },
   } as never)
+  Object.assign($, { agent: { list: async () => state.agents.map(status => ({ status })) } })
   const mine = capture<World>(on => register(on as never, () => state.now))
   const launch = (out: unknown = { result: 'launched' }, e: object = {}) => hookOf(mine, 'tool.call', { tool: 'Agent' }).handler($, { tool: 'Agent', ...e } as never, (async () => out) as never) as Promise<{ context?: string[] }>
-  const bash = (ms: number, e: object = {}) => hookOf(mine, 'tool.call', { tool: 'Bash' }).handler($, { tool: 'Bash', command: 'make test', ...e } as never, (async () => { state.now += ms; return { result: 'passed' } }) as never) as Promise<{ context?: string[]; result?: string }>
+  const bash = (ms: number, e: object = {}) => hookOf(mine, 'tool.call', { tool: 'Bash' }).handler($, { tool: 'Bash', command: 'make test', ...e } as never, (async (given: { timeout?: unknown }) => { state.now += ms; state.timeout = given.timeout; return { result: state.answer } }) as never) as Promise<{ context?: string[]; result?: string }>
   const prompt = async (text: string, kind: string) => {
     let passed: { context?: string[] } = {}
     await hookOf(mine, 'prompt.submit', {}).handler($, { text, origin: { kind } } as never, (async (e: never) => { passed = e }) as never)
@@ -67,6 +68,29 @@ test('a command that held the session for minutes on free cores says so once per
   expect((await bash(HELD_MS, { run_in_background: true })).context).toBe(undefined)
   expect((await bash(HELD_MS, { agentId: 'a-1' })).context).toBe(undefined)
   expect((await bash(HELD_MS)).context?.length).toBe(1)
+})
+
+test('while agents work, a check named a long time holds the session two minutes, and is told when it went on', async () => {
+  const { state, bash } = world('TorrentMate')
+  const given = async (e: object) => { await bash(1, e); return state.timeout }
+  expect(await given({ timeout: 600_000 })).toBe(600_000)
+  state.agents = ['completed', 'running']
+  expect(await given({ timeout: 600_000 })).toBe(FOREGROUND_MS)
+  expect(await given({ timeout: 60_000 })).toBe(60_000)
+  expect(await given({})).toBe(undefined)
+  expect(await given({ timeout: 600_000, agentId: 'a-1' })).toBe(600_000)
+  expect(await given({ timeout: 600_000, run_in_background: true })).toBe(600_000)
+  expect(await given({ timeout: 600_000, command: 'importer run --all' })).toBe(600_000)
+  expect((await bash(1, { timeout: 600_000 })).context).toBe(undefined)
+  state.answer = 'Command did not complete within its 120s timeout and was moved to the background (ID: b1).'
+  expect((await bash(FOREGROUND_MS, { timeout: 600_000 })).context?.join()).toContain('goes on whole in the background')
+})
+
+test('a session with a role keeps the time it names', async () => {
+  const { state, bash } = world('Orch: app')
+  state.agents = ['running']
+  await bash(1, { timeout: 600_000 })
+  expect(state.timeout).toBe(600_000)
 })
 
 test('a long command says nothing on a busy machine, nor to a session with a role', async () => {

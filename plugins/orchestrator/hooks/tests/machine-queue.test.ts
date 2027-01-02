@@ -2,7 +2,7 @@
 // What a command line asks of the machine, and the wait of the calls that ask: in turn, before the command runs, told
 // to the agent when it was long. The queue itself (hooks/machine-queue.sh) runs for real in tests/run-tests.sh.
 import { expect, test } from 'claude-code/testing'
-import { coresOf, demandOf, demandsAfar, register, waitedText, type Demand } from '../machine-queue.ts'
+import { coresOf, demandOf, demandsAfar, mayGoOn, register, waitedText, type Demand } from '../machine-queue.ts'
 import { register as registerAll } from '../register.ts'
 import { capture, hookOf, hooksOn, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
@@ -60,6 +60,15 @@ async function call(w: ReturnType<typeof world>, command: string, answer: unknow
   const out = await hook.handler(w.$, e as never, (async (it: unknown) => { given = it; return answer }) as never)
   return { out, untouched: given === e }
 }
+
+test('a check, a script, an installation, a wait and a push may go on in the background; a program nobody knows may not', () => {
+  for (const line of ['.venv/bin/python -m pytest -q tests', 'sh scripts/e2e.sh one', 'python tools/shots.py 390', 'uv sync -q', 'npm run stamp', 'until [ -f done ]; do sleep 5; done', 'git push origin main', 'cd app && npx vitest run | tail -3', 'bash -c "pytest tests"']) {
+    expect([line, mayGoOn(line)]).toEqual([line, true])
+  }
+  for (const line of ['importer run', '.venv/bin/importer run --all | tail', 'python -m importer run', 'uv run importer run', 'bash -c "importer run"', 'pytest tests && importer run', 'ssh far "importer run"']) {
+    expect([line, mayGoOn(line)]).toEqual([line, false])
+  }
+})
 
 test('a run started over ssh is read with the machine it runs on, whatever names it', () => {
   const read = (line: string) => [...demandsAfar(line)].map(([host, demand]) => `${host} ${demand}`).join(', ')

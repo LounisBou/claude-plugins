@@ -43,7 +43,7 @@ import { register as registerRemoteControl } from './remote-control.ts'
 import { register as registerBackgroundWatch } from './background-watch.ts'
 import { register as registerMachineFull } from './machine-full.ts'
 import { register as registerMachineQueue } from './machine-queue.ts'
-import { register as registerMachineRoom } from './machine-room.ts'
+import { register as registerMachineRoom, type Agents } from './machine-room.ts'
 import { logLine } from './module-io.ts'
 import type { Host, On, OnStream } from './host.ts'
 
@@ -115,7 +115,7 @@ export function register(on: On<Mod>): void {
   registerResume(on)
   registerBackgroundWatch(on)
   registerMachineFull(on)
-  registerMachineRoom(on)
+  registerMachineRoom(on as unknown as On<Mod & Agents>)
   // Last, so the nearest to the tool: a command another hook refuses never waits for the machine.
   registerMachineQueue(on)
 }
