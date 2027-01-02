@@ -168,23 +168,51 @@ test('two lots at work at once, the second apart from the first and from the oth
   expect(names([mine, lot('c', { files: ['src/c'], added: at(200) }), apart], 2, delivered)).toEqual(['apart', 'c'])
 })
 
-test('take hands two lots, one for an agent launched now, and says when the list is left empty', async ($, on) => {
+test('take hands two lots, one for an agent launched now, and a third that prepares the next when none is left', async ($, on) => {
   const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
   const first = await lots($, { action: 'take' })
   expect(first.text).toContain('a is yours')
   expect(first.text).toContain('b is yours')
   expect(first.text).toContain('Do one yourself and launch an agent on the other now, in the background')
-  expect(first.text).toContain('Nothing is left free: prepare the next lots now')
-  expect(forge.messages).toEqual(['chore: Lead (Studio) takes a, b'])
+  expect(first.text).toContain('next-lots is yours too: Prepare the next lots. Launch an agent on it now')
+  expect(forge.messages).toEqual(['chore: Lead (Studio) takes a, b, next-lots'])
   const again = await lots($, { action: 'take' })
   expect(again.text).toContain('You already have 2 at work, a and b. For another, call take with count 3.')
   expect(forge.messages.length).toBe(1)
 })
 
+test('the next lots are prepared by one session at a time, whether a lot is taken by name or nothing is found', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a'), lot('b', { by: 'Two (Studio)', at: at(9) })) })
+  expect((await lots($, { action: 'take', name: 'a' })).text).toContain('next-lots is yours too')
+  expect((await lots($, { action: 'list' })).text).toContain('No lot is free: Lead (Studio) prepares the next ones.')
+  forge.files = put(lot('b', { by: 'Two (Studio)', at: at(9) }), lot('next-lots', { by: 'Two (Studio)', at: at(9) }))
+  expect((await lots($, { action: 'take' })).text).toContain('Nothing is free.')
+  forge.files = put(lot('b', { by: 'Two (Studio)', at: at(9) }))
+  expect((await lots($, { action: 'take' })).text).toContain('next-lots is yours too')
+})
+
+test('with enough free lots nothing more is handed, and the lot that prepares them ends as soon as they are there', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a'), lot('c'), lot('d'), lot('e')) })
+  await lots($, { action: 'take' })
+  expect(forge.messages).toEqual(['chore: Lead (Studio) takes a, c'])
+  forge.files = put(lot('a', { by: 'One (Studio)', at: at(9) }), lot('b', { by: 'Two (Studio)', at: at(9) }), lot('next-lots', { by: 'Two (Studio)', at: at(9) }))
+  const one = { title: 'T', brief: 'B', done: 'D' }
+  await lots($, { action: 'add', lots: [{ ...one, name: 'f' }] })
+  expect(Object.keys(forge.files)).toContain('lots/next-lots.md')
+  await lots($, { action: 'add', lots: [{ ...one, name: 'g' }] })
+  expect(Object.keys(forge.files)).toEqual(['lots/a.md', 'lots/b.md', 'lots/f.md', 'lots/g.md'])
+})
+
+test('a project with no list is given none by a take', async ($, on) => {
+  const forge = await world(on, { head: null })
+  expect((await lots($, { action: 'take' })).text).toContain('Nothing is free.')
+  expect(forge.written).toEqual([])
+})
+
 test('count 1 takes one lot and speaks of no agent', async ($, on) => {
   await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
   const { text } = await lots($, { action: 'take', count: 1 })
-  expect(text).toContain('a is yours')
+  expect(text).toContain('a is yours:')
   expect(text).not.toContain('b is yours')
   expect(text).not.toContain('launch an agent')
 })
@@ -212,7 +240,7 @@ test('take gives the brief, writes the taker, and the merged lots leave', async 
   expect(out.text).toContain('a is yours: Lot a')
   expect(out.text).toContain('Branch: feat/a, from main.')
   expect(out.text).toContain('Read é.')
-  expect(Object.keys(forge.files)).toEqual(['lots/a.md'])
+  expect(Object.keys(forge.files)).toEqual(['lots/a.md', 'lots/next-lots.md'])
   expect(parseLot('a', forge.files['lots/a.md']!)).toEqual(lot('a', { brief: 'Read é.', by: 'Lead (Studio)', at: at(0) }))
 })
 

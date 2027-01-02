@@ -4,7 +4,7 @@
 // was decided on and the forge refuses it when another came first, which is what keeps two
 // sessions off one lot. The decisions are lots-core.ts's.
 import {
-  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, homeOf, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, nextLots, parseLot, standings, takenText,
+  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, homeOf, isShort, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, NEXT_LOTS, nextLots, parseLot, preparing, standings, takenText,
   type Lot, type Pull, type Seen, type Standing,
 } from './lots-core.ts'
 import { CHILD_CWD, fieldsOf, listOf, reasonOf, type Host, type On } from '../core/host.ts'
@@ -232,18 +232,27 @@ async function mergeNote($: Held, repo: string): Promise<string> {
 function take(facts: Facts, name: string, count: number, merge: string): Decision {
   const { all, here, self, repo, list, now } = facts
   const brief = (ones: readonly Standing[], after: readonly Standing[]): string =>
-    [...ones.map(one => takenText(repo, one, after, list.base)), afterTaking(ones, after, self, merge)].join('\n\n---\n\n')
+    [...ones.map(one => takenText(repo, one, after, list.base)), afterTaking(after, self, merge)].join('\n\n---\n\n')
+  // The lots given to `self`, with the one that prepares the next when few are left: the last ones taken, or nothing found.
+  const handed = (lots: readonly Lot[]): Decision | null => {
+    const at = new Date(now).toISOString()
+    const mine = lots.map(lot => ({ ...lot, by: self, at }))
+    const seen = Object.fromEntries(all.map(one => [one.lot.name, one.seen]))
+    const then = standings([...list.lots.filter(lot => !mine.some(one => one.name === lot.name)), ...mine], seen, now)
+    const next = list.head === null ? null : preparing(then, self, at)
+    const taken = next === null ? mine : [...mine, next]
+    if (taken.length === 0) return null
+    const names = taken.map(lot => lot.name)
+    return {
+      change: { message: `chore: ${self} takes ${names.join(', ')}`, write: taken, remove: [] },
+      say: after => brief(after.filter(one => names.includes(one.lot.name)), after),
+    }
+  }
   if (name === '') {
     const held = atWork(all, self)
     if (held.length >= count) return { result: `You already have ${held.length} at work, ${held.map(one => one.lot.name).join(' and ')}. For another, call take with count ${held.length + 1}.\n\n${brief(held, all)}` }
-    const ones = nextLots(all, here, self, count)
-    if (ones.length > 0) {
-      const names = ones.map(one => one.lot.name)
-      return {
-        change: { message: `chore: ${self} takes ${names.join(', ')}`, write: ones.map(one => ({ ...one.lot, by: self, at: new Date(now).toISOString() })), remove: [] },
-        say: after => brief(after.filter(one => names.includes(one.lot.name)), after),
-      }
-    }
+    const taken = handed(nextLots(all, here, self, count).map(one => one.lot))
+    if (taken !== null) return taken
   }
   const one = all.find(other => other.lot.name === name)
   if (one === undefined) {
@@ -255,11 +264,7 @@ function take(facts: Facts, name: string, count: number, merge: string): Decisio
   const lot = one.lot
   if (lot.by === self) return { result: brief([one], all) }
   if (lot.by !== '') return { result: `${lot.name} is held by ${lot.by}.\n\n${listText(repo, all)}`, isError: true }
-  const mine: Lot = { ...lot, by: self, at: new Date(now).toISOString() }
-  return {
-    change: { message: `chore: ${self} takes ${lot.name}`, write: [mine], remove: [] },
-    say: after => brief(after.filter(other => other.lot.name === lot.name), after),
-  }
+  return handed([lot]) ?? { result: `${lot.name} could not be taken.`, isError: true }
 }
 
 async function serve($: Held, e: Fields): Promise<Answer> {
@@ -280,11 +285,14 @@ async function serve($: Held, e: Fields): Promise<Answer> {
     return writing($, repo, here, self, facts => take(facts, name, count, merge))
   }
   if (action === 'add') {
-    return writing($, repo, here, self, ({ list, now }) => {
+    return writing($, repo, here, self, ({ list, now, all }) => {
       if (list.isPublic && e['public'] !== true) return { result: `${list.home} is public: everyone would read these lots. Name a private repository that holds them in ${repo}'s .implement.json, "lots": "owner/name", on its default branch; or pass public true when nothing in them is private.`, isError: true }
       const given = lotsGiven(e['lots'], list.lots, new Date(now).toISOString(), here)
       if ('error' in given) return { result: given.error, isError: true }
-      return { change: { message: `docs: add ${given.lots.map(lot => lot.name).join(', ')}`, write: given.lots, remove: [] }, say: after => listText(repo, after) }
+      // Enough are free again: the lot that prepared them is over.
+      const then = standings([...list.lots.filter(lot => !given.lots.some(one => one.name === lot.name)), ...given.lots], Object.fromEntries(all.map(one => [one.lot.name, one.seen])), now)
+      const isOver = list.lots.some(lot => lot.name === NEXT_LOTS) && !isShort(then)
+      return { change: { message: `docs: add ${given.lots.map(lot => lot.name).join(', ')}`, write: given.lots, remove: isOver ? [NEXT_LOTS] : [] }, say: after => listText(repo, after) }
     })
   }
   if (action !== 'back' && action !== 'done') return { result: `unknown action: ${action}; use list, take, add, back or done`, isError: true }

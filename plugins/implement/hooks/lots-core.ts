@@ -199,9 +199,39 @@ const isFor = (lot: Lot, here: string): boolean => lot.on === '' || lot.on.toLow
 export const AT_ONCE = 2
 export const AT_ONCE_MAX = 6
 
+// The lot the tool itself hands when fewer are free than there are sessions at work. Said as a sentence only, it was not
+// done: on 2027-01-02 ten lots were all taken within the hour, and each taker told of it went on with its own work.
+export const NEXT_LOTS = 'next-lots'
+
+/** The sessions that hold work, those whose pull request only waits for its merge left aside. */
+const sessionsOf = (all: readonly Standing[]): number =>
+  new Set(all.filter(one => one.place !== 'merge' && one.place !== 'merged' && one.lot.by !== '').map(one => one.lot.by)).size
+
+const freeOf = (all: readonly Standing[]): number => all.filter(one => one.isFree && one.lot.name !== NEXT_LOTS).length
+
+/** Whether the next session to end its work may find nothing to take. */
+export const isShort = (all: readonly Standing[]): boolean => freeOf(all) < Math.max(1, sessionsOf(all))
+
+/** The lot that prepares the others, for `by`, null when the list has enough or someone already prepares them. */
+export function preparing(all: readonly Standing[], by: string, now: string): Lot | null {
+  if (!isShort(all) || all.some(one => one.lot.name === NEXT_LOTS && one.place !== 'merged')) return null
+  return {
+    name: NEXT_LOTS, title: 'Prepare the next lots', files: [], after: [], branch: 'agents/next-lots', on: '', by, at: now, added: now,
+    done: 'the list holds as many free lots as there are sessions at work, or everything worth doing is in it',
+    brief: [
+      'Whoever ends a lot must find another. Read the list, then add lots with add, from these places and in this order:',
+      '1. what the operator asked and is still owed;',
+      '2. defects seen in use, or left by the work under way;',
+      '3. what the project\'s own plan puts next.',
+      'Invent nothing: a lot names where it comes from. Each touches files no other lot touches, and says what its taker needs and when it is finished.',
+      'This lot leaves the list by itself once enough are free. When nothing more is worth doing, close it with done and say so.',
+    ].join('\n'),
+  }
+}
+
 /** What `self` still has to write: a lot whose pull request waits on its checks or its merge leaves its taker free. */
 export const atWork = (all: readonly Standing[], self: string): Standing[] =>
-  all.filter(one => one.lot.by === self && (one.place === 'taken' || one.place === 'correct'))
+  all.filter(one => one.lot.by === self && one.lot.name !== NEXT_LOTS && (one.place === 'taken' || one.place === 'correct'))
 
 /** The lots that bring `self` to `count` at work. Past the first, none that shares a file with the work under way: two at once must not meet. */
 export function nextLots(all: readonly Standing[], here: string, self: string, count: number): Standing[] {
@@ -255,10 +285,10 @@ function lineOf(one: Standing, all: readonly Standing[], repo: string): string {
 
 // Fewer free lots than sessions at work: the next one to end finds nothing.
 function fewFree(live: readonly Standing[]): string {
-  const free = live.filter(one => one.isFree).length
-  const sessions = new Set(live.filter(one => one.place !== 'merge' && one.lot.by !== '').map(one => one.lot.by)).size
-  if (free === 0) return 'No lot is free: the next ones are to prepare now, with add.'
-  return free < sessions ? `${free} free for ${sessions} sessions at work: the next ones are to prepare now, with add.` : ''
+  if (!isShort(live)) return ''
+  const preparer = live.find(one => one.lot.name === NEXT_LOTS)?.lot.by
+  const how = preparer ? `${preparer} prepares the next ones.` : 'the next ones are to prepare now, with add.'
+  return freeOf(live) === 0 ? `No lot is free: ${how}` : `${freeOf(live)} free for ${sessionsOf(live)} sessions at work: ${how}`
 }
 
 export function listText(repo: string, all: readonly Standing[]): string {
@@ -286,6 +316,7 @@ export function takenText(repo: string, one: Standing, all: readonly Standing[],
   const before = all.filter(other => lot.after.includes(other.lot.name) && other.place !== 'merged')
   const near = sharing(lot, all)
   const isStarted = (other: Standing): boolean => other.seen.branchAt !== null || other.seen.pull?.state === 'OPEN'
+  if (lot.name === NEXT_LOTS) return `${lot.name} is yours too: ${lot.title}. Launch an agent on it now, in the background, this text its prompt.\nFinished when: ${lot.done}\n\n${lot.brief}`
   const lines = [
     `${lot.name} is yours: ${lot.title}`,
     pull ? `${pullName(repo, pull)} is open on ${lot.branch}: finish it.`
@@ -302,13 +333,11 @@ export function takenText(repo: string, one: Standing, all: readonly Standing[],
 }
 
 /** What follows the briefs: who does which, what comes next, and what stands in the way of the merge. */
-export function afterTaking(taken: readonly Standing[], all: readonly Standing[], self: string, merge: string): string {
+export function afterTaking(all: readonly Standing[], self: string, merge: string): string {
   const others = atWork(all, self).length - 1
-  const left = all.filter(one => one.isFree).length
   return [
     others > 0 ? `You have ${others + 1} lots at work. Do one yourself and launch an agent on ${others === 1 ? 'the other' : 'each other'} now, in the background, unless one already has it: implement:coder, or the type that suits a review or a study, its prompt the lot's text above with its branch.` : null,
     'A lot\'s state is read from its branch and its pull request: write it nowhere. Call take again as soon as a pull request is open, without waiting for its checks. A lot that ends with no pull request is closed with done and its result.',
-    left === 0 && taken.length > 0 ? 'Nothing is left free: prepare the next lots now, with add, from what this work shows.' : null,
     merge === '' ? null : merge,
   ].filter(line => line !== null).join('\n')
 }
