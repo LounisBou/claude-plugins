@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestOn } from 'claude-code/testing'
 import { LOTS_TOOL } from './lots.ts'
-import { ago, homeOf, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
+import { ago, forAgents, hasRoom, homeOf, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
 import { fieldsOf, listOf } from '../core/host.ts'
 
 const NOW = Date.parse('2027-01-02T09:00:00Z')
@@ -14,14 +14,23 @@ const pull = (more: Partial<Pull> = {}): Pull => ({ number: 7, state: 'OPEN', is
 const placeOf = (one: Lot, seen: Seen, others: readonly Lot[] = []) => standings([one, ...others], { [one.name]: seen }, NOW).find(other => other.lot.name === one.name)!
 
 // The forge in memory: the list's branch, and what it says of each lot's branch and pull request.
-type Forge = { head: number | null; files: Record<string, string>; pulls: Record<string, unknown>; branches: Record<string, string>; intrude?: () => void; messages: string[]; refusal?: string; visibility: string; settings: string | null; written: string[]; pass: () => Promise<unknown> }
+type Forge = { head: number | null; files: Record<string, string>; pulls: Record<string, unknown>; branches: Record<string, string>; intrude?: () => void; messages: string[]; refusal?: string; visibility: string; settings: string | null; written: string[]; agents: { type: string; status: string }[]; spawned: { subagentType: string; prompt: string }[]; noLaunch?: string; uptime: string; pass: (ms?: number) => Promise<unknown> }
 
 async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
-  const state: Forge = { head: 1, files: {}, pulls: {}, branches: {}, messages: [], visibility: 'PRIVATE', settings: null, written: [], pass: async () => undefined, ...forge }
+  const state: Forge = { head: 1, files: {}, pulls: {}, branches: {}, messages: [], visibility: 'PRIVATE', settings: null, written: [], agents: [], spawned: [], uptime: '14\n 9:00  up 1 day, load averages: 3,10 3,00 2,90\n', pass: async () => undefined, ...forge }
   const clock = mock.clock(on, { now: NOW })
   const ok = (body: unknown, exitCode = 0) => ({ value: { exitCode, stdout: typeof body === 'string' ? body : JSON.stringify(body), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-  state.pass = () => clock.advance(3_000)
+  state.pass = (ms = 3_000) => clock.advance(ms)
   on('session.start', () => ({ cwd: '/work' }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }))
+  const agents = on as unknown as (event: string, hook: (_$: unknown, e: { subagent_type: string; prompt: string }) => unknown) => void
+  agents('agent.list', () => ({ value: state.agents.map((one, i) => ({ id: `agent-${i}`, ...one })) }))
+  agents('agent.spawn', (_$, e) => {
+    if (state.noLaunch) return { deny: state.noLaunch }
+    state.spawned.push({ subagentType: e.subagent_type, prompt: e.prompt })
+    state.agents.push({ type: e.subagent_type, status: 'running' })
+    return { model: 'm', agentId: `agent-${state.agents.length - 1}` }
+  })
   on('tool.register', () => ({ value: undefined }))
   on('tool.check', () => ({ decision: 'allow' }))
   on('command.register', () => ({ value: undefined }))
@@ -32,6 +41,7 @@ async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
   on('process.run', (_$, e) => {
     if (e.argv[0] === 'git') return ok('git@github.com:Acme/app.git\n')
     if (e.argv[0] === 'hostname') return ok('Studio\n')
+    if (e.argv[0] === 'sh') return ok(state.uptime)
     const body = fieldsOf(JSON.parse(String(e.init?.stdin))) ?? {}
     const path = String(e.argv[2])
     if (path.endsWith('/git/refs')) { state.head = 1; return ok({ ref: 'x' }) }
@@ -172,23 +182,99 @@ test('take hands two lots, one for an agent launched now, and a third that prepa
   const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
   const first = await lots($, { action: 'take' })
   expect(first.text).toContain('a is yours')
-  expect(first.text).toContain('b is yours')
-  expect(first.text).toContain('Do one yourself and launch an agent on the other now, in the background')
-  expect(first.text).toContain('next-lots is yours too: Prepare the next lots. Launch an agent on it now')
+  expect(first.text).toContain('b is at work: an agent')
+  expect(first.text).toContain('next-lots is at work: an agent')
+  expect(first.text).not.toContain('b is yours')
+  expect(forge.spawned.map(one => one.subagentType)).toEqual(['implement:coder', 'general-purpose'])
+  expect(forge.spawned[0]!.prompt).toContain('Branch: feat/b, from main.')
+  expect(forge.spawned[0]!.prompt).toContain('already taken, by Lead (Studio)')
   expect(forge.messages).toEqual(['chore: Lead (Studio) takes a, b, next-lots'])
   const again = await lots($, { action: 'take' })
   expect(again.text).toContain('You already have 2 at work, a and b. For another, call take with count 3.')
   expect(forge.messages.length).toBe(1)
+  expect(forge.spawned.length).toBe(2)
+})
+
+test('a launch refused leaves the lot with its text, and an agent or another repository launches none', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) }), lot('c'), lot('d'), lot('e'), lot('f')), noLaunch: 'agents are off' })
+  const refused = await lots($, { action: 'take' })
+  expect(refused.text).toContain('the launch was refused (agents are off)')
+  expect(refused.text).toContain('Branch: feat/c, from main.')
+  delete forge.noLaunch
+  forge.files = put(lot('a'), lot('b', { added: at(500) }), lot('c'), lot('d'), lot('e'), lot('f'))
+  const elsewhere = await lots($, { action: 'take', repo: 'Acme/other' })
+  expect(elsewhere.text).toContain('Each other one is an agent\'s')
+  expect(forge.spawned).toEqual([])
+})
+
+test('a lot named beside one at work goes to an agent, and one already begun stays with whoever names it', async ($, on) => {
+  const free = [lot('c'), lot('d'), lot('e')]
+  const forge = await world(on, { files: put(lot('a', { by: 'Lead (Studio)', at: at(9) }), lot('b'), ...free), branches: { 'feat/c': at(5) } })
+  expect((await lots($, { action: 'take', name: 'b' })).text).toContain('b is at work: an agent')
+  expect((await lots($, { action: 'take', name: 'c' })).text).toContain('feat/c already holds work: go on from it.')
+  expect((await lots($, { action: 'take', name: 'd', count: 1 })).text).toContain('d is yours')
+  expect(forge.spawned.length).toBe(1)
+})
+
+// What a command of the main conversation ends with, `minutes` after the last look.
+async function command($: Engine, forge: Forge, minutes: number): Promise<string> {
+  await forge.pass(minutes * 60_000)
+  return JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' }))
+}
+
+test('with no agent left at work, the end of a command takes the next free lot and launches one', async ($, on) => {
+  const many = ['c', 'd', 'e', 'f', 'g'].map(name => lot(name))
+  const forge = await world(on, { files: put(lot('a', { added: at(900) }), lot('b', { added: at(800) }), ...many) })
+  await lots($, { action: 'take' })
+  expect(await command($, forge, 11)).not.toContain('implement:')
+  forge.agents = [{ type: 'implement:coder', status: 'completed' }, { type: 'implement:reviewer', status: 'running' }]
+  // b is delivered: its place is free.
+  forge.pulls['feat/b'] = { number: 4, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', updatedAt: at(0), closedAt: null }
+  expect(await command($, forge, 5)).not.toContain('implement:')
+  expect(await command($, forge, 6)).toContain('c is at work: an agent')
+  expect(forge.spawned.length).toBe(2)
+})
+
+test('no lot is taken by itself on a loaded machine, by a session alone by choice, or by one with nothing at work', async ($, on) => {
+  const all = ['a', 'b', 'c', 'd', 'e'].map(name => lot(name))
+  const forge = await world(on, { files: put(...all) })
+  await lots($, { action: 'take', count: 1 })
+  await command($, forge, 11)
+  await lots($, { action: 'take', count: 2 })
+  const taken = forge.spawned.length
+  forge.agents = []
+  forge.pulls['feat/b'] = { number: 4, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', updatedAt: at(0), closedAt: null }
+  forge.uptime = '8\n 9:00 up 1 day, load average: 8.20, 7.00, 6.00\n'
+  await command($, forge, 11)
+  forge.uptime = ''
+  forge.pulls['feat/a'] = forge.pulls['feat/b']
+  await command($, forge, 11)
+  expect([taken, forge.spawned.length]).toEqual([1, 1])
+})
+
+test('the load is read on both systems, and one that cannot be read holds nothing back', async () => {
+  expect(hasRoom('14\n 9:00  up 1 day, 3 users, load averages: 13,95 12,00 11,00')).toBe(true)
+  expect(hasRoom('14\n 9:00  up 1 day, 3 users, load averages: 14,01 12,00 11,00')).toBe(false)
+  expect(hasRoom('8\n 09:00:00 up 9 days, load average: 8.00, 7.00, 6.00')).toBe(false)
+  expect(hasRoom('')).toBe(true)
+})
+
+test('the session keeps one lot, its agents have the others', async () => {
+  const taken = standings([lot('a'), lot('b'), lot('next-lots')], {}, NOW)
+  const names = (held: number, count: number) => forAgents(taken, held, count).map(one => one.lot.name)
+  expect(names(0, 2)).toEqual(['b', 'next-lots'])
+  expect(names(1, 3)).toEqual(['a', 'b', 'next-lots'])
+  expect(names(0, 1)).toEqual(['next-lots'])
 })
 
 test('the next lots are prepared by one session at a time, whether a lot is taken by name or nothing is found', async ($, on) => {
   const forge = await world(on, { files: put(lot('a'), lot('b', { by: 'Two (Studio)', at: at(9) })) })
-  expect((await lots($, { action: 'take', name: 'a' })).text).toContain('next-lots is yours too')
+  expect((await lots($, { action: 'take', name: 'a' })).text).toContain('next-lots is at work')
   expect((await lots($, { action: 'list' })).text).toContain('No lot is free: Lead (Studio) prepares the next ones.')
   forge.files = put(lot('b', { by: 'Two (Studio)', at: at(9) }), lot('next-lots', { by: 'Two (Studio)', at: at(9) }))
   expect((await lots($, { action: 'take' })).text).toContain('Nothing is free.')
   forge.files = put(lot('b', { by: 'Two (Studio)', at: at(9) }))
-  expect((await lots($, { action: 'take' })).text).toContain('next-lots is yours too')
+  expect((await lots($, { action: 'take' })).text).toContain('next-lots is at work')
 })
 
 test('with enough free lots nothing more is handed, and the lot that prepares them ends as soon as they are there', async ($, on) => {
@@ -210,11 +296,11 @@ test('a project with no list is given none by a take', async ($, on) => {
 })
 
 test('count 1 takes one lot and speaks of no agent', async ($, on) => {
-  await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
+  const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
   const { text } = await lots($, { action: 'take', count: 1 })
   expect(text).toContain('a is yours:')
   expect(text).not.toContain('b is yours')
-  expect(text).not.toContain('launch an agent')
+  expect(forge.spawned).toEqual([])
 })
 
 test('a repository this machine may not merge in is said as the work starts, and not where it may', async ($, on) => {
