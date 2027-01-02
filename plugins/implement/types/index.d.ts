@@ -14,8 +14,11 @@ export type ImplementBand = {
   head: string
 }
 
+// Where the session takes its lots, how many it has at work at once, and when its free hands were last looked at.
+export type ImplementTaking = { repo: string; count: number; at: number }
+
 declare module 'claude-code' {
   interface PluginState {
-    implement: { guard: ImplementGuard; band: ImplementBand | null }
+    implement: { guard: ImplementGuard; band: ImplementBand | null; taking: ImplementTaking }
   }
 }

@@ -316,7 +316,7 @@ export function takenText(repo: string, one: Standing, all: readonly Standing[],
   const before = all.filter(other => lot.after.includes(other.lot.name) && other.place !== 'merged')
   const near = sharing(lot, all)
   const isStarted = (other: Standing): boolean => other.seen.branchAt !== null || other.seen.pull?.state === 'OPEN'
-  if (lot.name === NEXT_LOTS) return `${lot.name} is yours too: ${lot.title}. Launch an agent on it now, in the background, this text its prompt.\nFinished when: ${lot.done}\n\n${lot.brief}`
+  if (lot.name === NEXT_LOTS) return `${lot.name} is yours: ${lot.title}.\nFinished when: ${lot.done}\n\n${lot.brief}`
   const lines = [
     `${lot.name} is yours: ${lot.title}`,
     pull ? `${pullName(repo, pull)} is open on ${lot.branch}: finish it.`
@@ -333,11 +333,49 @@ export function takenText(repo: string, one: Standing, all: readonly Standing[],
 }
 
 /** What follows the briefs: who does which, what comes next, and what stands in the way of the merge. */
-export function afterTaking(all: readonly Standing[], self: string, merge: string): string {
-  const others = atWork(all, self).length - 1
+export function afterTaking(merge: string, left: number): string {
   return [
-    others > 0 ? `You have ${others + 1} lots at work. Do one yourself and launch an agent on ${others === 1 ? 'the other' : 'each other'} now, in the background, unless one already has it: implement:coder, or the type that suits a review or a study, its prompt the lot's text above with its branch.` : null,
+    left > 1 ? 'Do one of these yourself. Each other one is an agent\'s, implement:coder in the background, its text the prompt, unless one already has it.' : null,
     'A lot\'s state is read from its branch and its pull request: write it nowhere. Call take again as soon as a pull request is open, without waiting for its checks. A lot that ends with no pull request is closed with done and its result.',
     merge === '' ? null : merge,
   ].filter(line => line !== null).join('\n')
 }
+
+// The agents the tool launches itself. Asked in words, it was not done: on 2027-01-02 a lot taken for an agent at 12:14 had
+// none at 12:50, and five free lots waited for a session to end its own.
+const CODER = 'implement:coder'
+const REVIEWER = 'implement:reviewer'
+
+export type Launch = { lot: string; subagentType: string; description: string; prompt: string }
+
+/** Those of the lots just taken that an agent does: all but the session's own one, and the preparation of the next. */
+export function forAgents(taken: readonly Standing[], heldBefore: number, count: number): Standing[] {
+  const lots = taken.filter(one => one.lot.name !== NEXT_LOTS)
+  return [...(count === 1 ? [] : lots.slice(heldBefore > 0 ? 0 : 1)), ...taken.filter(one => one.lot.name === NEXT_LOTS)]
+}
+
+export function launchOf(repo: string, one: Standing, all: readonly Standing[], base: string, self: string): Launch {
+  return {
+    lot: one.lot.name, subagentType: one.lot.name === NEXT_LOTS ? 'general-purpose' : CODER, description: one.lot.title.slice(0, 60),
+    prompt: `${takenText(repo, one, all, base)}\n\nThe lot is already taken, by ${self}, who launched you and reads your report: take no other.`,
+  }
+}
+
+/** What the session reads of a lot an agent has: its text only when the launch was refused. */
+export const launchedText = (launch: Launch, agent: string, refusal: string | null): string => refusal === null
+  ? `${launch.lot} is at work: an agent${agent && ` (${agent})`} was launched on it, in the background. Leave it to that agent; its report reaches you.`
+  : `${launch.lot} is yours and has no agent, the launch was refused (${refusal}): launch one on it, or do it.\n\n${launch.prompt}`
+
+/** The agents that write, or prepare: a reviewer leaves the place of one free. */
+export const working = (agents: readonly { readonly type: string; readonly status: string }[]): number =>
+  agents.filter(one => one.type !== REVIEWER && ['pending', 'running', 'waiting'].includes(one.status)).length
+
+/** Whether the machine has a core for one more, from the cores' count and `uptime`; true when it cannot be read. */
+export function hasRoom(told: string): boolean {
+  const cores = Number(/^\s*(\d+)/.exec(told)?.[1])
+  const load = /load averages?:\s*(\d+)[.,](\d+)/.exec(told)
+  return !(cores > 0) || load === null || Number(`${load[1]}.${load[2]}`) < cores
+}
+
+// How often a session's free hands are looked at, at the end of its commands.
+export const LOOK_MS = 10 * 60_000

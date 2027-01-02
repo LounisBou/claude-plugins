@@ -4,8 +4,8 @@
 // was decided on and the forge refuses it when another came first, which is what keeps two
 // sessions off one lot. The decisions are lots-core.ts's.
 import {
-  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, homeOf, isShort, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, NEXT_LOTS, nextLots, parseLot, preparing, standings, takenText,
-  type Lot, type Pull, type Seen, type Standing,
+  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, forAgents, hasRoom, homeOf, isShort, launchedText, launchOf, LIST_BRANCH, LIST_DIR, listText, LOOK_MS, lotText, lotsGiven, NEXT_LOTS, nextLots, parseLot, preparing, standings, takenText, working,
+  type Launch, type Lot, type Pull, type Seen, type Standing,
 } from './lots-core.ts'
 import { CHILD_CWD, fieldsOf, listOf, reasonOf, type Host, type On } from '../core/host.ts'
 
@@ -13,7 +13,13 @@ export const LOTS_TOOL = 'mcp__implement__lots'
 const LOTS_COMMAND = 'lots'
 const TRIES = 12
 
-type Held = Host<'env' | 'fs' | 'process' | 'session' | 'tool' | 'command' | 'clock'>
+export type Agent = { readonly id: string; readonly type: string; readonly status: string }
+// The host's calls on its agents, which core's type does not name.
+export type Agents = { readonly agent: { list(): Promise<readonly Agent[]>; spawn(input: { prompt: string; description: string; subagentType: string }): Promise<{ readonly agentId?: string; readonly deny?: string }> } }
+type Held = Host<'env' | 'fs' | 'process' | 'session' | 'tool' | 'command' | 'clock' | 'state'> & Agents
+
+// Where this session takes its lots, how many it has at work at once, and when its free hands were last looked at.
+const TAKING = { plugin: 'implement', key: 'taking' } as const
 type Answer = { result: string; isError?: true }
 type Fields = Readonly<Record<string, unknown>>
 
@@ -22,7 +28,7 @@ const LOTS_SPEC = {
   description: [
     'The repository\'s list of work ready to take, shared by every session and machine.',
     '"list": what is finished and only to merge, free, to correct, under way, and silent for too long, read from the branches and pull requests.',
-    '"take": the next free lots, two at work at once by default, one for you and one for an agent you launch; or the one named. No one else can take them.',
+    '"take": the next free lots, two at work at once by default, one for you and one for an agent this launches; or the one named. No one else can take them.',
     '"add": prepares lots ("lots"), or rewrites one: cut a large task into parts that touch different files, a few ahead of those who take them.',
     '"back": frees a lot its session no longer works on. "done": closes one that ends with no pull request, "text" its result. A merged lot leaves by itself.',
   ].join(' '),
@@ -31,7 +37,7 @@ const LOTS_SPEC = {
     properties: {
       action: { type: 'string', enum: ['list', 'take', 'add', 'back', 'done'] },
       name: { type: 'string', description: 'take, back, done: the lot' },
-      count: { type: 'integer', description: 'take: the lots at work at once, yours included (default 2): more when the machine has room, 1 when the work cannot be shared' },
+      count: { type: 'integer', description: 'take: the lots at work at once, yours included (default 2), each other one given to an agent: more when the machine has room, 1 for no agent' },
       text: { type: 'string', description: 'back: why; done: the result' },
       lots: {
         type: 'array',
@@ -229,10 +235,12 @@ async function mergeNote($: Held, repo: string): Promise<string> {
   return `On this machine a merge in ${repo} is the operator's: its auto-merge-list does not name it. If he put this project in auto-merge, have it set now and not at the merge. Otherwise deliver, and go on with the next lot.`
 }
 
-function take(facts: Facts, name: string, count: number, merge: string): Decision {
+// `launches` receives what is left to agents, once the list holds it.
+function take(facts: Facts, name: string, count: number, merge: string, launches: Launch[] | null): Decision {
   const { all, here, self, repo, list, now } = facts
   const brief = (ones: readonly Standing[], after: readonly Standing[]): string =>
-    [...ones.map(one => takenText(repo, one, after, list.base)), afterTaking(after, self, merge)].join('\n\n---\n\n')
+    [...ones.map(one => takenText(repo, one, after, list.base)), afterTaking(merge, ones.length)].join('\n\n---\n\n')
+  const before = atWork(all, self)
   // The lots given to `self`, with the one that prepares the next when few are left: the last ones taken, or nothing found.
   const handed = (lots: readonly Lot[]): Decision | null => {
     const at = new Date(now).toISOString()
@@ -245,12 +253,18 @@ function take(facts: Facts, name: string, count: number, merge: string): Decisio
     const names = taken.map(lot => lot.name)
     return {
       change: { message: `chore: ${self} takes ${names.join(', ')}`, write: taken, remove: [] },
-      say: after => brief(after.filter(one => names.includes(one.lot.name)), after),
+      say: after => {
+        const ones = after.filter(one => names.includes(one.lot.name))
+        // Work named that has begun is taken up by whoever names it: no agent starts beside it.
+        const begun = name !== '' ? ones.filter(one => one.lot.name === name && one.seen.branchAt !== null) : []
+        const given = launches === null ? [] : forAgents(ones, before.length, count).filter(one => !begun.includes(one))
+        launches?.splice(0, launches.length, ...given.map(one => launchOf(repo, one, after, list.base, self)))
+        return brief(ones.filter(one => !given.includes(one)), after)
+      },
     }
   }
   if (name === '') {
-    const held = atWork(all, self)
-    if (held.length >= count) return { result: `You already have ${held.length} at work, ${held.map(one => one.lot.name).join(' and ')}. For another, call take with count ${held.length + 1}.\n\n${brief(held, all)}` }
+    if (before.length >= count) return { result: `You already have ${before.length} at work, ${before.map(one => one.lot.name).join(' and ')}. For another, call take with count ${before.length + 1}.\n\n${brief(before, all)}` }
     const taken = handed(nextLots(all, here, self, count).map(one => one.lot))
     if (taken !== null) return taken
   }
@@ -265,6 +279,39 @@ function take(facts: Facts, name: string, count: number, merge: string): Decisio
   if (lot.by === self) return { result: brief([one], all) }
   if (lot.by !== '') return { result: `${lot.name} is held by ${lot.by}.\n\n${listText(repo, all)}`, isError: true }
   return handed([lot]) ?? { result: `${lot.name} could not be taken.`, isError: true }
+}
+
+// Launches the agents, and says of each lot who has it. The launch comes after the list's write: no two sessions launch one.
+async function launched($: Held, launches: readonly Launch[]): Promise<string[]> {
+  const said: string[] = []
+  for (const launch of launches) {
+    const { lot: _lot, ...input } = launch
+    const answer: { readonly agentId?: string; readonly deny?: string } = await $.agent.spawn(input).catch(err => ({ deny: reasonOf(err) }))
+    said.push(launchedText(launch, answer.agentId ?? '', answer.deny === undefined ? null : answer.deny || 'no reason given'))
+  }
+  return said
+}
+
+/** At the end of a command: when no agent of a session that takes lots is at work, the next free lot is taken and an agent starts on it. */
+async function topUp($: Held): Promise<string | null> {
+  const taking = fieldsOf((await $.state.get(TAKING))?.value)
+  const repo = text(taking?.['repo'])
+  const count = Number(taking?.['count'])
+  const now = await $.clock.now()
+  if (repo === '' || !(count > 1) || now - Number(taking?.['at']) < LOOK_MS) return null
+  await $.state.set(TAKING, { repo, count, at: now })
+  if (working(await $.agent.list()) >= count - 1) return null
+  const room = await $.process.run(['sh', '-c', 'getconf _NPROCESSORS_ONLN; uptime'], { timeoutMs: 5_000, cwd: CHILD_CWD }).catch(() => null)
+  if (!hasRoom(room?.stdout ?? '')) return null
+  const here = await machineOf($)
+  const self = await selfOf($, here)
+  const launches: Launch[] = []
+  await writing($, repo, here, self, facts => {
+    // A session with nothing at work has ended, or was given something else: it takes again when it says so.
+    const held = atWork(facts.all, self).length
+    return held === 0 || held >= count ? { result: '' } : take(facts, '', count, '', launches)
+  })
+  return launches.length === 0 ? null : `implement: no agent of this session was at work and lots were free. ${(await launched($, launches)).join('\n')}`
 }
 
 async function serve($: Held, e: Fields): Promise<Answer> {
@@ -282,7 +329,13 @@ async function serve($: Held, e: Fields): Promise<Answer> {
     const asked = Math.floor(Number(e['count'] ?? AT_ONCE))
     const count = Number.isFinite(asked) ? Math.min(AT_ONCE_MAX, Math.max(1, asked)) : AT_ONCE
     const merge = await mergeNote($, repo)
-    return writing($, repo, here, self, facts => take(facts, name, count, merge))
+    // An agent works in a worktree of this directory's repository, and launches none of its own.
+    const isHere = typeof e['agentId'] !== 'string' && (await repoOf($, '').catch(() => '')).toLowerCase() === repo.toLowerCase()
+    const launches: Launch[] | null = isHere ? [] : null
+    const taken = await writing($, repo, here, self, facts => take(facts, name, count, merge, launches))
+    if (launches === null) return taken
+    await $.state.set(TAKING, { repo, count, at: await $.clock.now() })
+    return launches.length === 0 ? taken : { ...taken, result: [...await launched($, launches), taken.result].join('\n\n---\n\n') }
   }
   if (action === 'add') {
     return writing($, repo, here, self, ({ list, now, all }) => {
@@ -325,6 +378,14 @@ export function registerLots(on: On<Held>): void {
       return { result: `lots: ${reasonOf(err)}`, isError: true }
     }
   }).catch(async () => ({ deny: 'the list of lots failed' }))
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const out = await next(e)
+    if (e.agentId || typeof out !== 'object' || out === null || 'deny' in out) return out
+    const line = await topUp($).catch(() => null)
+    const told = out as { context?: readonly string[] }
+    return line === null ? out : { ...told, context: [...(told.context ?? []), line] } as typeof out
+  }).catch(async (_$, e, next) => next(e))
 
   on('command.run', { command: LOTS_COMMAND }, async ($) => {
     try {

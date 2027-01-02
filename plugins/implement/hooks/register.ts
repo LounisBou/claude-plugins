@@ -11,13 +11,13 @@ import {
   type Band, type Guard, type Snapshot,
 } from './core.ts'
 import { fieldsOf, reasonOf, type Host, type On, type OnStream } from '../core/host.ts'
-import { announceLots, registerLots } from './lots.ts'
+import { announceLots, registerLots, type Agents } from './lots.ts'
 import { startRetrospective } from './retrospective.ts'
 
 export const TOOL = 'mcp__implement__state'
 
 // What the module reads of the host.
-type ImplementHost = Host<'env' | 'fs' | 'process' | 'session' | 'settings' | 'state' | 'tool' | 'ui' | 'clock' | 'command'>
+type ImplementHost = Host<'env' | 'fs' | 'process' | 'session' | 'settings' | 'state' | 'tool' | 'ui' | 'clock' | 'command'> & Agents
 
 // The values the host keeps for this plugin, read by the band as it draws.
 const GUARD = { plugin: 'implement', key: 'guard' } as const

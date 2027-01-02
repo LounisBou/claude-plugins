@@ -87,12 +87,15 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
   cannot lag behind the work. A merged lot leaves at the next write.
 - **Silent** means 90 minutes with no commit and no change of the pull request. On 60 merged pull requests,
   99 pauses in 100 were under 48 minutes, and the work really stopped had been so for over three hours.
-- **Two lots at once.** One for the session, one for an agent it launches at once: on TorrentMate's night of
-  2027-01-02, two sessions told in writing to share their work launched no agent but reviewers, and their own
-  commands held them over 80 % of the time on free cores. A lot whose pull request is open leaves its place to the next. The
-  second lot never shares a file with the work under way.
-- **Preparing the next lots is a lot too.** When fewer are free than there are sessions at work, `take` hands `next-lots` beside
-  the others, for an agent: what the operator asked and is still owed, then defects seen in use, then the project's plan, nothing
+- **Two lots at once, and the tool launches the agent.** `take` leaves one lot to the session and starts `implement:coder` on
+  each other one, its text the prompt. Asked in words, it was not done: on TorrentMate's night of 2027-01-02 two sessions
+  launched no agent but reviewers while their own commands held them over 80 % of the time. A lot whose pull request is open
+  leaves its place to the next, and the second never shares a file with the work under way.
+- **Free lots do not wait for a session to end its own.** At the end of a command, every ten minutes at most, a session that
+  has a lot at work and no agent takes the next free one and an agent starts on it, unless the machine's load has reached its
+  cores. `count: 1` keeps a session alone.
+- **Preparing the next lots is a lot too.** When fewer are free than there are sessions at work, `take` starts an agent on
+  `next-lots`: what the operator asked and is still owed, then defects seen in use, then the project's plan, nothing
   invented. One session holds it at a time, and it leaves the list as soon as enough are free. Ten lots were all taken within an
   hour on 2027-01-02, and a sentence asking for more had changed nothing.
 - **The merge is looked at first.** `take` says when this machine's `auto-merge-list` does not name the repository.
