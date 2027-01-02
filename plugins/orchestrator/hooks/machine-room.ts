@@ -14,9 +14,21 @@ import { isStale, parseQuota, QUOTA_DIR } from '../core/quota.ts'
 import { messageOf, type Host, type On } from './host.ts'
 import { CHILD_CWD, configDir, logLine, stateDir } from './module-io.ts'
 import { limitsOf, READ_ARGV, readingOf, stateOf } from './mem-watch.ts'
+import { mayGoOn } from './machine-queue.ts'
 import { sessionRole } from './supervision.ts'
 
-type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'>
+/** The host's list of a session's agents, which core's type does not name. */
+export type Agents = { readonly agent: { list(): Promise<ReadonlyArray<{ readonly status: string }>> } }
+type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session'> & Agents
+
+/**
+ * How long a command holds a session whose agents are at work: the host's own limit when a call names none. Past it the
+ * host lets the command go on in the background, whole, and tells its end. Seen 2027-01-02: one session of three named up to ten
+ * minutes at each call, and was behind its commands 71 % of two hours, its agents' reports waiting with it (the operator:
+ * « trouve pourquoi et améliore ça ! »).
+ */
+export const FOREGROUND_MS = 120_000
+export const MOVED = `[module] Agents of this session are at work, so a command holds it ${FOREGROUND_MS / 60_000} min at most: this one goes on whole in the background and its end will be told. Go on with what is ready.`
 
 /** The machine as read: its cores, those idle over a second, the runs its queue holds, the seconds the oldest has waited, and whether its memory is short. */
 export type Room = { cores: number; free: number; waiting: number; oldest: number; short: boolean }
@@ -135,6 +147,13 @@ async function heldLine($: Held, memory: Memory, ms: number): Promise<string | n
   }
 }
 
+/** Whether a command asks to hold the main conversation past the limit while its agents work. */
+async function holdsAgents($: Held, e: { readonly agentId?: string; readonly [argument: string]: unknown }): Promise<boolean> {
+  if (e.agentId || e['run_in_background'] === true || !(Number(e['timeout']) > FOREGROUND_MS) || !mayGoOn(String(e['command'] ?? ''))) return false
+  if (!(await $.agent.list()).some(agent => ['pending', 'running', 'waiting'].includes(agent.status))) return false
+  return (await sessionRole($, await $.session.id())) === null
+}
+
 export function register(on: On<Held>, clock: () => number = Date.now): void {
   const memory: Memory = { readAt: -Infinity, told: null, toldAt: -Infinity, heldAt: -Infinity, clock }
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
@@ -147,7 +166,12 @@ export function register(on: On<Held>, clock: () => number = Date.now): void {
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const from = clock()
-    const out = await next(e)
+    const isShortened = await holdsAgents($, e).catch(() => false)
+    const out = await next(isShortened ? { ...e, timeout: FOREGROUND_MS } : e)
+    if (isShortened && typeof out === 'object' && out !== null && !('deny' in out) && /moved to the background/.test(JSON.stringify(out))) {
+      const told = out as { context?: readonly string[] }
+      return { ...told, context: [...(told.context ?? []), MOVED] } as typeof out
+    }
     if (e.agentId || e['run_in_background'] === true || typeof out !== 'object' || out === null || 'deny' in out) return out
     const line = await heldLine($, memory, clock() - from)
     const told = out as { context?: readonly string[] }

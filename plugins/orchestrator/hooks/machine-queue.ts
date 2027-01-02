@@ -159,6 +159,33 @@ export function demandsAfar(line: string): ReadonlyMap<string, Demand> {
   return afar
 }
 
+/** A script's file, an installation, a package's own script: programs that are none of the project's. */
+function isPlainWork(argv: readonly string[]): boolean {
+  const name = base(argv[0] ?? '')
+  const args = argv.slice(1)
+  if (/^(ba|z|da|k)?sh$/.test(name)) return args.length > 0
+  if (INTERPRETERS.has(name) || /^python3\.\d+$/.test(name)) return !args.includes('-m') && args.length > 0
+  if (!MANAGERS.has(name)) return gitSubcommand(argv) !== undefined
+  return name === 'npm' || name === 'pnpm' || name === 'yarn' ? !/^(exec|x|dlx)$/.test(args[0] ?? '') : args.length > 0 && !MANAGER_RUNS.has(args[0] ?? '')
+}
+
+/**
+ * Whether a line may go on in the background once it has lasted: a check, a script, an installation, a wait, a push. A
+ * program nobody here knows may be the project's own, which someone wants to watch: it keeps the time it was given.
+ */
+export function mayGoOn(line: string): boolean {
+  try {
+    const own = new Set([...line.matchAll(/(?:^|[\s;&{(])([A-Za-z_][\w-]*)\s*\(\)/g)].map(match => match[1] ?? ''))
+    return ![...demandsAfar(line).values()].includes('other') && readCommands(line).every(command => {
+      const inner = [innerLine(command.argv), ...stdinLines(command)].filter((each): each is string => each !== undefined)
+      if (inner.length > 0) return inner.every(mayGoOn)
+      return isPlainWork(command.argv) || ofCommand(command, own) !== 'other'
+    })
+  } catch {
+    return false
+  }
+}
+
 /** The cores a demand needs free before it starts: a run of tests takes two at the least, an unknown program one. */
 export const coresOf = (demand: Demand): number => (demand === 'other' ? 1 : 2)
 
