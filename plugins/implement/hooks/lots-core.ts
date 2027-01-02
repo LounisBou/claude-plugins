@@ -1,0 +1,257 @@
+// hooks/lots-core.ts
+// The pure half of the list of ready lots: a lot's file, where each lot stands
+// by its branch and its pull request, the choice of the next one, and the text
+// said of them. What a person or an agent writes is what nobody else knows (the
+// aim, the files, what it waits on, what ends it); everything else is read from
+// the forge, so the list cannot lag behind the work.
+
+// The branch of the repository that holds the list: a history of its own, one
+// file a lot, so no checkout, no pull request and no CI goes through it.
+export const LIST_BRANCH = 'agents/lots'
+export const LIST_DIR = 'lots'
+
+// A delivery under way is silent 47 minutes at most in 99 cases of 100 (1 201 gaps
+// between commits, 60 merged pull requests, 2027-01-02); those left aside were silent
+// for 219 minutes or more.
+export const SILENT_MS = 90 * 60_000
+
+export type Lot = {
+  name: string
+  title: string
+  files: readonly string[]
+  after: readonly string[]
+  branch: string
+  on: string          // the machine it needs, '' for any
+  done: string        // the sentence that says it is finished
+  by: string          // the session that holds it, '' when free
+  at: string          // since when, ISO
+  added: string       // when it entered the list, ISO: its place in the order
+  brief: string
+}
+
+export type Pull = {
+  number: number
+  state: 'OPEN' | 'MERGED' | 'CLOSED'
+  isDraft: boolean
+  checks: string | null
+  merge: string       // mergeStateStatus
+  isConflicting: boolean
+  at: string
+}
+
+// What the forge says of a lot: its branch's last commit, its newest pull request.
+export type Seen = { branchAt: string | null; pull: Pull | null }
+
+// free: to take. waits: another lot comes first. taken: held, nothing open yet.
+// checks: open, its checks running, or still a draft. correct: a check fails or it
+// conflicts. merge: nothing is left but the merge. merged: out of the list at the next write.
+export type Place = 'free' | 'waits' | 'taken' | 'checks' | 'correct' | 'merge' | 'merged'
+
+export type Standing = { lot: Lot; seen: Seen; place: Place; isFree: boolean; silentMs: number; lastMs: number }
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,49}$/
+const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/
+
+const oneLine = (value: unknown): string => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+const listIn = (value: unknown): string[] =>
+  (Array.isArray(value) ? value.map(oneLine) : oneLine(value).split(',').map(part => part.trim())).filter(part => part !== '')
+
+export function parseLot(name: string, text: string): Lot {
+  const [, head = '', brief = text] = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.replace(/\r\n/g, '\n')) ?? []
+  const fields: Record<string, string> = {}
+  for (const line of head.split('\n')) {
+    const at = line.indexOf(':')
+    if (at > 0) fields[line.slice(0, at).trim()] = line.slice(at + 1).trim()
+  }
+  return {
+    name,
+    title: fields['title'] || name,
+    files: listIn(fields['files']),
+    after: listIn(fields['after']),
+    branch: fields['branch'] && BRANCH.test(fields['branch']) ? fields['branch'] : `feat/${name}`,
+    on: fields['on'] ?? '',
+    done: fields['done'] ?? '',
+    by: fields['by'] ?? '',
+    at: fields['at'] ?? '',
+    added: fields['added'] ?? '',
+    brief: brief.trim(),
+  }
+}
+
+export function lotText(lot: Lot): string {
+  const fields: [string, string][] = [
+    ['title', lot.title], ['files', lot.files.join(', ')], ['after', lot.after.join(', ')], ['branch', lot.branch],
+    ['on', lot.on], ['done', lot.done], ['by', lot.by], ['at', lot.at], ['added', lot.added],
+  ]
+  return `---\n${fields.filter(([, value]) => value !== '').map(([key, value]) => `${key}: ${value}`).join('\n')}\n---\n\n${lot.brief}\n`
+}
+
+/** The lots an `add` names, or what one of them lacks. `held` are those of the list. */
+export function lotsGiven(given: unknown, held: readonly Lot[], now: string, here: string): { lots: Lot[] } | { error: string } {
+  const items = Array.isArray(given) ? given : []
+  if (items.length === 0) return { error: 'add takes "lots": a list of {name, title, files, done, brief}, with after, branch and on when they apply' }
+  const lots: Lot[] = []
+  for (const [index, item] of items.entries()) {
+    const fields: Readonly<Record<string, unknown>> = typeof item === 'object' && item !== null ? { ...item } : {}
+    const name = oneLine(fields['name'])
+    if (!NAME.test(name)) return { error: `"${name}" is no lot name: lower case letters, digits and dashes, 50 at most` }
+    const before = held.find(lot => lot.name === name)
+    const title = oneLine(fields['title']) || before?.title || ''
+    const done = oneLine(fields['done']) || before?.done || ''
+    const brief = typeof fields['brief'] === 'string' && fields['brief'].trim() !== '' ? fields['brief'].trim() : before?.brief ?? ''
+    if (title === '' || brief === '') return { error: `${name}: a lot has a title and a brief its taker can start from` }
+    if (done === '') return { error: `${name}: "done" is missing, the sentence that says when it is finished` }
+    const branch = oneLine(fields['branch']) || before?.branch || `feat/${name}`
+    if (!BRANCH.test(branch) || branch.includes('..')) return { error: `${name}: "${branch}" is no branch name` }
+    const on = oneLine(fields['on']) || before?.on || ''
+    lots.push({
+      name, title, done, brief, branch,
+      files: 'files' in fields ? listIn(fields['files']) : before?.files ?? [],
+      after: 'after' in fields ? listIn(fields['after']) : before?.after ?? [],
+      on: on === 'here' ? here : on,
+      by: before?.by ?? '', at: before?.at ?? '',
+      added: before?.added || new Date(Date.parse(now) + index).toISOString(),
+    })
+  }
+  const names = lots.map(lot => lot.name)
+  const all = [...held.filter(lot => !names.includes(lot.name)), ...lots]
+  for (const lot of lots) {
+    if (names.filter(name => name === lot.name).length > 1) return { error: `${lot.name} is given twice` }
+    const unknown = lot.after.find(name => !all.some(other => other.name === name))
+    if (unknown !== undefined) return { error: `${lot.name} waits on "${unknown}", which is not in the list: a merged lot leaves it, so drop it from "after"` }
+    const twin = all.find(other => other.name !== lot.name && other.branch === lot.branch)
+    if (twin) return { error: `${lot.name} and ${twin.name} name the same branch, ${lot.branch}` }
+    if (waitsOnItself(lot, all)) return { error: `${lot.name} ends up waiting on itself` }
+  }
+  return { lots }
+}
+
+function waitsOnItself(lot: Lot, all: readonly Lot[]): boolean {
+  const seen = new Set<string>()
+  const next = [...lot.after]
+  while (next.length > 0) {
+    const name = next.pop()!
+    if (name === lot.name) return true
+    if (seen.has(name)) continue
+    seen.add(name)
+    next.push(...all.find(other => other.name === name)?.after ?? [])
+  }
+  return false
+}
+
+// A failing line of a run since replaced leaves the rollup red on a pull request the forge calls
+// clean, so the forge's own word on the merge is read first.
+function pullPlace(pull: Pull): Place {
+  const isClean = pull.merge === 'CLEAN' || pull.merge === 'HAS_HOOKS'
+  if (pull.isConflicting) return 'correct'
+  if (isClean) return pull.isDraft ? 'checks' : 'merge'
+  return pull.checks === 'FAILURE' || pull.checks === 'ERROR' ? 'correct' : 'checks'
+}
+
+export function standings(lots: readonly Lot[], seen: Readonly<Record<string, Seen>>, now: number): Standing[] {
+  const sightOf = (lot: Lot): Seen => seen[lot.name] ?? { branchAt: null, pull: null }
+  const isMerged = (lot: Lot): boolean => sightOf(lot).pull?.state === 'MERGED'
+  return [...lots].sort((a, b) => a.added.localeCompare(b.added) || a.name.localeCompare(b.name)).map(lot => {
+    const sight = sightOf(lot)
+    const open = sight.pull?.state === 'OPEN' ? sight.pull : null
+    const waits = lot.after.some(name => { const other = lots.find(one => one.name === name); return other !== undefined && !isMerged(other) })
+    const place: Place = isMerged(lot) ? 'merged' : open ? pullPlace(open) : lot.by !== '' ? 'taken' : waits ? 'waits' : 'free'
+    const signs = [lot.by === '' ? '' : lot.at, sight.branchAt ?? '', open?.at ?? ''].map(sign => Date.parse(sign)).filter(Number.isFinite)
+    const lastMs = signs.length > 0 ? Math.max(0, now - Math.max(...signs)) : 0
+    const isHeld = place === 'taken' || place === 'checks' || place === 'correct'
+    return {
+      lot, seen: sight, place, lastMs,
+      isFree: place === 'free' || (lot.by === '' && (place === 'correct' || place === 'checks')),
+      silentMs: isHeld && lot.by !== '' && lastMs > SILENT_MS ? lastMs : 0,
+    }
+  })
+}
+
+// The lots under way that name a file of this one. A directory holds the files under it.
+export function sharing(lot: Lot, all: readonly Standing[]): Standing[] {
+  const clean = (path: string): string => path.toLowerCase().replace(/[/*]+$/, '')
+  const touch = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+  return all.filter(one => one.lot.name !== lot.name && ['taken', 'checks', 'correct', 'merge'].includes(one.place)
+    && one.lot.files.some(theirs => lot.files.some(ours => touch(clean(ours), clean(theirs)))))
+}
+
+const isFor = (lot: Lot, here: string): boolean => lot.on === '' || lot.on.toLowerCase() === here.toLowerCase()
+
+/** The next lot for this machine: work left without anyone first, then one that shares no file with the work under way. */
+export function nextLot(all: readonly Standing[], here: string): Standing | null {
+  const free = all.filter(one => one.isFree && isFor(one.lot, here))
+  return free.find(one => one.place !== 'free') ?? free.find(one => sharing(one.lot, all).length === 0) ?? free[0] ?? null
+}
+
+export function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `${hours} h ${String(minutes % 60).padStart(2, '0')}` : `${Math.floor(hours / 24)} days`
+}
+
+const pullName = (repo: string, pull: Pull): string => `${repo.split('/')[1]}#${pull.number}`
+
+function lineOf(one: Standing, all: readonly Standing[], repo: string): string {
+  const { lot, seen, place } = one
+  const pull = seen.pull
+  const parts = [`- ${lot.name}: ${lot.title}`]
+  if (place === 'waits') parts.push(`after ${lot.after.filter(name => all.some(other => other.lot.name === name && other.place !== 'merged')).join(', ')}`)
+  if (pull?.state === 'OPEN') parts.push(pullName(repo, pull))
+  if (place === 'correct' && pull) parts.push(pull.isConflicting ? 'conflicts with its base' : 'a check fails')
+  if (place === 'checks' && pull) parts.push(pull.isDraft ? 'draft' : 'its checks are not all green yet')
+  if (lot.by !== '') parts.push(lot.by)
+  else if (place === 'correct' || place === 'checks') parts.push('nobody holds it')
+  if (place === 'merge') parts.push(`green, its last change ${ago(one.lastMs)} ago`)
+  else if (one.silentMs > 0) parts.push(`SILENT for ${ago(one.silentMs)}`)
+  else if (lot.by !== '') parts.push(`last sign ${ago(one.lastMs)} ago`)
+  if (one.isFree) {
+    if (lot.on !== '') parts.push(`on ${lot.on}`)
+    if (lot.files.length > 0) parts.push(`files: ${lot.files.join(', ')}`)
+    const near = sharing(lot, all)
+    if (near.length > 0) parts.push(`shares files with ${near.map(other => other.lot.name).join(', ')}`)
+  }
+  return parts.join(' | ')
+}
+
+export function listText(repo: string, all: readonly Standing[]): string {
+  const live = all.filter(one => one.place !== 'merged')
+  if (live.length === 0) return `${repo}: no lot in the list. Prepare the next ones with add.`
+  const groups: [string, Standing[]][] = [
+    ['FINISHED, TO MERGE', live.filter(one => one.place === 'merge')],
+    ['FREE, TO TAKE', live.filter(one => one.isFree)],
+    ['TO CORRECT', live.filter(one => one.place === 'correct' && !one.isFree)],
+    ['UNDER WAY', live.filter(one => (one.place === 'taken' || one.place === 'checks') && !one.isFree)],
+    ['AFTER ANOTHER', live.filter(one => one.place === 'waits')],
+  ]
+  const drawn = groups.filter(([, ones]) => ones.length > 0).map(([title, ones]) => `${title} (${ones.length})\n${ones.map(one => lineOf(one, all, repo)).join('\n')}`)
+  const notes = [
+    live.some(one => one.silentMs > 0) ? 'SILENT: no commit and no change of its pull request. Ask its session; if it runs no more, "back" frees the lot for another.' : '',
+    live.some(one => one.isFree) ? '' : 'No lot is free: the next ones are to prepare now, with add.',
+  ].filter(note => note !== '')
+  return [repo, ...drawn, ...notes].join('\n\n')
+}
+
+/** What the taker reads: everything it needs to start, and what comes after. */
+export function takenText(repo: string, one: Standing, all: readonly Standing[], base: string): string {
+  const { lot, seen } = one
+  const pull = seen.pull?.state === 'OPEN' ? seen.pull : null
+  const before = all.filter(other => lot.after.includes(other.lot.name) && other.place !== 'merged')
+  const near = sharing(lot, all)
+  const isStarted = (other: Standing): boolean => other.seen.branchAt !== null || other.seen.pull?.state === 'OPEN'
+  const lines = [
+    `${lot.name} is yours: ${lot.title}`,
+    pull ? `${pullName(repo, pull)} is open on ${lot.branch}: finish it.`
+      : seen.branchAt ? `${lot.branch} already holds work: go on from it.`
+        : `Branch: ${lot.branch}, from ${before.filter(isStarted).map(other => other.lot.branch)[0] ?? base}.`,
+    before.length > 0 ? `Not merged yet: ${before.map(other => isStarted(other) ? other.lot.name : `${other.lot.name}, not started`).join('; ')}.` : null,
+    lot.files.length > 0 ? `Files: ${lot.files.join(', ')}` : null,
+    near.length > 0 ? `Files shared with ${near.map(other => `${other.lot.name} (${other.lot.by || 'nobody'})`).join(', ')}: agree with that session, the second to merge takes the base in.` : null,
+    `Finished when: ${lot.done}`,
+    '',
+    lot.brief,
+    '',
+    'Its state is read from the branch and its pull request: write it nowhere. Once the pull request is delivered, take the next lot; a lot that ends with no pull request is closed with done and its result.',
+  ]
+  return lines.filter(line => line !== null).join('\n')
+}
