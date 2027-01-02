@@ -129,7 +129,7 @@ test('the tabs list the dialogs, the questions, the merges and the trials that w
   for (const said of [
     'Autorisations (1)', 'Bash rm -r build', '38 min', 'onglet Agent: parser',
     'Fusions à valider (2)', 'api#7 · Ready', '50 min', 'api#11 · his look at the migration', 'bloque : the release, on api#11',
-    'Essais demandés (1)', 'try the export', 'bloque : why try the export', '(2 j)', 'onglet Audit: billing',
+    'Essais demandés (1)', 'try the export', 'À faire : try the export', 'Pourquoi : why try the export', '(2 j)', 'onglet Audit: billing',
     'Constats à trancher (1)', 'a path that would lose a file (ligne 61)',
     'Chantiers (2)', 'En cours : buts 2/3 atteints · 4 ligne(s) hors but', 'Chantier terminé : buts 3/3 atteints · 2 ligne(s) hors but à trancher', 'onglet Orch: export',
     'Non lu : Orch: locked.jsonl (EACCES: permission denied)', 'des autres machines non montrés ici : box-2',
@@ -194,7 +194,7 @@ test('« Décisions » taller than the pane has a scroll track on its right edge
   cardsWindow.reset()
 })
 
-test('a card one of whose lines is cut has a button that unfolds it whole and folds it back; one that fits has none', async () => {
+test('a card with a line too long for its row is whole from the start in « Décisions », and its button folds it and unfolds it', async () => {
   const long = 'the long wait he has to read whole, down to its very last words'
   const files = new Map<string, string>([
     [`${ROOT}/store/sessions/s-0`, row('Agent: 0', 'worker')],
@@ -213,14 +213,15 @@ test('a card one of whose lines is cut has a button that unfolds it whole and fo
   const render = async () => await drawCards(dollar, { requestId: FOR_YOU_PANE, props: { bodyColumns: 44, scroll: { offset: 0, bodyRows: 200 } } }, FOR_YOU_PANE, Date.now()) as Tree
   const screen = (tree: Tree) => drawScreen(tree as Parameters<typeof drawScreen>[0], 44).join('\n').replace(/[│\s]+/g, ' ')
   const folded = await render()
-  // The short card has no button; the long one has one, folded.
-  expect(buttons(folded).map(button => button.props['label'])).toEqual(['▸'])
-  expect(screen(folded)).not.toContain('very last words')
+  // Each card is whole from the start, and says where a dialog is answered.
+  expect(buttons(folded).map(button => button.props['label'])).toEqual(['▾', '▾'])
+  expect(screen(folded)).toContain('down to its very last words')
+  expect(screen(folded)).toContain('À faire : accepter ou refuser cette commande, dans l’onglet « Agent: 0 »')
   ;(buttons(folded)[0]!.props['onPress'] as () => void)()
   const open = await render()
-  expect(buttons(open).map(button => button.props['label'])).toEqual(['▾'])
-  expect(screen(open)).toContain('down to its very last words')
+  expect(buttons(open).map(button => button.props['label'])).toEqual(['▸', '▾'])
+  expect(screen(open)).not.toContain('very last words')
   ;(buttons(open)[0]!.props['onPress'] as () => void)()
-  expect(buttons(await render()).map(button => button.props['label'])).toEqual(['▸'])
+  expect(buttons(await render()).map(button => button.props['label'])).toEqual(['▾', '▾'])
   cardsWindow.reset()
 })
