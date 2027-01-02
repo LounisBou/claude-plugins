@@ -10,6 +10,23 @@
 export const LIST_BRANCH = 'agents/lots'
 export const LIST_DIR = 'lots'
 
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/** The repository that holds the list when the project's `.implement.json` names one (`"lots": "owner/name"`), '' when it names none. */
+export function homeOf(implementJson: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(implementJson)
+  } catch {
+    return ''
+  }
+  const home = typeof parsed === 'object' && parsed !== null && 'lots' in parsed ? parsed.lots : undefined
+  if (home === undefined) return ''
+  // A name that cannot be read is no reason to write the lots where they were not meant to go.
+  if (typeof home !== 'string' || !REPOSITORY.test(home)) throw new Error('.implement.json: "lots" names the repository that holds the list, as owner/name')
+  return home
+}
+
 // A delivery under way is silent 47 minutes at most in 99 cases of 100 (1 201 gaps
 // between commits, 60 merged pull requests, 2027-01-02); those left aside were silent
 // for 219 minutes or more.
