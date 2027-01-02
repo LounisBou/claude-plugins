@@ -71,7 +71,7 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
 | Action | What it does |
 | --- | --- |
 | `list` | what is finished and only to merge, free, to correct, under way, and silent for too long |
-| `take` | gives the next free lot, or the one named, with its brief. Two sessions never get the same one |
+| `take` | gives the next free lots with their briefs, so that the session has two at work (`count` for another number), or the one named. Two sessions never get the same one |
 | `add` | prepares lots, or rewrites one: title, brief, files, what it comes `after`, and `done`, the sentence that says when it is finished. A lot without that sentence is refused |
 | `back` | frees a lot whose session no longer works on it, with the reason |
 | `done` | closes a lot that ends with no pull request, with its result |
@@ -84,6 +84,12 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
   cannot lag behind the work. A merged lot leaves at the next write.
 - **Silent** means 90 minutes with no commit and no change of the pull request. On 60 merged pull requests,
   99 pauses in 100 were under 48 minutes, and the work really stopped had been so for over three hours.
+- **Two lots at once.** One for the session, one for an agent it launches at once: on TorrentMate's night of
+  2027-01-02, two sessions told in writing to share their work launched no agent but reviewers, and their own
+  commands held them over 80 % of the time on free cores. A lot whose pull request is open leaves its place to the next. The
+  second lot never shares a file with the work under way.
+- **The next lots are everyone's to prepare.** `take` and `list` say when fewer are free than there are sessions at work.
+- **The merge is looked at first.** `take` says when this machine's `auto-merge-list` does not name the repository.
 - **Nothing is refused for caution.** A lot that shares files with the work under way is offered last and
   says so; one that comes after another can still be taken by its name, from that other's branch. The list
   never waits for a person: a lot that needs an answer is prepared on the recommended one.

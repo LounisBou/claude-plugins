@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestOn } from 'claude-code/testing'
 import { LOTS_TOOL } from './lots.ts'
-import { ago, lotText, lotsGiven, nextLot, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
+import { ago, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
 import { fieldsOf, listOf } from '../core/host.ts'
 
 const NOW = Date.parse('2027-01-02T09:00:00Z')
@@ -147,6 +147,57 @@ test('the next lot is work left by everyone, then one apart from the work under 
   expect(next([busy, other])).toBe(undefined)
   expect(next([busy, near, apart, left], { left: { branchAt: null, pull: pull({ merge: 'UNSTABLE', checks: 'FAILURE' }) } })).toBe('left')
   expect(sharing(near, standings([busy, near, apart], {}, NOW)).map(one => one.lot.name)).toEqual(['busy'])
+})
+
+test('two lots at work at once, the second apart from the first and from the others, and a lot delivered leaves its place', async () => {
+  const me = 'Lead (Studio)'
+  const one = lot('one', { files: ['src/a'], added: at(500) })
+  const near = lot('near', { files: ['src/a/x.ts'], added: at(400) })
+  const apart = lot('apart', { files: ['src/b'], added: at(300) })
+  const names = (lots: Lot[], count: number, seen: Record<string, Seen> = {}) => nextLots(standings(lots, seen, NOW), 'Studio', me, count).map(other => other.lot.name)
+  expect(names([one, near, apart], 2)).toEqual(['one', 'apart'])
+  expect(names([one, near, apart], 1)).toEqual(['one'])
+  expect(names([one, near], 2)).toEqual(['one'])
+  const mine = { ...one, by: me, at: at(20) }
+  expect(names([mine, near, apart], 2)).toEqual(['apart'])
+  expect(names([mine, near], 2)).toEqual([])
+  const delivered = { one: { branchAt: at(5), pull: pull({ isDraft: true, merge: 'DRAFT', checks: 'PENDING' }) } }
+  expect(names([mine, lot('c', { files: ['src/c'], added: at(200) }), apart], 2, delivered)).toEqual(['apart', 'c'])
+})
+
+test('take hands two lots, one for an agent launched now, and says when the list is left empty', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
+  const first = await lots($, { action: 'take' })
+  expect(first.text).toContain('a is yours')
+  expect(first.text).toContain('b is yours')
+  expect(first.text).toContain('Do one yourself and launch an agent on the other now, in the background')
+  expect(first.text).toContain('Nothing is left free: prepare the next lots now')
+  expect(forge.messages).toEqual(['chore: Lead (Studio) takes a, b'])
+  const again = await lots($, { action: 'take' })
+  expect(again.text).toContain('You already have 2 at work, a and b. For another, call take with count 3.')
+  expect(forge.messages.length).toBe(1)
+})
+
+test('count 1 takes one lot and speaks of no agent', async ($, on) => {
+  await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
+  const { text } = await lots($, { action: 'take', count: 1 })
+  expect(text).toContain('a is yours')
+  expect(text).not.toContain('b is yours')
+  expect(text).not.toContain('launch an agent')
+})
+
+test('a repository this machine may not merge in is said as the work starts, and not where it may', async ($, on) => {
+  await world(on, { files: put(lot('a')) })
+  let listed = 'Acme/other'
+  on('tool.call', { tool: 'mcp__github__gh' }, () => ({ result: listed }))
+  expect((await lots($, { action: 'take' })).text).toContain('a merge in Acme/app is the operator\'s')
+  listed = 'Acme/other\nacme/App'
+  expect((await lots($, { action: 'take' })).text).not.toContain('a merge in')
+})
+
+test('fewer free lots than sessions at work is said before the list is empty', async ($, on) => {
+  await world(on, { files: put(lot('a', { by: 'One (Studio)', at: at(9) }), lot('b', { by: 'Two (Studio)', at: at(9) }), lot('c')) })
+  expect((await lots($, { action: 'list' })).text).toContain('1 free for 2 sessions at work')
 })
 
 test('take gives the brief, writes the taker, and the merged lots leave', async ($, on) => {

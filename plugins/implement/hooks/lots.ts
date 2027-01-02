@@ -4,7 +4,7 @@
 // was decided on and the forge refuses it when another came first, which is what keeps two
 // sessions off one lot. The decisions are lots-core.ts's.
 import {
-  LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, nextLot, parseLot, standings, takenText,
+  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, nextLots, parseLot, standings, takenText,
   type Lot, type Pull, type Seen, type Standing,
 } from './lots-core.ts'
 import { CHILD_CWD, fieldsOf, listOf, reasonOf, type Host, type On } from '../core/host.ts'
@@ -22,7 +22,7 @@ const LOTS_SPEC = {
   description: [
     'The repository\'s list of work ready to take, shared by every session and machine.',
     '"list": what is finished and only to merge, free, to correct, under way, and silent for too long, read from the branches and pull requests.',
-    '"take": the next free lot, or the one named, with its brief; no one else can take it.',
+    '"take": the next free lots, two at work at once by default, one for you and one for an agent you launch; or the one named. No one else can take them.',
     '"add": prepares lots ("lots"), or rewrites one: cut a large task into parts that touch different files, a few ahead of those who take them.',
     '"back": frees a lot its session no longer works on. "done": closes one that ends with no pull request, "text" its result. A merged lot leaves by itself.',
   ].join(' '),
@@ -31,6 +31,7 @@ const LOTS_SPEC = {
     properties: {
       action: { type: 'string', enum: ['list', 'take', 'add', 'back', 'done'] },
       name: { type: 'string', description: 'take, back, done: the lot' },
+      count: { type: 'integer', description: 'take: the lots at work at once, yours included (default 2): more when the machine has room, 1 when the work cannot be shared' },
       text: { type: 'string', description: 'back: why; done: the result' },
       lots: {
         type: 'array',
@@ -210,22 +211,45 @@ async function selfOf($: Held, here: string): Promise<string> {
   return `session ${id.slice(0, 8)} (${here})`
 }
 
-function take(facts: Facts, name: string): Decision {
+// Whether this machine may merge there, told as the work starts: on 2027-01-02 a finished pull request waited nine hours on
+// a setting one machine had and the other lacked. Empty when it may, or when the github plugin cannot say.
+async function mergeNote($: Held, repo: string): Promise<string> {
+  const out = fieldsOf(await $.tool.call({ tool: 'mcp__github__gh', command: 'auto-merge-list', args: {} }).catch(() => undefined))
+  const listed = text(out?.['result'])
+  if (listed === '' || out?.['isError'] === true || listed.toLowerCase().split('\n').some(line => line.trim() === repo.toLowerCase())) return ''
+  return `On this machine a merge in ${repo} is the operator's: its auto-merge-list does not name it. If he put this project in auto-merge, have it set now and not at the merge. Otherwise deliver, and go on with the next lot.`
+}
+
+function take(facts: Facts, name: string, count: number, merge: string): Decision {
   const { all, here, self, repo, list, now } = facts
-  const one = name === '' ? nextLot(all, here) : all.find(other => other.lot.name === name) ?? null
-  if (one === null) {
+  const brief = (ones: readonly Standing[], after: readonly Standing[]): string =>
+    [...ones.map(one => takenText(repo, one, after, list.base)), afterTaking(ones, after, self, merge)].join('\n\n---\n\n')
+  if (name === '') {
+    const held = atWork(all, self)
+    if (held.length >= count) return { result: `You already have ${held.length} at work, ${held.map(one => one.lot.name).join(' and ')}. For another, call take with count ${held.length + 1}.\n\n${brief(held, all)}` }
+    const ones = nextLots(all, here, self, count)
+    if (ones.length > 0) {
+      const names = ones.map(one => one.lot.name)
+      return {
+        change: { message: `chore: ${self} takes ${names.join(', ')}`, write: ones.map(one => ({ ...one.lot, by: self, at: new Date(now).toISOString() })), remove: [] },
+        say: after => brief(after.filter(one => names.includes(one.lot.name)), after),
+      }
+    }
+  }
+  const one = all.find(other => other.lot.name === name)
+  if (one === undefined) {
     const elsewhere = all.filter(other => other.isFree)
     const why = name !== '' ? `${name} is not in the list.` : elsewhere.length > 0 ? `Nothing free names this machine, ${here}: take one by its name if this is the machine it means.` : 'Nothing is free.'
     return { result: `${why}\n\n${listText(repo, all)}`, ...(name !== '' ? { isError: true as const } : {}) }
   }
   if (one.place === 'merged') return { result: `${name} is merged.`, isError: true }
   const lot = one.lot
-  if (lot.by === self) return { result: takenText(repo, one, all, list.base) }
+  if (lot.by === self) return { result: brief([one], all) }
   if (lot.by !== '') return { result: `${lot.name} is held by ${lot.by}.\n\n${listText(repo, all)}`, isError: true }
   const mine: Lot = { ...lot, by: self, at: new Date(now).toISOString() }
   return {
     change: { message: `chore: ${self} takes ${lot.name}`, write: [mine], remove: [] },
-    say: after => takenText(repo, after.find(other => other.lot.name === lot.name) ?? one, after, list.base),
+    say: after => brief(after.filter(other => other.lot.name === lot.name), after),
   }
 }
 
@@ -240,7 +264,12 @@ async function serve($: Held, e: Fields): Promise<Answer> {
   const here = await machineOf($)
   const self = await selfOf($, here)
   const why = text(e['text']).replace(/\s+/g, ' ').trim()
-  if (action === 'take') return writing($, repo, here, self, facts => take(facts, name))
+  if (action === 'take') {
+    const asked = Math.floor(Number(e['count'] ?? AT_ONCE))
+    const count = Number.isFinite(asked) ? Math.min(AT_ONCE_MAX, Math.max(1, asked)) : AT_ONCE
+    const merge = await mergeNote($, repo)
+    return writing($, repo, here, self, facts => take(facts, name, count, merge))
+  }
   if (action === 'add') {
     return writing($, repo, here, self, ({ list, now }) => {
       const given = lotsGiven(e['lots'], list.lots, new Date(now).toISOString(), here)
