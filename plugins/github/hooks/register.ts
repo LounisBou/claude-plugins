@@ -37,7 +37,7 @@ import { auditEvent, journalDir } from '../core/learning.ts'
 import { isCatchable, observe, OBSERVED, REFUSED, type Refused } from './observe.ts'
 import {
   acceptanceOriginRefusal, unpinnedMergeRefusal, passOverFail, passOverFailRefusal, reviewedOnceRefusal, reviewAccepted, NOT_READY, PRUNE_DAYS, PRUNE_EVERY_MS, READY, STDIN_REFUSAL, autoMergeRefusal, bashActs, bashPushes,
-  carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, ciUndraftLine, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
+  carriesReady, ciOnlyMissing, askedCiUndraft, gateUndraft, isDraftCiLabel, ciUndraftLine, durableWaiver, gateHeldAnswer, gateHeldGivenUpLine, gateHeldLine, gateHeldRefusal, gateLeftLine, gateMissingLine, gateMovedLine,
   gateNotReadyLine, gateReadyLine, gateUnwrittenLine, graphqlRefusal, labelMove, lightExcuses, missingItems, notReadyAnswer, onlyAbsentRecords, stackedCi, tail, unverifiedAnswer,
   closedRefusal, notReadyRefusal, opaqueGraphqlRefusal, parseGate, parseHeadRead, producerSlug, carries, headLatest, recordPrs, uncarriedLine, unreadableRecords, unrecorded,
   kindRefusal, recordKindFor, toolAct, unnamedRepoRefusal, unreadablePrRefusal, unverifiedRefusal,
@@ -1488,14 +1488,26 @@ const ownedBy = (gate: Gate, watch?: Watch): boolean => watch !== undefined || g
 // Pull requests (repo#pr@head) taken out of draft for their CI by this instance: a head the operator put back to draft is not taken out again.
 const undraftedForCi = new Set<string>()
 
+// Whether the repository has a label that runs a draft's CI (`run-ci-on-draft`): its sessions ask the run with it, and out of draft every push would
+// start one. The labels are read at most once an hour; unread, this head is left a draft until the next read.
+async function asksCiByLabel($: Mod, repo: string): Promise<boolean> {
+  try {
+    const line: unknown = JSON.parse(await runGh($, 'api-get', { path: '/repos/' + repo + '/labels?per_page=100', paginate: true, 'max-age': 3600 }))
+    const body = isRecord(line) ? line['body'] : undefined
+    return !Array.isArray(body) || body.some((label: unknown) => isRecord(label) && isDraftCiLabel(String(label['name'])))
+  } catch {
+    return true
+  }
+}
+
 // A draft that misses only its CI, which its draft state keeps from running or passing (gateUndraft), leaves draft for it, still not Ready, in every
-// repository: no session has to know the undraft or ask for it. What else it misses is the ready guard's, so a draft missing a record stays one.
+// repository with no label for that run: no session has to know the undraft or ask for it. What else it misses is the ready guard's, so a draft missing a record stays one.
 async function undraftForCi($: Mod, repo: string, pr: number, followed: Followed, watch?: Watch): Promise<Followed> {
   const { gate, missing } = followed
   if (!gate || !missing || !ownedBy(gate, watch) || !(followed.draft ?? gate.draft) || gate.state !== 'open' || !ciOnlyMissing(missing)) return followed
   if (!gateUndraft({ ...gate, labels: followed.labels ?? gate.labels })) return followed
   const key = flapKey(repo, pr) + '@' + gate.head
-  if (undraftedForCi.has(key)) return followed
+  if (undraftedForCi.has(key) || await asksCiByLabel($, repo) || undraftedForCi.has(key)) return followed
   undraftedForCi.add(key)
   // The permission rules stand as for the tool's own CI undraft: a deny, or an explicit rule that is no allow, is no write (nobody is there to ask), said once.
   // A check that cannot be made is no permission.

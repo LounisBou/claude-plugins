@@ -727,6 +727,12 @@ export function gateUndraft(gate: Gate): boolean {
   return failed === 0 ? (ci.running ?? 0) === 0 && (ci.unverified ?? []).length === 0 : ci.draft_failed === true
 }
 
+// A label that asks the CI of a draft, by its name: both words in it, as in `run-ci-on-draft`.
+export function isDraftCiLabel(name: string): boolean {
+  const words = name.toLowerCase().split(/[^a-z]+/)
+  return words.includes('ci') && words.includes('draft')
+}
+
 // Whether what a pull request misses is CI alone (missingItems names each CI item « CI … »): the only thing a draft gains by leaving draft.
 export function ciOnlyMissing(missing: readonly string[]): boolean {
   return missing.length > 0 && missing.every((item) => item.startsWith('CI '))
