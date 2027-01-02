@@ -84,7 +84,9 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
   `.implement.json`, on the default branch: `{"lots": "owner/private"}`. The lots then live there, under
   `lots/<project>/`, and the branches and pull requests are still the project's. `public: true` writes them in the open.
 - **What is under way is never written.** It is read from each lot's branch and pull request, so the list
-  cannot lag behind the work. A merged lot leaves at the next write.
+  cannot lag behind the work. A merged lot leaves at the next write. A pull request closed with words that name
+  another (« Carried by #12 ») gives its lot the state of that one: several lots joined for one run of the checks
+  are followed to the pull request that carries them.
 - **Silent** means 90 minutes with no commit and no change of the pull request. On 60 merged pull requests,
   99 pauses in 100 were under 48 minutes, and the work really stopped had been so for over three hours.
 - **Two lots at once, and the tool launches the agent.** `take` leaves one lot to the session and starts `implement:coder` on

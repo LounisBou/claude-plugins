@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestOn } from 'claude-code/testing'
 import { LOTS_TOOL } from './lots.ts'
-import { ago, forAgents, hasRoom, homeOf, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
+import { carrierIn, ago, forAgents, hasRoom, homeOf, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
 import { fieldsOf, listOf } from '../core/host.ts'
 
 const NOW = Date.parse('2027-01-02T09:00:00Z')
@@ -74,6 +74,7 @@ async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
       answer[`b${index}`] = state.branches[branch] ? { target: { committedDate: state.branches[branch] } } : null
       answer[`p${index}`] = { nodes: state.pulls[branch] ? [state.pulls[branch]] : [] }
     }
+    for (const [, number = ''] of source.matchAll(/c(\d+):issueOrPullRequest/g)) answer[`c${number}`] = Object.values(state.pulls).find(one => fieldsOf(one)?.['number'] === Number(number)) ?? {}
     return ok({ data: { repository: answer } })
   })
   return state
@@ -328,6 +329,36 @@ test('take gives the brief, writes the taker, and the merged lots leave', async 
   expect(out.text).toContain('Read é.')
   expect(Object.keys(forge.files)).toEqual(['lots/a.md', 'lots/next-lots.md'])
   expect(parseLot('a', forge.files['lots/a.md']!)).toEqual(lot('a', { brief: 'Read é.', by: 'Lead (Studio)', at: at(0) }))
+})
+
+test('the closing words name the pull request that carries a closed one, whatever their form, and nothing else does', () => {
+  const said = (body: string, ago = 10): number | undefined => carrierIn('Acme/app', 7, at(10), { body, at: at(ago) })
+  expect(said('Carried by #12, with #9, in one run.')).toBe(12)
+  expect(said('Joined to Acme/app#12, for one run of the checks.')).toBe(12)
+  expect(said('Merged as app#12: the same content in one commit.')).toBe(12)
+  expect(said('#7 is replaced by #12')).toBe(12)
+  for (const none of ['No longer needed.', 'See other/app#12', 'See api#12', '']) expect(said(none)).toBe(undefined)
+  expect(said('Based on #12', 90)).toBe(undefined)
+  expect(carrierIn('Acme/app', 7, at(10), null)).toBe(undefined)
+})
+
+test('a lot closed for a pull request that carries it stands where that one does, through as many as were opened', async ($, on) => {
+  const closed = (number: number, by: string) => ({ number, state: 'CLOSED', closedAt: at(200), updatedAt: at(200), comments: { nodes: [{ body: by, createdAt: at(200) }] } })
+  const forge = await world(on, {
+    files: put(lot('a', { by: 'Mac 2 (Studio)', at: at(400), added: at(900) }), lot('b', { by: 'Mac 2 (Studio)', at: at(400), added: at(900) }), lot('after-a', { after: ['a'] })),
+    pulls: {
+      'feat/a': closed(3, 'Carried by #5, with the other lots.'), 'feat/b': closed(4, 'Left aside, see #404.'), 'feat/two': closed(5, 'Replaced by #6.'),
+      'feat/two-again': { number: 6, state: 'OPEN', isDraft: false, mergeStateStatus: 'BLOCKED', headRefName: 'feat/two-again', updatedAt: at(2) },
+    },
+  })
+  const list = (await lots($, { action: 'list' })).text
+  expect(list).toContain('- a: Lot a | app#6 | its checks are not all green yet | Mac 2 (Studio) | last sign 2 min ago')
+  expect(list).toContain('- b: Lot b | Mac 2 (Studio) | SILENT for')
+  expect((await lots($, { action: 'take', name: 'after-a' })).text).toContain('Branch: feat/after-a, from feat/two-again.')
+  forge.pulls['feat/two-again'] = { number: 6, state: 'MERGED', closedAt: at(1), updatedAt: at(1) }
+  await lots($, { action: 'back', name: 'after-a', text: 'later' })
+  expect(Object.keys(forge.files)).not.toContain('lots/a.md')
+  expect(Object.keys(forge.files)).toContain('lots/b.md')
 })
 
 test('a lot another session took in between is not taken twice: the next one is', async ($, on) => {

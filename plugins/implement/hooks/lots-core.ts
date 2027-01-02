@@ -54,6 +54,8 @@ export type Pull = {
   merge: string       // mergeStateStatus
   isConflicting: boolean
   at: string
+  branch?: string     // its branch, when it is not the lot's own: the pull request that carries it
+  carriedBy?: number  // closed unmerged, the pull request its closing words name
 }
 
 // What the forge says of a lot: its branch's last commit, its newest pull request.
@@ -154,6 +156,24 @@ function waitsOnItself(lot: Lot, all: readonly Lot[]): boolean {
     next.push(...all.find(other => other.name === name)?.after ?? [])
   }
   return false
+}
+
+// How close to the closing a comment says why: the two are one gesture, a second apart.
+const CLOSING_MS = 5 * 60_000
+
+/**
+ * The pull request that carries a closed one: the first its closing comment names, as « Carried by #12 » or « Replaced by
+ * owner/name#12 ». Lots joined for one run of the checks are closed so, and on 2027-01-02 four of them, finished, were said
+ * silent for three hours, those that waited on them held for good.
+ */
+export function carrierIn(repo: string, number: number, closedAt: string, comment: { body: string; at: string } | null): number | undefined {
+  if (comment === null || !(Math.abs(Date.parse(comment.at) - Date.parse(closedAt)) <= CLOSING_MS)) return undefined
+  const [owner, name] = repo.toLowerCase().split('/')
+  for (const [, theirs, other, digits] of comment.body.matchAll(/(?:(?:([\w.-]+)\/)?([\w.-]+))?#(\d+)\b/g)) {
+    if ((theirs !== undefined && theirs.toLowerCase() !== owner) || (other !== undefined && other.toLowerCase() !== name)) continue
+    if (Number(digits) !== number) return Number(digits)
+  }
+  return undefined
 }
 
 // A failing line of a run since replaced leaves the rollup red on a pull request the forge calls
@@ -315,13 +335,14 @@ export function takenText(repo: string, one: Standing, all: readonly Standing[],
   const pull = seen.pull?.state === 'OPEN' ? seen.pull : null
   const before = all.filter(other => lot.after.includes(other.lot.name) && other.place !== 'merged')
   const near = sharing(lot, all)
+  const branchOf = (other: Standing): string => (other.seen.pull?.state === 'OPEN' ? other.seen.pull.branch : undefined) ?? other.lot.branch
   const isStarted = (other: Standing): boolean => other.seen.branchAt !== null || other.seen.pull?.state === 'OPEN'
   if (lot.name === NEXT_LOTS) return `${lot.name} is yours: ${lot.title}.\nFinished when: ${lot.done}\n\n${lot.brief}`
   const lines = [
     `${lot.name} is yours: ${lot.title}`,
-    pull ? `${pullName(repo, pull)} is open on ${lot.branch}: finish it.`
+    pull ? `${pullName(repo, pull)} is open on ${branchOf(one)}${pull.branch ? ', with other lots' : ''}: finish it.`
       : seen.branchAt ? `${lot.branch} already holds work: go on from it.`
-        : `Branch: ${lot.branch}, from ${before.filter(isStarted).map(other => other.lot.branch)[0] ?? base}.`,
+        : `Branch: ${lot.branch}, from ${before.filter(isStarted).map(branchOf)[0] ?? base}.`,
     before.length > 0 ? `Not merged yet: ${before.map(other => isStarted(other) ? other.lot.name : `${other.lot.name}, not started`).join('; ')}.` : null,
     lot.files.length > 0 ? `Files: ${lot.files.join(', ')}` : null,
     near.length > 0 ? `Files shared with ${near.map(other => `${other.lot.name} (${other.lot.by || 'nobody'})`).join(', ')}: agree with that session, the second to merge takes the base in.` : null,
