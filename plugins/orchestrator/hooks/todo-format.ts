@@ -65,6 +65,8 @@ export interface TodoWait {
   readonly deadline: string
   /** A trial or a gesture asked of the operator, since this instant: the « Décisions » tab lists it (for-you-pane.ts). */
   readonly him?: string
+  /** The instant that trial is shown to him from, his own hour or the session's; absent, at once. */
+  readonly shown?: string
 }
 
 /** The two dates of a wait the module surfaces an item at. */
@@ -154,10 +156,12 @@ export const TODO_OWNER_FIELDS = ['row', 'agent', ...WAIT_FIELDS] as const
 /**
  * What an item waits on, read from a call's flat fields `waits_on`, `why`, `until` and `deadline`, the
  * two dates ISO instants, the deadline not before the end of the wait: none when no field is given.
- * `him: true` beside them stamps the wait as asked of the operator at `now`.
+ * `him: true` beside them stamps the wait as asked of the operator at `now`, and `show_at` says the instant he is shown it from.
  */
 export function parseWait(e: Record<string, unknown>, now: Date = new Date()): { waits?: TodoWait } | { error: string } {
   if (e['him'] !== undefined && typeof e['him'] !== 'boolean') return { error: 'him is true or false.' }
+  const shown = e['show_at'] === undefined ? undefined : instant(e['show_at'])
+  if (shown !== undefined && (e['him'] !== true || !Number.isFinite(shown))) return { error: 'show_at is the ISO instant a wait marked him: true is shown to him from.' }
   if (WAIT_FIELDS.every(field => e[field] === undefined)) {
     return e['him'] === true ? { error: 'him marks a wait: give waits_on, why, until and deadline with it.' } : {}
   }
@@ -167,7 +171,7 @@ export function parseWait(e: Record<string, unknown>, now: Date = new Date()): {
   const deadline = instant(e['deadline'])
   if (!Number.isFinite(until) || !Number.isFinite(deadline)) return { error: 'until and deadline are ISO instants, 2026-11-20T09:00:00Z.' }
   if (deadline < until) return { error: 'the deadline falls before the wait ends: deadline is the later date.' }
-  return { waits: { on: String(e['waits_on']).trim(), why: String(e['why']).trim(), until: stampOf(until), deadline: stampOf(deadline), ...(e['him'] === true ? { him: stamp(now) } : {}) } }
+  return { waits: { on: String(e['waits_on']).trim(), why: String(e['why']).trim(), until: stampOf(until), deadline: stampOf(deadline), ...(e['him'] === true ? { him: stamp(now) } : {}), ...(shown === undefined ? {} : { shown: stampOf(shown) }) } }
 }
 
 /**
@@ -304,6 +308,33 @@ export function waitTodo(text: string, id: number, waits: TodoWait, fast = false
     // Marked again, a trial keeps the instant it was first asked of him.
     const since = item.waits?.him
     return { ...rest, waits: waits.him && since ? { ...waits, him: since } : waits, ...(fast ? { fast: true as const } : {}) }
+  })
+}
+
+/** Whether the item waits on the operator and is to be shown to him at `now`: marked, not put off, its hour come. */
+export const isForHim = (item: TodoItem, now: number): boolean =>
+  item.waits?.him !== undefined && item.deferred === undefined && !(item.waits.shown !== undefined && Date.parse(item.waits.shown) > now)
+
+/** The list with the item's trial put off by him until `at`, the wait's own dates moved after it when they fall before; or why it cannot be. */
+export function postponeTodo(text: string, id: number, at: Date): { text: string; item: TodoItem } | { error: string } {
+  return change(text, id, item => {
+    if (item.state === 'closed' || item.waits?.him === undefined) return { error: `to-do ${id} no longer waits on him` }
+    const { surfaced: _surfaced, ...rest } = item
+    const after = (date: string): string => (Date.parse(date) < at.getTime() ? stamp(at) : date)
+    return { ...rest, waits: { ...item.waits, shown: stamp(at), until: after(item.waits.until), deadline: after(item.waits.deadline) } }
+  })
+}
+
+/**
+ * The list with the item's trial answered by him: it waits on him no more, and is due at once, so its holder is told of it
+ * by the module's beat when the message about it is lost.
+ */
+export function answerTodo(text: string, id: number, answer: string, now: Date): { text: string; item: TodoItem } | { error: string } {
+  return change(text, id, item => {
+    if (item.state === 'closed' || item.waits?.him === undefined) return { error: `to-do ${id} no longer waits on him` }
+    const { surfaced: _surfaced, ...rest } = item
+    const due = stamp(now)
+    return { ...rest, waits: { on: `his answer, given in « Décisions »: ${answer}`, why: item.waits.on, until: due, deadline: Date.parse(item.waits.deadline) < now.getTime() ? due : item.waits.deadline } }
   })
 }
 

@@ -129,8 +129,8 @@ export function deckOf(input: DeckInput): Deck {
     },
     ...(input.waiting === undefined ? {} : {
       // A build's state is the pane's alone: its rows to rule on reach him as the session's question.
-      for_you: input.waiting.flatMap(one => (one.kind === 'build' ? [] : [{
-        kind: one.kind, what: one.what, detail: one.detail ?? null, blocks: one.blocks, since: one.since,
+      for_you: input.waiting.flatMap(one => (one.kind === 'build' || one.answered ? [] : [{
+        kind: one.kind, what: one.what, detail: one.detail ?? one.asks ?? null, blocks: one.blocks, since: one.since,
         tab: one.tab, machine: one.machine, url: one.link?.href ?? null, answerable: one.answerable === true,
       }])),
     }),

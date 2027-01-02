@@ -1,13 +1,13 @@
 // hooks/for-you-pane.ts
 // The « Décisions » and « Questions » tabs of /supervision, and what its bar counts in each: what waits on the operator alone,
 // one card an item, with since when and the tab to act in, its lines cut to one row each and unfolded whole by its
-// button when one is cut; his questions are cards of « Questions »
+// button when one is cut (« Décisions » is unfolded from the start); his questions are cards of « Questions »
 // (a coordinator's draws them with their controls, supervision.ts), the rest of « Décisions ».
 // Read from what the module already keeps:
 // the sessions' rows (a permission dialog, a question asked in one or written in prose, the pull requests waiting on
 // his merge), the round's questions asked with `ask`, and the to-dos whose wait is marked `him`.
-// The merges and to-dos of other machines do not travel here: a line names those machines. Nothing is
-// answered or written from here. Drawn in a window the module keeps itself (window.ts), from its top.
+// The merges and to-dos of other machines do not travel here: a line names those machines. A card of « Décisions » says
+// what it asks of him and is settled there by its buttons (decisions.ts), but for a dialog, answered in its tab alone. Drawn in a window the module keeps itself (window.ts), from its top.
 import { askedInDialog, DIALOG_BLOCKS, readOpenSessions, storeOf, TRACK_COLUMNS, wrapWords, type OpenSessions } from './supervision.ts'
 import { fitsWindow, keptPresses, ownWindow, type Piece } from './window.ts'
 import { askedGroups, readAsked, type Asked } from './question.ts'
@@ -18,11 +18,12 @@ import { prFilePath } from '../core/pr-file.ts'
 import { when } from './op-question-pane.ts'
 import { isAbsent, textOf } from './op-question.ts'
 import { MACHINES_FILE, parseMachines } from './remote-view.ts'
-import { openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
+import { isForHim, openTodos, todoItems, TODO_CONTRACT } from './todo-format.ts'
 import { dataDir, logLine, stateDir, storeIo } from './module-io.ts'
 import { prKey, WAITS_HEAD } from '../core/pr-ledger.ts'
 import { ROUND_DIR } from '../core/orchestration.ts'
 import { ownPane, type TabId } from './tabs.ts'
+import { answeredFor, asksOf, choicesOf, decide, laterTimes, parisHour, readDecisions, type Card, type Choice, type Decision } from './decisions.ts'
 import { messageOf, type Events, type Host } from './host.ts'
 
 type Held = Host<'plugin' | 'env' | 'fs' | 'process' | 'session' | 'ui' | 'clock' | 'prompt'>
@@ -35,6 +36,10 @@ const REDRAW_MS = 20 * 1000
 const CARD_COLUMNS = 4
 // The cells a card's fold button takes before its title, the space after it included.
 const FOLD_COLUMNS = 4
+// How long a first press on a button that takes two waits for the second.
+const CONFIRM_MS = 10 * 1000
+// A button's cells beside its label, the gap after it included.
+const BUTTON_COLUMNS = 6
 
 // The kinds, in the order drawn: a dialog stops its session now.
 const KINDS = [
@@ -72,14 +77,21 @@ export type Waiting = {
   machine: string | null
   /** Asked with `ask`: a coordinator's tab answers it. */
   answerable?: true
+  /** What he is asked to do, in one sentence. */
+  asks?: string
+  /** The to-do a trial is the wait of. */
+  todo?: { holder: string; id: number }
+  /** His answer from this tab, left to its session for a while: shown and not counted. */
+  answered?: Decision
 }
 export type ForYou = { entries: readonly Waiting[]; machines: readonly string[]; unread: readonly string[] }
 
 // `generation` ends the clock of before: a shot still pending runs nothing.
 // `read` is the last reading of a tab's cards, kept for the draws of a move until the clock sees the store change.
-// `unfolded`: the cards he unfolded to read whole, by their id, until the pane closes.
-type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; read: ForYou | null; unfolded: Set<string> }
-const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, read: null, unfolded: new Set() }
+// `turned`: the cards he folded or unfolded, by their id, until the pane closes; `asked`: a first press waiting for its second;
+// `putting`: the card whose hours are shown; `settling`: the cards being settled, and `failed` why one was not.
+type Memory = { counts: Partial<Record<TabId, number>> | null; watching: boolean; generation: number; seen: string; sinceDraw: number; read: ForYou | null; turned: Set<string>; asked: { key: string; choice: string; at: number } | null; putting: string | null; settling: Set<string>; failed: Map<string, string> }
+const memory: Memory = { counts: null, watching: false, generation: 0, seen: '', sinceDraw: 0, read: null, turned: new Set(), asked: null, putting: null, settling: new Set(), failed: new Map() }
 // One for the two tabs: only one is shown, and a tab shown again starts at its top.
 export const cardsWindow = ownWindow('cards', 'top')
 
@@ -89,7 +101,7 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
  * Everything that waits on him now, the oldest first, with the other machines and the sources not read. `known`: what the
  * caller has just read of the store and of the round, never read twice.
  */
-export async function readWaiting($: Held, known?: { open: OpenSessions; asked: readonly Asked[] }): Promise<ForYou> {
+export async function readWaiting($: Held, known?: { open: OpenSessions; asked: readonly Asked[] }, now: number = Date.now()): Promise<ForYou> {
   const entries: Waiting[] = []
   const unread: string[] = []
   const machines = new Map<string, string>()
@@ -168,9 +180,18 @@ export async function readWaiting($: Held, known?: { open: OpenSessions; asked: 
     }
     const tab = file.name.slice(0, -TODO_CONTRACT.suffix.length)
     for (const item of openTodos(todoItems(text))) {
-      if (item.waits?.him === undefined || item.deferred) continue
-      entries.push({ kind: 'trial', what: item.waits.on, blocks: item.waits.why, since: item.waits.him, tab, machine: null })
+      if (item.waits?.him === undefined || !isForHim(item, now)) continue
+      const since = item.waits.shown ?? item.waits.him
+      entries.push({ kind: 'trial', what: item.label, asks: item.waits.on, blocks: item.waits.why, since, tab, machine: null, todo: { holder: tab, id: item.id } })
     }
+  }
+  const decided = entries.some(entry => entry.kind !== 'question') ? await readDecisions($) : []
+  for (const entry of entries) {
+    if (entry.kind === 'question' || entry.shown) continue
+    const asks = entry.asks ?? asksOf(entry.kind, entry.tab)
+    if (asks !== null) entry.asks = asks
+    const answered = answeredFor(decided, entry, now)
+    if (answered) Object.assign(entry, { answered, shown: true })
   }
   // The machines this one is told of, a session running there or not.
   const named = parseMachines(String(await storeIo($).read(`${await stateDir($)}/${MACHINES_FILE}`).catch(() => undefined) ?? '{"version":1,"machines":{}}'))
@@ -184,6 +205,41 @@ function age(since: string, now: number): string {
   if (minutes < 60) return `${minutes} min`
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`
   return `${Math.floor(minutes / (24 * 60))} j`
+}
+
+const awaitsSecond = (key: string, choice: string, now: number): boolean => memory.asked?.key === key && memory.asked.choice === choice && now - memory.asked.at < CONFIRM_MS
+
+// A card settled by his press, once at a time, its failure said under it; the store is read again for the next draw.
+async function settle($: Held, entry: Waiting, key: string, choice: Choice, until?: number): Promise<void> {
+  if (memory.settling.has(key)) return
+  memory.settling.add(key)
+  memory.asked = null
+  memory.putting = null
+  memory.failed.delete(key)
+  try {
+    const card: Card = { kind: entry.kind, what: entry.what, tab: entry.tab, ...(entry.todo ? { todo: entry.todo } : {}) }
+    const why = await decide($, card, choice, Number(await $.clock.now()), until)
+    if (why !== null) throw new Error(why)
+  } catch (err) {
+    memory.failed.set(key, messageOf(err))
+    await logLine($, 'supervision', `decisions: ${key} not settled: ${messageOf(err)}`)
+  } finally {
+    memory.settling.delete(key)
+    memory.read = null
+    $.ui.invalidate('ui.render')
+  }
+}
+
+// A button pressed: « Plus tard » shows its hours, one that takes two presses asks for the second, any other settles the card.
+// `confirms` is what the button pressed read: two presses on the same drawing are one.
+async function press($: Held, entry: Waiting, key: string, choice: Choice, confirms: boolean): Promise<void> {
+  const now = Number(await $.clock.now())
+  if (choice.id === 'later') memory.putting = memory.putting === `later:${key}` ? null : `later:${key}`
+  else if (choice.twice && !(confirms && awaitsSecond(key, choice.id, now))) {
+    memory.asked = { key, choice: choice.id, at: now }
+    $.clock.after(CONFIRM_MS, () => $.ui.invalidate('ui.render'))
+  } else return settle($, entry, key, choice)
+  $.ui.invalidate('ui.render')
 }
 
 function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: number): unknown {
@@ -207,17 +263,17 @@ function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: numb
     pieces.push({ id, form: `${rows}${isOpen ? ' open' : ''}`, rows, isOpen, node, ...(stop ? { stop } : {}) })
   }
   const said = (id: string, line: string, style: object = {}) => piece(own(id), count(line), text(line, style))
-  const card = (entry: Waiting, color: string, isLast: boolean) => {
+  const card = (entry: Waiting, color: string, isLast: boolean): string => {
     const key = own(`${entry.kind}|${entry.tab}|${entry.machine}|${entry.since}|${entry.what.slice(0, 80)}`)
     const inner = width - CARD_COLUMNS
     const since = entry.since && Number.isFinite(Date.parse(entry.since)) ? `depuis ${when(entry.since, now)} (${age(entry.since, now)})` : 'depuis ?'
-    const blocks = entry.blocks ? `bloque : ${oneLine(entry.blocks)}` : null
-    const detail = entry.detail ? oneLine(entry.detail) : null
+    const blocks = entry.blocks ? `${entry.kind === 'trial' ? 'Pourquoi' : 'bloque'} : ${oneLine(entry.blocks)}` : null
+    const detail = entry.detail ? oneLine(entry.detail) : entry.asks ? `À faire : ${oneLine(entry.asks)}` : null
     // A card one of whose lines is cut has a button that unfolds it: every line then wraps, whole.
     const isCut = count(oneLine(entry.what), inner) > 1 || (detail !== null && count(detail, inner) > 1) || (blocks !== null && count(blocks, inner) > 1)
-    const isOpen = isCut && memory.unfolded.has(key)
+    const isOpen = isCut && memory.turned.has(key) !== (id === FOR_YOU_PANE)
     const turn = () => {
-      if (!memory.unfolded.delete(key)) memory.unfolded.add(key)
+      if (!memory.turned.delete(key)) memory.turned.add(key)
       $.ui.invalidate('ui.render')
     }
     const fold = isCut ? el.Button({ key: `card:${key}`, label: isOpen ? '▾' : '▸', variant: 'primary', onPress: turn }) : null
@@ -238,19 +294,58 @@ function draw($: Held, e: Events['ui.render'], id: Tab, found: ForYou, now: numb
       paddingX: 1,
       children: [
         title,
-        ...(detail !== null ? [line(detail)] : []),
+        ...(detail !== null ? [line(detail, entry.asks ? { color: 'warning' } : {})] : []),
         ...(blocks !== null ? [line(blocks)] : []),
         text(from, { dimColor: true }),
       ],
     })
     // The button is on the title's first row, under the border.
     piece(key, rows, isLast ? el.Box({ flexDirection: 'column', marginBottom: 1, children: [node] }) : node, isOpen, fold === null ? undefined : { keys: [`card:${key}`], fromEnd: rows - 1, node: fold })
+    return key
+  }
+  // The buttons under a card, as many a row as the width holds, a piece each row so that the ring is followed to it; then why a press failed.
+  const settles = (entry: Waiting, card: string): void => {
+    const row = (name: string, buttons: { key: string; label: string; strong?: boolean; run: () => void; lost?: () => void }[]): void => {
+      const lines: (typeof buttons)[] = [[]]
+      let used = 0
+      for (const one of buttons) {
+        const wide = one.label.length + BUTTON_COLUMNS
+        if (used > 0 && width > 0 && used + wide > width) { lines.push([]); used = 0 }
+        lines.at(-1)!.push(one)
+        used += wide
+      }
+      lines.forEach((line, n) => {
+        const node = el.Box({ flexDirection: 'row', gap: 2, paddingLeft: 2, children: line.map(one => el.Button({ key: one.key, label: one.label, ...(one.strong ? { variant: 'primary' } : {}), onPress: one.run, ...(one.lost ? { onLost: one.lost } : {}) })) })
+        pieces.push({ id: `${card}|${name}:${n}`, form: '1', rows: 1, isOpen: false, node, stop: { keys: line.map(one => one.key), fromEnd: 1, node } })
+      })
+    }
+    if (entry.answered) return said(`${card}|answered`, `  Répondu à ${parisHour(Date.parse(entry.answered.at))} : « ${entry.answered.answer} ». « ${entry.tab} » s’en occupe.`, { color: 'success' })
+    const choices = entry.machine === null && !entry.shown ? choicesOf(entry.kind) : []
+    if (choices.length > 0) {
+      row('choices', choices.map(choice => {
+        const key = `${choice.id}:${card}`
+        const confirms = awaitsSecond(card, choice.id, now)
+        return {
+          key, strong: confirms || memory.putting === key, label: confirms ? `Confirmer : ${choice.label.toLowerCase()}` : choice.label,
+          run: () => press($, entry, card, choice, confirms), lost: () => press($, entry, card, choice, false),
+        }
+      }))
+      if (memory.putting === `later:${card}`) row('hours', laterTimes(now).map(one => ({ key: `${one.id}:${card}`, label: one.label, run: () => settle($, entry, card, { id: 'later', label: 'Plus tard' }, one.at) })))
+    }
+    const failed = memory.failed.get(card)
+    if (failed !== undefined) said(`${card}|failed`, `  Pas enregistré : ${failed}`, { color: 'error' })
   }
   for (const { kind, head, color } of KINDS) {
     const own = found.entries.filter(entry => entry.kind === kind && tab.lists(entry))
     if (own.length === 0) continue
     said(`head:${kind}`, `${head} (${own.length})`, { bold: true, color })
-    own.forEach((entry, n) => card(entry, color, n === own.length - 1))
+    own.forEach((entry, n) => {
+      const buttons = id === FOR_YOU_PANE
+      const key = card(entry, color, n === own.length - 1 && !buttons)
+      if (!buttons) return
+      settles(entry, key)
+      piece(`${key}|gap`, 1, text(' '))
+    })
   }
   // With a source not read, an empty list says nothing about what waits.
   if (pieces.length === 0 && found.unread.length === 0) said('empty', tab.empty)
@@ -278,7 +373,9 @@ async function storeMoved($: Host<'env' | 'fs'>): Promise<string> {
 export function stopCounts(): void {
   memory.counts = null
   memory.read = null
-  memory.unfolded.clear()
+  for (const kept of [memory.turned, memory.settling, memory.failed]) kept.clear()
+  memory.asked = null
+  memory.putting = null
   memory.generation += 1
   memory.watching = false
 }
@@ -326,7 +423,7 @@ export async function waitingCounts($: Held): Promise<Partial<Record<TabId, numb
  * the one drawn from that reading: another tab shown, or the pane opened again, reads.
  */
 export async function drawCards($: Held, e: Events['ui.render'], id: Tab, now: number, isMove = false): Promise<unknown> {
-  const found = isMove && memory.read && cardsWindow.isOn() ? memory.read : memory.read = await readWaiting($)
+  const found = isMove && memory.read && cardsWindow.isOn() ? memory.read : memory.read = await readWaiting($, undefined, now)
   countIn(found.entries)
   return draw($, e, id, found, now)
 }
