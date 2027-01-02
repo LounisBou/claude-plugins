@@ -4,7 +4,7 @@
 // was decided on and the forge refuses it when another came first, which is what keeps two
 // sessions off one lot. The decisions are lots-core.ts's.
 import {
-  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, nextLots, parseLot, standings, takenText,
+  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, homeOf, LIST_BRANCH, LIST_DIR, listText, lotText, lotsGiven, nextLots, parseLot, standings, takenText,
   type Lot, type Pull, type Seen, type Standing,
 } from './lots-core.ts'
 import { CHILD_CWD, fieldsOf, listOf, reasonOf, type Host, type On } from '../core/host.ts'
@@ -51,6 +51,7 @@ const LOTS_SPEC = {
         },
       },
       repo: { type: 'string', description: 'owner/name, overriding origin' },
+      public: { type: 'boolean', description: 'add, where the list is in a public repository: nothing in these lots is private' },
     },
     required: ['action'],
   },
@@ -82,18 +83,26 @@ async function query($: Held, source: string, variables: Fields): Promise<Fields
   return fieldsOf(data['repository']) ?? {}
 }
 
-type List = { head: string | null; base: string; lots: Lot[] }
+// `home` holds the list, in `dir`: the project's own repository, or the one its `.implement.json` names.
+type List = { home: string; dir: string; head: string | null; base: string; lots: Lot[]; isPublic: boolean }
+
+const listPart = (dir: string): string => `ref(qualifiedName:"refs/heads/${LIST_BRANCH}"){target{oid}} object(expression:${JSON.stringify(`${LIST_BRANCH}:${dir}`)}){...on Tree{entries{name object{...on Blob{text}}}}}`
 
 async function readList($: Held, repo: string): Promise<List> {
   const [owner, name] = repo.split('/')
-  const found = await query($, `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name} ref(qualifiedName:"refs/heads/${LIST_BRANCH}"){target{oid}} object(expression:"${LIST_BRANCH}:${LIST_DIR}"){...on Tree{entries{name object{...on Blob{text}}}}}}}`, { owner, name })
+  const project = await query($, `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){visibility defaultBranchRef{name} settings:object(expression:"HEAD:.implement.json"){...on Blob{text}} ${listPart(LIST_DIR)}}}`, { owner, name })
+  const named = homeOf(text(fieldsOf(project['settings'])?.['text']))
+  const isApart = named !== '' && named.toLowerCase() !== repo.toLowerCase()
+  const dir = isApart ? `${LIST_DIR}/${name}` : LIST_DIR
+  const [homeOwner, homeName] = named.split('/')
+  const found = isApart ? await query($, `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){visibility ${listPart(dir)}}}`, { owner: homeOwner, name: homeName }) : project
   const head = text(fieldsOf(fieldsOf(found['ref'])?.['target'])?.['oid']) || null
   const lots = listOf(fieldsOf(found['object'])?.['entries']).flatMap(entry => {
     const file = fieldsOf(entry)
     const path = text(file?.['name'])
     return path.endsWith('.md') ? [parseLot(path.slice(0, -3), text(fieldsOf(file?.['object'])?.['text']))] : []
   })
-  return { head, lots, base: text(fieldsOf(found['defaultBranchRef'])?.['name']) || 'the default branch' }
+  return { home: isApart ? named : repo, dir, head, lots, base: text(fieldsOf(project['defaultBranchRef'])?.['name']) || 'the default branch', isPublic: found['visibility'] === 'PUBLIC' }
 }
 
 const STATES = ['OPEN', 'MERGED', 'CLOSED'] as const
@@ -126,7 +135,7 @@ async function readSeen($: Held, repo: string, lots: readonly Lot[]): Promise<Re
 
 // The list's first commit has no parent: nothing of the project is in it. Another session may have made it first.
 async function openList($: Held, repo: string): Promise<void> {
-  const readme = `The lots ready to take in this repository, one file each in \`${LIST_DIR}/\`, written by \`mcp__implement__lots\`. What is under way is read from the branches and pull requests, never written here.\n`
+  const readme = `The lots ready to take, one file each under \`${LIST_DIR}/\`, written by \`mcp__implement__lots\`. What is under way is read from the branches and pull requests, never written here.\n`
   const tree = await forge($, `repos/${repo}/git/trees`, { tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: readme }] })
   if (tree.error !== '') throw new Error(tree.error)
   const commit = await forge($, `repos/${repo}/git/commits`, { message: 'docs: open the list of lots', tree: tree.data['sha'], parents: [] })
@@ -138,14 +147,14 @@ async function openList($: Held, repo: string): Promise<void> {
 type Change = { message: string; write: readonly Lot[]; remove: readonly string[] }
 
 // Whether the change landed on the list it was decided on. False when another came first.
-async function commit($: Held, repo: string, head: string, change: Change): Promise<boolean> {
+async function commit($: Held, repo: string, { home, dir, head }: List, change: Change): Promise<boolean> {
   const { error } = await forge($, 'graphql', {
     query: 'mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}',
     variables: { input: {
-      branch: { repositoryNameWithOwner: repo, branchName: LIST_BRANCH }, expectedHeadOid: head, message: { headline: change.message.slice(0, 200) },
+      branch: { repositoryNameWithOwner: home, branchName: LIST_BRANCH }, expectedHeadOid: head, message: { headline: change.message.slice(0, 200) },
       fileChanges: {
-        additions: change.write.map(lot => ({ path: `${LIST_DIR}/${lot.name}.md`, contents: base64(lotText(lot)) })),
-        deletions: change.remove.map(name => ({ path: `${LIST_DIR}/${name}.md` })),
+        additions: change.write.map(lot => ({ path: `${dir}/${lot.name}.md`, contents: base64(lotText(lot)) })),
+        deletions: change.remove.map(name => ({ path: `${dir}/${name}.md` })),
       },
     } },
   })
@@ -172,12 +181,12 @@ async function writing($: Held, repo: string, here: string, self: string, decide
     const decision = decide({ repo, list, all, now, here, self })
     if ('result' in decision) return decision
     if (list.head === null) {
-      await openList($, repo)
+      await openList($, list.home)
       continue
     }
     const merged = all.filter(one => one.place === 'merged').map(one => one.lot.name)
     const gone = [...new Set([...decision.change.remove, ...merged])].filter(name => !decision.change.write.some(lot => lot.name === name) && list.lots.some(lot => lot.name === name))
-    if (!await commit($, repo, list.head, { ...decision.change, remove: gone })) continue
+    if (!await commit($, repo, list, { ...decision.change, remove: gone })) continue
     const written = [...list.lots.filter(lot => !gone.includes(lot.name) && !decision.change.write.some(one => one.name === lot.name)), ...decision.change.write]
     return { result: decision.say(standings(written, seen, now)) }
   }
@@ -272,6 +281,7 @@ async function serve($: Held, e: Fields): Promise<Answer> {
   }
   if (action === 'add') {
     return writing($, repo, here, self, ({ list, now }) => {
+      if (list.isPublic && e['public'] !== true) return { result: `${list.home} is public: everyone would read these lots. Name a private repository that holds them in ${repo}'s .implement.json, "lots": "owner/name", on its default branch; or pass public true when nothing in them is private.`, isError: true }
       const given = lotsGiven(e['lots'], list.lots, new Date(now).toISOString(), here)
       if ('error' in given) return { result: given.error, isError: true }
       return { change: { message: `docs: add ${given.lots.map(lot => lot.name).join(', ')}`, write: given.lots, remove: [] }, say: after => listText(repo, after) }

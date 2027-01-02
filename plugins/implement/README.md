@@ -80,6 +80,9 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
   branch shares no history with the code: no checkout, pull request or CI goes through it, and it is made
   at the first `add`. Each write names the commit it was decided on, and GitHub refuses it when another
   came first; the tool then reads again and takes the next lot.
+- **Never public by surprise.** In a public repository `add` is refused until the project names a private one in its
+  `.implement.json`, on the default branch: `{"lots": "owner/private"}`. The lots then live there, under
+  `lots/<project>/`, and the branches and pull requests are still the project's. `public: true` writes them in the open.
 - **What is under way is never written.** It is read from each lot's branch and pull request, so the list
   cannot lag behind the work. A merged lot leaves at the next write.
 - **Silent** means 90 minutes with no commit and no change of the pull request. On 60 merged pull requests,
@@ -168,7 +171,7 @@ not see an ignored directory of the main checkout.
 
 ## .implement.json
 
-Optional, at the repository root, one key:
+Optional, at the repository root, two keys: `lots`, above, and `artifacts`:
 
 ```json
 {"artifacts": "local"}

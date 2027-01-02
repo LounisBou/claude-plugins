@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestOn } from 'claude-code/testing'
 import { LOTS_TOOL } from './lots.ts'
-import { ago, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
+import { ago, homeOf, lotText, lotsGiven, nextLot, nextLots, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
 import { fieldsOf, listOf } from '../core/host.ts'
 
 const NOW = Date.parse('2027-01-02T09:00:00Z')
@@ -14,10 +14,10 @@ const pull = (more: Partial<Pull> = {}): Pull => ({ number: 7, state: 'OPEN', is
 const placeOf = (one: Lot, seen: Seen, others: readonly Lot[] = []) => standings([one, ...others], { [one.name]: seen }, NOW).find(other => other.lot.name === one.name)!
 
 // The forge in memory: the list's branch, and what it says of each lot's branch and pull request.
-type Forge = { head: number | null; files: Record<string, string>; pulls: Record<string, unknown>; branches: Record<string, string>; intrude?: () => void; messages: string[]; refusal?: string; pass: () => Promise<unknown> }
+type Forge = { head: number | null; files: Record<string, string>; pulls: Record<string, unknown>; branches: Record<string, string>; intrude?: () => void; messages: string[]; refusal?: string; visibility: string; settings: string | null; written: string[]; pass: () => Promise<unknown> }
 
 async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
-  const state: Forge = { head: 1, files: {}, pulls: {}, branches: {}, messages: [], pass: async () => undefined, ...forge }
+  const state: Forge = { head: 1, files: {}, pulls: {}, branches: {}, messages: [], visibility: 'PRIVATE', settings: null, written: [], pass: async () => undefined, ...forge }
   const clock = mock.clock(on, { now: NOW })
   const ok = (body: unknown, exitCode = 0) => ({ value: { exitCode, stdout: typeof body === 'string' ? body : JSON.stringify(body), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
   state.pass = () => clock.advance(3_000)
@@ -43,6 +43,7 @@ async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
       const input = fieldsOf(fieldsOf(body['variables'])?.['input'])
       if (input?.['expectedHeadOid'] !== `oid-${state.head}`) return ok({ errors: [{ message: `is at oid-${state.head} but expected another` }] }, 1)
       const change = fieldsOf(input?.['fileChanges'])
+      state.written.push(String(fieldsOf(input?.['branch'])?.['repositoryNameWithOwner']))
       for (const file of listOf(change?.['deletions'])) delete state.files[String(fieldsOf(file)?.['path'])]
       for (const file of listOf(change?.['additions'])) {
         const bytes = atob(String(fieldsOf(file)?.['contents']))
@@ -52,9 +53,11 @@ async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
       state.messages.push(String(fieldsOf(input?.['message'])?.['headline']))
       return ok({ data: { createCommitOnBranch: { commit: { oid: 'x' } } } })
     }
-    if (source.includes('defaultBranchRef')) {
-      const entries = Object.entries(state.files).map(([file, text]) => ({ name: file.replace('lots/', ''), object: { text } }))
-      return ok({ data: { repository: { defaultBranchRef: { name: 'main' }, ref: state.head === null ? null : { target: { oid: `oid-${state.head}` } }, object: state.head === null ? null : { entries } } } })
+    if (source.includes('visibility')) {
+      const dir = /agents\/lots:([^"]+)"/.exec(source)?.[1] ?? ''
+      const isHome = fieldsOf(body['variables'])?.['name'] === 'private'
+      const entries = Object.entries(state.files).filter(([file]) => file.slice(0, file.lastIndexOf('/')) === dir).map(([file, text]) => ({ name: file.slice(dir.length + 1), object: { text } }))
+      return ok({ data: { repository: { visibility: isHome ? 'PRIVATE' : state.visibility, defaultBranchRef: { name: 'main' }, settings: state.settings === null ? null : { text: state.settings }, ref: state.head === null ? null : { target: { oid: `oid-${state.head}` } }, object: state.head === null ? null : { entries } } } })
     }
     const answer: Record<string, unknown> = {}
     for (const [, index = '', branch = ''] of source.matchAll(/p(\d+):pullRequests\(headRefName:"([^"]+)"/g)) {
@@ -247,6 +250,31 @@ test('the first add opens the list', async ($, on) => {
   const out = await lots($, { action: 'add', lots: [{ name: 'a', title: 'T', brief: 'B', done: 'D', on: 'here' }] }, forge)
   expect(out.text).toContain('FREE, TO TAKE (1)\n- a: T | on Studio')
   expect(Object.keys(forge.files)).toEqual(['lots/a.md'])
+})
+
+test('nothing is written in a public repository unless the caller says it may be read by all', async ($, on) => {
+  const forge = await world(on, { visibility: 'PUBLIC' })
+  const given = [{ name: 'a', title: 'T', brief: 'B', done: 'D' }]
+  const refused = await lots($, { action: 'add', lots: given })
+  expect(refused.isError).toBe(true)
+  expect(refused.text).toContain('Acme/app is public: everyone would read these lots')
+  expect(forge.written).toEqual([])
+  expect((await lots($, { action: 'add', lots: given, public: true })).text).toContain('FREE, TO TAKE (1)')
+})
+
+test('a project that names a private home keeps its lots there, and its pull requests stay its own', async ($, on) => {
+  const forge = await world(on, { visibility: 'PUBLIC', settings: '{"lots":"Acme/private"}', files: put(lot('elsewhere')), pulls: { 'feat/a': { number: 8, state: 'OPEN', mergeStateStatus: 'CLEAN', updatedAt: at(4) } } })
+  const out = await lots($, { action: 'add', lots: [{ name: 'a', title: 'T', brief: 'B', done: 'D' }] })
+  expect(Object.keys(forge.files)).toEqual(['lots/elsewhere.md', 'lots/app/a.md'])
+  expect(forge.written).toEqual(['Acme/private'])
+  expect(out.text).not.toContain('elsewhere')
+  expect((await lots($, { action: 'list' })).text).toContain('a: T | app#8')
+})
+
+test('a home that cannot be read as a repository is an error, never a silent return to the public one', async () => {
+  expect(homeOf('{"artifacts":"local"}')).toBe('')
+  expect(homeOf('{"lots":"Acme/private"}')).toBe('Acme/private')
+  expect(() => homeOf('{"lots":"private"}')).toThrow('owner/name')
 })
 
 test('list says what is finished, what fails, what is silent and that nothing is free', async ($, on) => {
