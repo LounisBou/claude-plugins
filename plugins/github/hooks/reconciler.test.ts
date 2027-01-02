@@ -200,6 +200,8 @@ function world(on: TestOn, over: { pulls?: Pull[]; files?: Record<string, string
     const request = fieldsOf(JSON.parse(e.init?.stdin ?? '{}')) ?? {}
     const args = fieldsOf(request['args']) ?? {}
     const command = String(request['command'] ?? '')
+    // The repository's labels, none of which runs a draft's CI.
+    if (command === 'api-get' && String(args['path']).includes('/labels')) return done(JSON.stringify({ path: args['path'], status: 0, body: [{ name: 'bug' }] }))
     state.runs.push(command + (args['head-only'] ? ' head' : '') + (args['state'] ? ' ' + String(args['state']) : '') + (args['for-ci'] ? ' for-ci' : ''))
     if (['pr-status', 'pr-checks', 'pr-threads'].includes(command)) {
       const answer = () => (state.ownFails === undefined ? done('{}') : done('', 1, state.ownFails))

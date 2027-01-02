@@ -132,6 +132,8 @@ type World = {
   forgeFails?: string
   // The default branch api-get reads of a repository; omitted, api-get answers as any other call.
   defaultBranch?: string
+  // The names of the repository's labels, none when omitted; null: they cannot be read.
+  repoLabels?: string[] | null
 }
 
 // A command the session ran: its argv, and for the engine the request it read on stdin.
@@ -395,6 +397,10 @@ async function world($: Engine, on: TestOn, w: World = {}): Promise<Seen> {
     if (stdin.command === 'pr-draft') pull.draft = true
     if (stdin.command === 'pr-get' && w.branch !== undefined && (stdin.args?.['branch'] ?? '') === w.branch) {
       return { value: { exitCode: 0, stdout: JSON.stringify([{ number: 12, labels: pull.labels.map((name) => ({ name })) }]), stderr: '' } }
+    }
+    if (stdin.command === 'api-get' && String(stdin.args?.['path']).includes('/labels')) {
+      if (w.repoLabels === null) return { value: { exitCode: 1, stdout: '', stderr: 'HTTP 502' } }
+      return { value: { exitCode: 0, stdout: JSON.stringify({ path: stdin.args?.['path'], status: 0, body: (w.repoLabels ?? []).map((name) => ({ name })) }) + '\n', stderr: '' } }
     }
     if (stdin.command === 'api-get' && w.defaultBranch !== undefined) {
       return { value: { exitCode: 0, stdout: JSON.stringify({ path: stdin.args?.['path'], status: 0, body: { default_branch: w.defaultBranch } }) + '\n', stderr: '' } }
@@ -2936,6 +2942,18 @@ test('a read of a draft whose only failures are the draft state\'s own takes it 
   await $.tool.call(gh('pr-gate', { pr: 12 }))
   expect(seen.runs.find((r) => r.command === 'pr-ready')?.args).toEqual({ pr: 12, 'for-ci': true })
   expect(seen.logs).toEqual(['github: acme/thing#12 out of draft to run CI, still not Ready'])
+})
+
+test('a draft stays one in a repository that has a label to run its CI, and while the labels are unread', async ($, on) => {
+  const w: World = { draft: true, ci: { result: 'PENDING', skipped: ['test'] }, repoLabels: ['bug', 'run-ci-on-draft'] }
+  const seen = await world($, on, w)
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  w.repoLabels = null
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(commands(seen)).not.toContain('pr-ready')
+  w.repoLabels = ['bug', 'draft', 'ci']
+  await $.tool.call(gh('pr-gate', { pr: 12 }))
+  expect(commands(seen)).toContain('pr-ready')
 })
 
 test('a read of a draft that fails for a reason of its own leaves it a draft', async ($, on) => {

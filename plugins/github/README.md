@@ -285,7 +285,8 @@ A draft that misses only its CI, which the draft state keeps from passing (no ch
 skips or fails it on a draft: `ci.draft_skipped`, `ci.draft_failed`), leaves draft by itself at the gate's next
 read, still not `Ready`; a CI that runs, or fails for its own reason, leaves it a draft. The gate never puts
 a pull request back to draft: once out of draft, for its CI or by the operator, it stays out, and
-`Ready` lands on it as it stands. That undraft runs in every repository, with one transcript line:
+`Ready` lands on it as it stands. That undraft runs in every repository but one that has a
+label to run a draft's CI (`ci` and `draft` among the words of its name, as `run-ci-on-draft`), with one transcript line:
 
 ```
 github: <owner/name>#<n> out of draft to run CI, still not Ready
