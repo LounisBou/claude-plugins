@@ -1,0 +1,222 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, TestOn } from 'claude-code/testing'
+import { LOTS_TOOL } from './lots.ts'
+import { ago, lotText, lotsGiven, nextLot, parseLot, sharing, SILENT_MS, standings, type Lot, type Pull, type Seen } from './lots-core.ts'
+import { fieldsOf, listOf } from '../core/host.ts'
+
+const NOW = Date.parse('2027-01-02T09:00:00Z')
+const at = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString()
+
+const lot = (name: string, more: Partial<Lot> = {}): Lot => ({
+  name, title: `Lot ${name}`, files: [], after: [], branch: `feat/${name}`, on: '', done: 'its test passes', by: '', at: '', added: at(600), brief: 'Do it.', ...more,
+})
+const pull = (more: Partial<Pull> = {}): Pull => ({ number: 7, state: 'OPEN', isDraft: false, checks: 'SUCCESS', merge: 'CLEAN', isConflicting: false, at: at(5), ...more })
+const placeOf = (one: Lot, seen: Seen, others: readonly Lot[] = []) => standings([one, ...others], { [one.name]: seen }, NOW).find(other => other.lot.name === one.name)!
+
+// The forge in memory: the list's branch, and what it says of each lot's branch and pull request.
+type Forge = { head: number | null; files: Record<string, string>; pulls: Record<string, unknown>; branches: Record<string, string>; intrude?: () => void; messages: string[]; refusal?: string; pass: () => Promise<unknown> }
+
+async function world(on: TestOn, forge: Partial<Forge> = {}, self = 'Lead') {
+  const state: Forge = { head: 1, files: {}, pulls: {}, branches: {}, messages: [], pass: async () => undefined, ...forge }
+  const clock = mock.clock(on, { now: NOW })
+  const ok = (body: unknown, exitCode = 0) => ({ value: { exitCode, stdout: typeof body === 'string' ? body : JSON.stringify(body), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  state.pass = () => clock.advance(3_000)
+  on('session.start', () => ({ cwd: '/work' }))
+  on('tool.register', () => ({ value: undefined }))
+  on('tool.check', () => ({ decision: 'allow' }))
+  on('command.register', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('env.get', (_$, e) => ({ value: ({ HOME: '/home/op' } as Record<string, string>)[e.name] }))
+  on('fs.list', () => ({ value: [{ name: '4.json', kind: 'file', size: 1, isLink: false }] }))
+  on('fs.read', () => ({ value: JSON.stringify({ sessionId: 'sess-1', name: self }) }))
+  on('process.run', (_$, e) => {
+    if (e.argv[0] === 'git') return ok('git@github.com:Acme/app.git\n')
+    if (e.argv[0] === 'hostname') return ok('Studio\n')
+    const body = fieldsOf(JSON.parse(String(e.init?.stdin))) ?? {}
+    const path = String(e.argv[2])
+    if (path.endsWith('/git/refs')) { state.head = 1; return ok({ ref: 'x' }) }
+    if (path !== 'graphql') return ok({ sha: 'abc' })
+    const source = String(body['query'])
+    if (source.startsWith('mutation')) {
+      state.intrude?.()
+      if (state.refusal) return ok({ errors: [{ message: state.refusal }] }, 1)
+      const input = fieldsOf(fieldsOf(body['variables'])?.['input'])
+      if (input?.['expectedHeadOid'] !== `oid-${state.head}`) return ok({ errors: [{ message: `is at oid-${state.head} but expected another` }] }, 1)
+      const change = fieldsOf(input?.['fileChanges'])
+      for (const file of listOf(change?.['deletions'])) delete state.files[String(fieldsOf(file)?.['path'])]
+      for (const file of listOf(change?.['additions'])) {
+        const bytes = atob(String(fieldsOf(file)?.['contents']))
+        state.files[String(fieldsOf(file)?.['path'])] = decodeURIComponent([...bytes].map(one => `%${one.charCodeAt(0).toString(16).padStart(2, '0')}`).join(''))
+      }
+      state.head = (state.head ?? 0) + 1
+      state.messages.push(String(fieldsOf(input?.['message'])?.['headline']))
+      return ok({ data: { createCommitOnBranch: { commit: { oid: 'x' } } } })
+    }
+    if (source.includes('defaultBranchRef')) {
+      const entries = Object.entries(state.files).map(([file, text]) => ({ name: file.replace('lots/', ''), object: { text } }))
+      return ok({ data: { repository: { defaultBranchRef: { name: 'main' }, ref: state.head === null ? null : { target: { oid: `oid-${state.head}` } }, object: state.head === null ? null : { entries } } } })
+    }
+    const answer: Record<string, unknown> = {}
+    for (const [, index = '', branch = ''] of source.matchAll(/p(\d+):pullRequests\(headRefName:"([^"]+)"/g)) {
+      answer[`b${index}`] = state.branches[branch] ? { target: { committedDate: state.branches[branch] } } : null
+      answer[`p${index}`] = { nodes: state.pulls[branch] ? [state.pulls[branch]] : [] }
+    }
+    return ok({ data: { repository: answer } })
+  })
+  return state
+}
+
+const put = (...lots: Lot[]): Record<string, string> => Object.fromEntries(lots.map(one => [`lots/${one.name}.md`, lotText(one)]))
+
+// `again` lets the time pass that a second try waits for.
+async function lots($: Engine, input: Record<string, unknown>, again?: Forge): Promise<{ text: string; isError: boolean }> {
+  await $.session.start({ cwd: '/work' })
+  let isOver = false
+  const call = Promise.resolve($.tool.call({ tool: LOTS_TOOL, ...input })).finally(() => { isOver = true })
+  for (let turn = 0; again && !isOver && turn < 50; turn++) await again.pass()
+  const out = fieldsOf(await call)
+  return { text: String(out?.['result'] ?? out?.['deny']), isError: out?.['isError'] === true }
+}
+
+test('a lot reads back as it was written, accents and a brief with its own rules included', async () => {
+  const one = lot('a', { title: 'Écrire : « à » jour', files: ['src/a', 'src/b.ts'], after: ['z'], on: 'Studio', by: 'Lead (Studio)', at: at(3), brief: 'First.\n\n---\n\nkey: value' })
+  expect(parseLot('a', lotText(one))).toEqual(one)
+})
+
+test('add refuses a lot with no end, an unknown or circular wait, and a branch another lot has', async () => {
+  const errorOf = (given: unknown, held: readonly Lot[] = []) => { const out = lotsGiven(given, held, at(0), 'Studio'); return 'error' in out ? out.error : '' }
+  const base = { title: 'T', brief: 'B', done: 'D' }
+  expect(errorOf([{ name: 'a', title: 'T', brief: 'B' }])).toContain('"done" is missing')
+  expect(errorOf([{ ...base, name: 'a', after: ['gone'] }])).toContain('"gone", which is not in the list')
+  expect(errorOf([{ ...base, name: 'a', after: ['b'] }, { ...base, name: 'b', after: ['a'] }])).toContain('waiting on itself')
+  expect(errorOf([{ ...base, name: 'a', branch: 'feat/b' }], [lot('b')])).toContain('same branch')
+  expect(errorOf([{ ...base, name: 'A b' }])).toContain('is no lot name')
+  expect(errorOf([{ ...base, name: 'a' }])).toBe('')
+})
+
+test('rewriting a lot keeps who holds it, its place and what is not given', async () => {
+  const held = lot('a', { by: 'Mac 2 (Studio)', at: at(9), files: ['src/a'] })
+  const out = lotsGiven([{ name: 'a', title: 'Better' }], [held], at(0), 'Studio')
+  expect('lots' in out && out.lots[0]).toEqual({ ...held, title: 'Better' })
+})
+
+test('where a lot stands is its pull request and its branch', async () => {
+  const one = lot('a', { by: 'Lead (Studio)', at: at(30) })
+  const standing = (more: Partial<Pull>) => placeOf(one, { branchAt: null, pull: pull(more) }).place
+  expect(placeOf(one, { branchAt: null, pull: null }).place).toBe('taken')
+  expect(standing({})).toBe('merge')
+  expect(standing({ isDraft: true })).toBe('checks')
+  expect(standing({ merge: 'BLOCKED', checks: 'PENDING' })).toBe('checks')
+  expect(standing({ merge: 'UNSTABLE', checks: 'FAILURE' })).toBe('correct')
+  expect(standing({ isConflicting: true, merge: 'DIRTY' })).toBe('correct')
+  expect(standing({ state: 'MERGED' })).toBe('merged')
+  expect(standing({ state: 'CLOSED' })).toBe('taken')
+})
+
+test('a red line left by a replaced run does not hide a pull request the forge calls clean', async () => {
+  expect(placeOf(lot('a'), { branchAt: null, pull: pull({ checks: 'FAILURE', merge: 'CLEAN' }) }).place).toBe('merge')
+})
+
+test('a lot waits until the one before is merged, or has left the list', async () => {
+  const second = lot('b', { after: ['a'] })
+  const place = (seen: Record<string, Seen>, others: Lot[]) => standings([second, ...others], seen, NOW).find(one => one.lot.name === 'b')!.place
+  expect(place({}, [lot('a')])).toBe('waits')
+  expect(place({ a: { branchAt: null, pull: pull({ state: 'MERGED' }) } }, [lot('a')])).toBe('free')
+  expect(place({}, [])).toBe('free')
+})
+
+test('a held lot is silent only past the limit, and any sign of work ends it', async () => {
+  const held = lot('a', { by: 'Lead (Studio)', at: at(600) })
+  const limit = SILENT_MS / 60_000
+  expect(placeOf(held, { branchAt: at(limit + 1), pull: null }).silentMs).toBe((limit + 1) * 60_000)
+  expect(placeOf(held, { branchAt: at(limit - 1), pull: null }).silentMs).toBe(0)
+  expect(placeOf(held, { branchAt: null, pull: pull({ isDraft: true, at: at(2) }) }).silentMs).toBe(0)
+  expect(placeOf(lot('a'), { branchAt: at(600), pull: null }).silentMs).toBe(0)
+  expect(ago(130 * 60_000)).toBe('2 h 10')
+})
+
+test('the next lot is work left by everyone, then one apart from the work under way, never one of another machine', async () => {
+  const busy = lot('busy', { by: 'Mac 2 (Studio)', at: at(5), files: ['src/a/'] })
+  const near = lot('near', { files: ['src/a/x.ts'], added: at(500) })
+  const apart = lot('apart', { files: ['src/ab'], added: at(400) })
+  const other = lot('other', { on: 'Server', added: at(700) })
+  const left = lot('left', { added: at(1) })
+  const next = (lots: Lot[], seen: Record<string, Seen> = {}) => nextLot(standings(lots, seen, NOW), 'studio')?.lot.name
+  expect(next([busy, near, apart, other])).toBe('apart')
+  expect(next([busy, near, other])).toBe('near')
+  expect(next([busy, other])).toBe(undefined)
+  expect(next([busy, near, apart, left], { left: { branchAt: null, pull: pull({ merge: 'UNSTABLE', checks: 'FAILURE' }) } })).toBe('left')
+  expect(sharing(near, standings([busy, near, apart], {}, NOW)).map(one => one.lot.name)).toEqual(['busy'])
+})
+
+test('take gives the brief, writes the taker, and the merged lots leave', async ($, on) => {
+  const forge = await world(on, {
+    files: put(lot('old', { added: at(900) }), lot('a', { brief: 'Read é.' })),
+    pulls: { 'feat/old': { number: 3, state: 'MERGED', closedAt: at(10), updatedAt: at(10) } },
+  })
+  const out = await lots($, { action: 'take' })
+  expect(out.text).toContain('a is yours: Lot a')
+  expect(out.text).toContain('Branch: feat/a, from main.')
+  expect(out.text).toContain('Read é.')
+  expect(Object.keys(forge.files)).toEqual(['lots/a.md'])
+  expect(parseLot('a', forge.files['lots/a.md']!)).toEqual(lot('a', { brief: 'Read é.', by: 'Lead (Studio)', at: at(0) }))
+})
+
+test('a lot another session took in between is not taken twice: the next one is', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a'), lot('b', { added: at(500) })) })
+  let isFirst = true
+  forge.intrude = () => {
+    if (!isFirst) return
+    isFirst = false
+    forge.files = { ...forge.files, ...put(lot('a', { by: 'Mac 2 (Studio)', at: at(0) })) }
+    forge.head = 2
+  }
+  expect((await lots($, { action: 'take' }, forge)).text).toContain('b is yours')
+  expect(parseLot('a', forge.files['lots/a.md']!).by).toBe('Mac 2 (Studio)')
+})
+
+test('a lot held by another is refused by name, and its own holder reads it again', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a', { by: 'Mac 2 (Studio)', at: at(1) }), lot('b', { by: 'Lead (Studio)', at: at(1) })) })
+  const refused = await lots($, { action: 'take', name: 'a' })
+  expect(refused.isError).toBe(true)
+  expect(refused.text).toContain('a is held by Mac 2 (Studio)')
+  expect((await lots($, { action: 'take', name: 'b' })).text).toContain('b is yours')
+  expect(forge.messages).toEqual([])
+})
+
+test('a refusal of the forge is told, and not tried again as if the list had moved', async ($, on) => {
+  await world(on, { files: put(lot('a')), refusal: 'Resource not accessible' })
+  const out = await lots($, { action: 'take' })
+  expect(out.isError).toBe(true)
+  expect(out.text).toContain('Resource not accessible')
+})
+
+test('the first add opens the list', async ($, on) => {
+  const forge = await world(on, { head: null })
+  const out = await lots($, { action: 'add', lots: [{ name: 'a', title: 'T', brief: 'B', done: 'D', on: 'here' }] }, forge)
+  expect(out.text).toContain('FREE, TO TAKE (1)\n- a: T | on Studio')
+  expect(Object.keys(forge.files)).toEqual(['lots/a.md'])
+})
+
+test('list says what is finished, what fails, what is silent and that nothing is free', async ($, on) => {
+  const open = (number: number, more: Record<string, unknown>) => ({ number, state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', updatedAt: at(12), commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] }, ...more })
+  const by = 'Mac 2 (Studio)'
+  await world(on, {
+    files: put(lot('a', { by, at: at(60) }), lot('b', { by, at: at(60) }), lot('c', { by, at: at(200) })),
+    pulls: { 'feat/a': open(4, {}), 'feat/b': open(5, { mergeStateStatus: 'DIRTY', mergeable: 'CONFLICTING' }) },
+  })
+  const { text } = await lots($, { action: 'list' })
+  expect(text).toContain('FINISHED, TO MERGE (1)\n- a: Lot a | app#4 | Mac 2 (Studio) | green, its last change 12 min ago')
+  expect(text).toContain('TO CORRECT (1)\n- b: Lot b | app#5 | conflicts with its base')
+  expect(text).toContain('- c: Lot c | Mac 2 (Studio) | SILENT for 3 h 20')
+  expect(text).toContain('No lot is free')
+})
+
+test('back frees a lot with its reason, done closes one with its result, and each asks for it', async ($, on) => {
+  const forge = await world(on, { files: put(lot('a', { by: 'Mac 2 (Studio)', at: at(300) }), lot('b')) })
+  expect((await lots($, { action: 'back', name: 'a' })).isError).toBe(true)
+  expect((await lots($, { action: 'back', name: 'a', text: 'its session ended' })).text).toContain('FREE, TO TAKE (2)')
+  await lots($, { action: 'done', name: 'b', text: 'nothing to change' })
+  expect(Object.keys(forge.files)).toEqual(['lots/a.md'])
+  expect(forge.messages).toEqual(['chore: a is free again: its session ended', 'docs: b is done: nothing to change'])
+})

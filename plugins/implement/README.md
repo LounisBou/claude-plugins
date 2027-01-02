@@ -63,6 +63,31 @@ Claude Code runs the agents: they report to the session that launched them, whic
   directly. In a session started with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` they are a Claude Code agent
   team; without it, agents that talk to each other, at less cost.
 
+## The list of ready lots
+
+Work prepared ahead, that any session of any machine takes by itself: `mcp__implement__lots` for a
+session, `/lots` to read it. Without it, a session that ends its work waits for the one that leads.
+
+| Action | What it does |
+| --- | --- |
+| `list` | what is finished and only to merge, free, to correct, under way, and silent for too long |
+| `take` | gives the next free lot, or the one named, with its brief. Two sessions never get the same one |
+| `add` | prepares lots, or rewrites one: title, brief, files, what it comes `after`, and `done`, the sentence that says when it is finished. A lot without that sentence is refused |
+| `back` | frees a lot whose session no longer works on it, with the reason |
+| `done` | closes a lot that ends with no pull request, with its result |
+
+- **Where it lives.** On the branch `agents/lots` of the project's own repository, one file a lot. That
+  branch shares no history with the code: no checkout, pull request or CI goes through it, and it is made
+  at the first `add`. Each write names the commit it was decided on, and GitHub refuses it when another
+  came first; the tool then reads again and takes the next lot.
+- **What is under way is never written.** It is read from each lot's branch and pull request, so the list
+  cannot lag behind the work. A merged lot leaves at the next write.
+- **Silent** means 90 minutes with no commit and no change of the pull request. On 60 merged pull requests,
+  99 pauses in 100 were under 48 minutes, and the work really stopped had been so for over three hours.
+- **Nothing is refused for caution.** A lot that shares files with the work under way is offered last and
+  says so; one that comes after another can still be taken by its name, from that other's branch. The list
+  never waits for a person: a lot that needs an answer is prepared on the recommended one.
+
 ## The hooks module
 
 `hooks/` holds a module the host loads beside the skills. Where it loads, it
@@ -87,6 +112,7 @@ it fails.
   `IMPLEMENTATION.md` and its next phase) and `mark` (one row, its sha resolved
   from `HEAD`). The skills use it in place of their derivation blocks when it is
   listed.
+- **One list of lots.** `mcp__implement__lots`, above (`hooks/lots.ts`, its decisions in `hooks/lots-core.ts`).
 - **No commit trailer is asked for** while `feature`, `phase` or `close` is armed. Nothing else
   is watched or refused at the call: a check's reading, a phase's agents, a push, a merge or
   a pull request are the skills' own rules, written in them.
