@@ -1,6 +1,7 @@
 // hooks/machine-room.ts
-// What the machine has left, said to a session of no role at the two moments it decides how to cut its work: as it
-// launches an agent, and as one of its own ends. The operator, 2027-01-02: « en fonction de la charge, je dois pouvoir
+// What the machine has left, said to a session of no role as it launches an agent, as one of its own ends, and after a
+// command that held it for minutes: on the night of 2027-01-02 two sessions working alone spent 57 and 43 % of their time
+// behind such commands, on free cores, and heard the first two only once their work was written. The operator, 2027-01-02: « en fonction de la charge, je dois pouvoir
 // mieux découper ma tâche pour pouvoir la refiler à plusieurs agents si j'ai de la place […] et inversement […] en lancer
 // moins sur des tâches plus regroupées, plus grosses », then « on doit pas se tromper sur les conseils qu'on donne aux
 // agents […] parce qu'on pourrait se mettre à bloquer le travail pour rien ». So it says two things only, each on a sign
@@ -26,6 +27,8 @@ const CORES_EACH = 2
 export const LONG_SECONDS = 300
 /** The same sign is said again only after this long: a line read at every agent's end is no longer read. */
 export const AGAIN_MS = 30 * 60_000
+/** A command of this long in the foreground held a session that could have gone on. */
+export const HELD_MS = 3 * 60_000
 /** Agents launched or ended together are read once. */
 export const TOGETHER_MS = 20_000
 
@@ -63,6 +66,12 @@ export function roomText(room: Room, week = ''): string | null {
   return null
 }
 
+/** The line after a command that held the session for `ms`, null when the machine had no room to spare. */
+export function heldText(room: Room, ms: number, week = ''): string | null {
+  if (signOf(room) !== 'free') return null
+  return `[module] That command held this session for ${Math.floor(ms / 60_000)} min, and ${room.free} of this machine's ${room.cores} cores are free with no run waiting. Run a check that long in the background and go on meanwhile: another part, another ready lot, or an agent launched on one.${week && ` ${week}`}`
+}
+
 async function readRoom($: Held): Promise<Room | null> {
   const [read, memory] = await Promise.all([
     $.process.run(['sh', '-c', READER, 'machine-room'], { timeoutMs: 10_000, cwd: CHILD_CWD }),
@@ -89,7 +98,7 @@ async function weekOf($: Held, now: number): Promise<string> {
 /** An agent's own end, as the host tells it: a command's has another summary, and an agent that waits on its own work is not done. */
 export const agentEnded = (text: string): boolean => /<summary>Agent "[\s\S]*<\/summary>/.test(text) && !/<summary>Agent "[^<]*" is waiting on /.test(text)
 
-type Memory = { readAt: number; told: Sign; toldAt: number; clock: () => number }
+type Memory = { readAt: number; told: Sign; toldAt: number; heldAt: number; clock: () => number }
 
 /** The line to add, null when there is none to say; a reading that fails says nothing. */
 async function lineNow($: Held, memory: Memory): Promise<string | null> {
@@ -110,12 +119,37 @@ async function lineNow($: Held, memory: Memory): Promise<string | null> {
   }
 }
 
+/** The line for a command that held the session, once per half hour. */
+async function heldLine($: Held, memory: Memory, ms: number): Promise<string | null> {
+  const now = memory.clock()
+  if (ms < HELD_MS || now - memory.heldAt < AGAIN_MS) return null
+  try {
+    if ((await sessionRole($, await $.session.id())) !== null) return null
+    const room = await readRoom($)
+    const line = room === null ? null : heldText(room, ms, await weekOf($, now))
+    if (line !== null) memory.heldAt = now
+    return line
+  } catch (err) {
+    await logLine($, 'machine-room', messageOf(err))
+    return null
+  }
+}
+
 export function register(on: On<Held>, clock: () => number = Date.now): void {
-  const memory: Memory = { readAt: -Infinity, told: null, toldAt: -Infinity, clock }
+  const memory: Memory = { readAt: -Infinity, told: null, toldAt: -Infinity, heldAt: -Infinity, clock }
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const out = await next(e)
     if (e.agentId || typeof out !== 'object' || out === null || 'deny' in out || ('isError' in out && out.isError)) return out
     const line = await lineNow($, memory)
+    const told = out as { context?: readonly string[] }
+    return line === null ? out : { ...told, context: [...(told.context ?? []), line] } as typeof out
+  }).catch(async (_$, e, next) => next(e))
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const from = clock()
+    const out = await next(e)
+    if (e.agentId || e['run_in_background'] === true || typeof out !== 'object' || out === null || 'deny' in out) return out
+    const line = await heldLine($, memory, clock() - from)
     const told = out as { context?: readonly string[] }
     return line === null ? out : { ...told, context: [...(told.context ?? []), line] } as typeof out
   }).catch(async (_$, e, next) => next(e))

@@ -1,7 +1,7 @@
 // hooks/tests/machine-room.test.ts
 // The room left on the machine, said to a session of no role as it launches an agent and as one ends.
 import { expect, test } from 'claude-code/testing'
-import { AGAIN_MS, agentEnded, LONG_SECONDS, register, roomOf, roomText, TOGETHER_MS } from '../machine-room.ts'
+import { AGAIN_MS, agentEnded, HELD_MS, LONG_SECONDS, register, roomOf, roomText, TOGETHER_MS } from '../machine-room.ts'
 import { capture, hookOf, hostOf } from '../../core/capture.ts'
 import type { Host, Noun } from '../../core/host.ts'
 
@@ -35,12 +35,13 @@ function world(name: string | null, room = '8\n80\n0\n0\n', memory = CALM, quota
   } as never)
   const mine = capture<World>(on => register(on as never, () => state.now))
   const launch = (out: unknown = { result: 'launched' }, e: object = {}) => hookOf(mine, 'tool.call', { tool: 'Agent' }).handler($, { tool: 'Agent', ...e } as never, (async () => out) as never) as Promise<{ context?: string[] }>
+  const bash = (ms: number, e: object = {}) => hookOf(mine, 'tool.call', { tool: 'Bash' }).handler($, { tool: 'Bash', command: 'make test', ...e } as never, (async () => { state.now += ms; return { result: 'passed' } }) as never) as Promise<{ context?: string[]; result?: string }>
   const prompt = async (text: string, kind: string) => {
     let passed: { context?: string[] } = {}
     await hookOf(mine, 'prompt.submit', {}).handler($, { text, origin: { kind } } as never, (async (e: never) => { passed = e }) as never)
     return passed.context ?? []
   }
-  return { state, launch, prompt }
+  return { state, launch, bash, prompt }
 }
 
 test('cores free with no run waiting is said, a run that waited long is said, and nothing between the two', async () => {
@@ -52,6 +53,26 @@ test('cores free with no run waiting is said, a run that waited long is said, an
   const long = roomText({ ...room, free: 0, waiting: 2, oldest: 390 }) ?? ''
   expect(long).toContain('2 runs wait for a free core, the oldest for 6 min. Nothing has to stop')
   expect(roomText({ ...room, free: 0, waiting: 1, oldest: 390 })).toContain('1 run waits for a free core')
+})
+
+test('a command that held the session for minutes on free cores says so once per half hour, and no other does', async () => {
+  const { state, bash } = world('TorrentMate')
+  expect((await bash(HELD_MS - 1)).context).toBe(undefined)
+  expect(state.readings).toBe(0)
+  const out = await bash(9 * 60_000)
+  expect(out.result).toBe('passed')
+  expect(out.context?.[0]).toContain('held this session for 9 min, and 6 of this machine\'s 8 cores are free')
+  expect((await bash(9 * 60_000)).context).toBe(undefined)
+  state.now += AGAIN_MS
+  expect((await bash(HELD_MS, { run_in_background: true })).context).toBe(undefined)
+  expect((await bash(HELD_MS, { agentId: 'a-1' })).context).toBe(undefined)
+  expect((await bash(HELD_MS)).context?.length).toBe(1)
+})
+
+test('a long command says nothing on a busy machine, nor to a session with a role', async () => {
+  expect((await world('TorrentMate', '8\n5\n0\n0\n').bash(HELD_MS)).context).toBe(undefined)
+  expect((await world('TorrentMate', '8\n80\n1\n10\n').bash(HELD_MS)).context).toBe(undefined)
+  expect((await world('Orch: app').bash(HELD_MS)).context).toBe(undefined)
 })
 
 test('no line ever says to launch nothing or to wait', () => {
