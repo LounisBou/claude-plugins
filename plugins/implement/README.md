@@ -91,7 +91,10 @@ session, `/lots` to read it. Without it, a session that ends its work waits for 
   2027-01-02, two sessions told in writing to share their work launched no agent but reviewers, and their own
   commands held them over 80 % of the time on free cores. A lot whose pull request is open leaves its place to the next. The
   second lot never shares a file with the work under way.
-- **The next lots are everyone's to prepare.** `take` and `list` say when fewer are free than there are sessions at work.
+- **Preparing the next lots is a lot too.** When fewer are free than there are sessions at work, `take` hands `next-lots` beside
+  the others, for an agent: what the operator asked and is still owed, then defects seen in use, then the project's plan, nothing
+  invented. One session holds it at a time, and it leaves the list as soon as enough are free. Ten lots were all taken within an
+  hour on 2027-01-02, and a sentence asking for more had changed nothing.
 - **The merge is looked at first.** `take` says when this machine's `auto-merge-list` does not name the repository.
 - **Nothing is refused for caution.** A lot that shares files with the work under way is offered last and
   says so; one that comes after another can still be taken by its name, from that other's branch. The list
