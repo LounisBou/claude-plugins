@@ -4,7 +4,7 @@
 // was decided on and the forge refuses it when another came first, which is what keeps two
 // sessions off one lot. The decisions are lots-core.ts's.
 import {
-  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, forAgents, hasRoom, homeOf, isShort, launchedText, launchOf, LIST_BRANCH, LIST_DIR, listText, LOOK_MS, lotText, lotsGiven, NEXT_LOTS, nextLots, parseLot, preparing, standings, takenText, working,
+  afterTaking, AT_ONCE, AT_ONCE_MAX, atWork, carrierIn, forAgents, hasRoom, homeOf, isShort, launchedText, launchOf, LIST_BRANCH, LIST_DIR, listText, LOOK_MS, lotText, lotsGiven, NEXT_LOTS, nextLots, parseLot, preparing, standings, takenText, working,
   type Launch, type Lot, type Pull, type Seen, type Standing,
 } from './lots-core.ts'
 import { CHILD_CWD, fieldsOf, listOf, reasonOf, type Host, type On } from '../core/host.ts'
@@ -113,17 +113,24 @@ async function readList($: Held, repo: string): Promise<List> {
 
 const STATES = ['OPEN', 'MERGED', 'CLOSED'] as const
 
-function pullOf(lot: Lot, value: unknown): Pull | null {
+const PULL_FIELDS = 'number state isDraft mergeable mergeStateStatus updatedAt closedAt headRefName comments(last:1){nodes{body createdAt}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}'
+// The pull requests followed from one closed for another, at most.
+const CARRIED_DEEP = 6
+
+function pullOf(repo: string, value: unknown, since = ''): Pull | null {
   const pull = fieldsOf(value)
   const state = STATES.find(one => one === pull?.['state'])
   if (!pull || state === undefined) return null
   // A branch name used before: what closed before the lot entered the list is not its work.
-  if (state !== 'OPEN' && text(pull['closedAt']) < lot.added) return null
+  if (state !== 'OPEN' && text(pull['closedAt']) < since) return null
+  const said = fieldsOf(listOf(fieldsOf(pull['comments'])?.['nodes'])[0])
+  const carriedBy = state === 'CLOSED' ? carrierIn(repo, Number(pull['number']), text(pull['closedAt']), said ? { body: text(said['body']), at: text(said['createdAt']) } : null) : undefined
   const commit = fieldsOf(fieldsOf(listOf(fieldsOf(pull['commits'])?.['nodes'])[0])?.['commit'])
   return {
     number: Number(pull['number']), state, isDraft: pull['isDraft'] === true,
     checks: text(fieldsOf(commit?.['statusCheckRollup'])?.['state']) || null,
     merge: text(pull['mergeStateStatus']), isConflicting: pull['mergeable'] === 'CONFLICTING', at: text(pull['updatedAt']),
+    ...(carriedBy === undefined ? {} : { carriedBy }),
   }
 }
 
@@ -131,12 +138,28 @@ function pullOf(lot: Lot, value: unknown): Pull | null {
 async function readSeen($: Held, repo: string, lots: readonly Lot[]): Promise<Record<string, Seen>> {
   if (lots.length === 0) return {}
   const [owner, name] = repo.split('/')
-  const parts = lots.map((lot, i) => `b${i}:ref(qualifiedName:${JSON.stringify(`refs/heads/${lot.branch}`)}){target{...on Commit{committedDate}}} p${i}:pullRequests(headRefName:${JSON.stringify(lot.branch)},first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state isDraft mergeable mergeStateStatus updatedAt closedAt commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`)
+  const parts = lots.map((lot, i) => `b${i}:ref(qualifiedName:${JSON.stringify(`refs/heads/${lot.branch}`)}){target{...on Commit{committedDate}}} p${i}:pullRequests(headRefName:${JSON.stringify(lot.branch)},first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PULL_FIELDS}}}`)
   const found = await query($, `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${parts.join(' ')}}}`, { owner, name })
-  return Object.fromEntries(lots.map((lot, i) => [lot.name, {
+  const seen: Record<string, Seen> = Object.fromEntries(lots.map((lot, i) => [lot.name, {
     branchAt: text(fieldsOf(fieldsOf(found[`b${i}`])?.['target'])?.['committedDate']) || null,
-    pull: pullOf(lot, listOf(fieldsOf(found[`p${i}`])?.['nodes'])[0]),
+    pull: pullOf(repo, listOf(fieldsOf(found[`p${i}`])?.['nodes'])[0], lot.added),
   }]))
+  // A lot closed for a pull request that carries it stands where that one does, itself closed for another perhaps.
+  for (let deep = 0; deep < CARRIED_DEEP; deep++) {
+    const carried = Object.entries(seen).filter(([, one]) => one.pull?.carriedBy !== undefined)
+    if (carried.length === 0) break
+    const numbers = [...new Set(carried.map(([, one]) => one.pull!.carriedBy!))]
+    const next = await query($, `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.map(number => `c${number}:issueOrPullRequest(number:${number}){...on PullRequest{${PULL_FIELDS}}}`).join(' ')}}}`, { owner, name })
+      // A number that names nothing refuses the whole query: the lots stand as they were read.
+      .catch((): Fields => ({}))
+    for (const [lot, one] of carried) {
+      const raw = next[`c${one.pull!.carriedBy}`]
+      const pull = pullOf(repo, raw)
+      const { carriedBy: _carriedBy, ...closed } = one.pull!
+      seen[lot] = { ...one, pull: pull === null ? closed : { ...pull, branch: text(fieldsOf(raw)?.['headRefName']) } }
+    }
+  }
+  return seen
 }
 
 // The list's first commit has no parent: nothing of the project is in it. Another session may have made it first.
